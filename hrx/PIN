@@ -1,0 +1,9 @@
+# Upstream HRX / Loom pin for the loom-serve port (zero local patches in Stages 0-2).
+# Stage 3+ adds only minimal, upstreamable cross-device (amdgpu <-> xdna) patches if needed.
+hrx_system_repo https://github.com/ROCm/hrx-system.git
+hrx_system_tag v0.3.0
+hrx_system_ref e2c41a720363911c04606ce0f4417e2d55630352
+hrx_loom_pip hrx-loom==0.3.0
+
+hrx_loom_library_repo https://github.com/ROCm/hrx-loom-library.git
+hrx_loom_library_ref 279afe368b82e0d7acfe38c4f47e8e7e5cfb7bc8
