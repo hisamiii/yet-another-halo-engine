@@ -1,0 +1,794 @@
+diff --git a/loom/src/loom/runtime/device/device.c b/loom/src/loom/runtime/device/device.c
+index be026702..997a5988 100644
+--- a/loom/src/loom/runtime/device/device.c
++++ b/loom/src/loom/runtime/device/device.c
+@@ -476,6 +476,40 @@ loom_runtime_device_t* loom_runtime_device_group_at(
+   return &group->devices[device_index];
+ }
+ 
++loom_runtime_device_t* loom_runtime_device_find_peer(
++    loom_runtime_device_t* device, iree_string_view_t name) {
++  if (!device || !device->owner) {
++    return NULL;
++  }
++  loom_runtime_device_group_t* group = device->owner;
++  for (iree_host_size_t i = 0; i < group->device_count; ++i) {
++    if (iree_string_view_equal(group->devices[i].name, name)) {
++      return &group->devices[i];
++    }
++  }
++  return NULL;
++}
++
++bool loom_runtime_device_pool_admits(const loom_runtime_device_t* device,
++                                     const loom_runtime_pool_t* pool) {
++  if (!device || !device->owner || !pool) {
++    return false;
++  }
++  const loom_runtime_device_group_t* group = device->owner;
++  const iree_host_size_t device_index =
++      (iree_host_size_t)(device - group->devices);
++  if (device_index >= group->device_count) {
++    return false;
++  }
++  for (iree_host_size_t i = 0; i < group->pool_count; ++i) {
++    if (group->pools[i] == pool) {
++      return (group->pool_bindings[i].device_mask &
++              (UINT64_C(1) << device_index)) != 0;
++    }
++  }
++  return false;
++}
++
+ void loom_runtime_device_trim_programs(loom_runtime_device_t* device) {
+   loom_runtime_tokenizer_cache_trim(device->owner->tokenizer_cache);
+   loom_runtime_jit_cache_trim(device->jit_cache);
+diff --git a/loom/src/loom/runtime/device/device.h b/loom/src/loom/runtime/device/device.h
+index dc48216e..9f634db6 100644
+--- a/loom/src/loom/runtime/device/device.h
++++ b/loom/src/loom/runtime/device/device.h
+@@ -147,6 +147,14 @@ iree_string_view_t loom_runtime_device_name(
+ loom_runtime_device_t* loom_runtime_device_group_at(
+     loom_runtime_device_group_t* group, iree_host_size_t device_index);
+ 
++// Looks up a peer device by application key within |device|'s group, or NULL.
++loom_runtime_device_t* loom_runtime_device_find_peer(
++    loom_runtime_device_t* device, iree_string_view_t name);
++
++// Returns true when |pool| belongs to |device|'s group and qualifies |device|.
++bool loom_runtime_device_pool_admits(const loom_runtime_device_t* device,
++                                     const loom_runtime_pool_t* pool);
++
+ // Releases unused device-local compiled products and group-wide immutable
+ // tokenizers. Live model/load borrowers preserve their entries. These caches
+ // are independent of model storage and its pool policies.
+diff --git a/loom/src/loom/runtime/program/module.c b/loom/src/loom/runtime/program/module.c
+index fbe36473..00d4af3b 100644
+--- a/loom/src/loom/runtime/program/module.c
++++ b/loom/src/loom/runtime/program/module.c
+@@ -59,6 +59,7 @@ void loom_runtime_module_clear_stages(iree_vm_module_t* base) {
+   for (iree_host_size_t i = 0; i < module->stage_count; ++i) {
+     iree_hal_command_buffer_release(module->stages[i].command_buffer);
+     loom_runtime_dispatch_release(module->stages[i].dispatch);
++    loom_runtime_execution_release(module->stages[i].execution);
+   }
+   iree_allocator_free(module->host_allocator, module->stages);
+   module->stages = NULL;
+@@ -119,14 +120,15 @@ static iree_status_t loom_runtime_module_execute(
+           buffer, 0, iree_hal_buffer_byte_length(buffer)};
+     }
+   }
++  loom_runtime_execution_t* execution =
++      stage->execution ? stage->execution : module->execution;
+   iree_hal_buffer_t* workspace = NULL;
+   if (iree_status_is_ok(status) && has_workspace) {
+     const iree_hal_pool_reservation_request_t request = {
+         .allocation_size = stage->transient.required_byte_length,
+         .min_alignment = stage->transient.minimum_alignment,
+     };
+-    status = loom_runtime_execution_alloca(module->execution, 1, &request,
+-                                           &workspace);
++    status = loom_runtime_execution_alloca(execution, 1, &request, &workspace);
+     if (iree_status_is_ok(status)) {
+       bindings[stage->transient.binding_index] = (iree_hal_buffer_binding_t){
+           workspace, 0, stage->transient.required_byte_length};
+@@ -141,17 +143,16 @@ static iree_status_t loom_runtime_module_execute(
+                                    module->descriptor.process_storage_size -
+                                    stage->binding_count *
+                                        sizeof(iree_hal_buffer_ref_t));
+-      status = loom_runtime_dispatch_issue(stage->dispatch, module->execution,
+-                                           table, scratch, out_value);
++      status = loom_runtime_dispatch_issue(stage->dispatch, execution, table,
++                                           scratch, out_value);
+     } else {
+-      status = loom_runtime_execution_execute(
+-          module->execution, stage->command_buffer, table, out_value);
++      status = loom_runtime_execution_execute(execution, stage->command_buffer,
++                                              table, out_value);
+     }
+   }
+   if (workspace) {
+-    status =
+-        iree_status_join(status, loom_runtime_execution_dealloca(
+-                                     module->execution, workspace, out_value));
++    status = iree_status_join(
++        status, loom_runtime_execution_dealloca(execution, workspace, out_value));
+     iree_hal_buffer_release(workspace);
+   }
+   return status;
+@@ -232,13 +233,51 @@ static iree_status_t loom_runtime_module_start(
+     IREE_RETURN_IF_ERROR(loom_runtime_execution_timestamp(
+         module->execution, (iree_hal_buffer_t*)target.object, offset, &value));
+     iree_vm_call_value_result_store(&params->call, 0, value);
+-  } else {
++  } else if (params->function_ordinal == module->binding_capacity + 5) {
+     const iree_hal_queue_family_spec_t* clock = iree_hal_queue_family_spec(
+         loom_runtime_execution_dispatch_family(module->execution));
+     iree_vm_call_value_result_store(&params->call, 0,
+                                     clock->timestamp_frequency_hz);
+     iree_vm_call_value_result_store(&params->call, 1,
+                                     clock->timestamp_valid_bits);
++  } else if (params->function_ordinal == module->binding_capacity + 6) {
++    const uint32_t index =
++        (uint32_t)iree_vm_call_value_argument_load(&params->call, 0);
++    if (index >= module->stage_count) {
++      return iree_make_status(IREE_STATUS_OUT_OF_RANGE,
++                              "runner stage %u is not loaded", index);
++    }
++    value = iree_vm_call_value_argument_load(&params->call, 1);
++    loom_runtime_execution_t* execution = module->stages[index].execution
++                                              ? module->stages[index].execution
++                                              : module->execution;
++    const loom_runtime_execution_frontier_t frontier =
++        loom_runtime_execution_frontier(execution);
++    if (value > frontier.values[0]) {
++      return iree_make_status(IREE_STATUS_OUT_OF_RANGE,
++                              "runner stage_fence requires an accepted work value");
++    }
++    iree_hal_fence_t* fence = NULL;
++    IREE_RETURN_IF_ERROR(iree_hal_fence_create_at(
++        frontier.semaphores[0], value, module->host_allocator, &fence));
++    void* owned = fence;
++    iree_vm_ref_t result = iree_vm_ref_from_ptr_move(&owned, module->types[1]);
++    iree_vm_call_ref_result_store_move(&params->call, 0, &result);
++  } else {
++    const uint32_t index =
++        (uint32_t)iree_vm_call_value_argument_load(&params->call, 0);
++    if (index >= module->stage_count) {
++      return iree_make_status(IREE_STATUS_OUT_OF_RANGE,
++                              "runner stage %u is not loaded", index);
++    }
++    iree_vm_ref_t fence = iree_vm_ref_null();
++    iree_vm_call_ref_argument_load_borrow(&params->call, 0, &fence);
++    loom_runtime_execution_t* execution = module->stages[index].execution
++                                              ? module->stages[index].execution
++                                              : module->execution;
++    IREE_RETURN_IF_ERROR(loom_runtime_execution_barrier(
++        execution,
++        iree_hal_fence_semaphore_list((iree_hal_fence_t*)fence.object)));
+   }
+   *out_outcome = IREE_VM_EXECUTION_OUTCOME_COMPLETED;
+   return iree_ok_status();
+@@ -323,6 +362,7 @@ iree_status_t loom_runtime_module_bind_stages(
+       replacement[i] = stages[i];
+       iree_hal_command_buffer_retain(stages[i].command_buffer);
+       loom_runtime_dispatch_retain(stages[i].dispatch);
++      loom_runtime_execution_retain(stages[i].execution);
+     }
+     loom_runtime_module_clear_stages(base);
+     module->stages = replacement;
+@@ -373,7 +413,7 @@ iree_status_t loom_runtime_module_create(const iree_hal_vm_types_t* types,
+   module->workspace_requirement = iree_hal_make_pool_reservation_request(
+       workspace_length, workspace_alignment);
+   loom_runtime_execution_retain(execution);
+-  const iree_host_size_t export_count = options.binding_capacity + 6;
++  const iree_host_size_t export_count = options.binding_capacity + 8;
+   module->descriptor = (iree_vm_module_descriptor_t){
+       .name = IREE_SVL("runner"),
+       .flags = IREE_VM_MODULE_FLAG_LINKABLE,
+@@ -394,6 +434,7 @@ iree_status_t loom_runtime_module_create(const iree_hal_vm_types_t* types,
+     for (iree_host_size_t i = 0; i < options.stages.count; ++i) {
+       iree_hal_command_buffer_retain(module->stages[i].command_buffer);
+       loom_runtime_dispatch_retain(module->stages[i].dispatch);
++      loom_runtime_execution_retain(module->stages[i].execution);
+     }
+     module->stage_count = options.stages.count;
+     status = iree_allocator_malloc(host_allocator, export_count * 16,
+@@ -434,17 +475,24 @@ iree_status_t loom_runtime_module_create(const iree_hal_vm_types_t* types,
+           0};
+     }
+     // Signatures sort by argument count, then type. The clock query has no
+-    // arguments; execute_0, fence, and join have one. Timestamp follows
+-    // execute_1 among two-argument signatures. Feedback precedes execute_3
+-    // because its third argument is a scalar rather than a reference.
++    // arguments; execute_0, fence, and join have one. Among two-argument
++    // signatures: stage_fence (i32, i64), execute_1 (i32, buf),
++    // stage_join (i32, fence), timestamp (buf, i64). Feedback precedes
++    // execute_3 because its third argument is a scalar rather than a reference.
++    const iree_host_size_t stage_fence_ordinal = 4;
++    const iree_host_size_t stage_join_ordinal =
++        5 + (options.binding_capacity >= 1);
+     const iree_host_size_t timestamp_ordinal =
+-        iree_min(1, options.binding_capacity) + 4;
++        6 + (options.binding_capacity >= 1);
+     const iree_host_size_t feedback_ordinal =
+-        iree_min(3, options.binding_capacity + 1) + 4;
++        6 + iree_min(3, options.binding_capacity + 1);
+     for (iree_host_size_t i = 0; i <= options.binding_capacity; ++i) {
+       char* name = module->names + i * 16;
+       const int length = snprintf(name, 16, "execute_%zu", i);
+-      const iree_host_size_t ordinal = i ? i + 3 + (i >= 2) + (i >= 3) : 1;
++      const iree_host_size_t ordinal = i == 0 ? 1
++                                       : i == 1 ? 5
++                                       : i == 2 ? 8
++                                                : i + 7;
+       module->callables[ordinal].signature = (iree_vm_module_signature_t){
+           .arguments = {module->arguments, i + 1, 1, i, 0},
+           .results = {&loom_runtime_module_result, 1, 1, 0, 0},
+@@ -544,6 +592,43 @@ iree_status_t loom_runtime_module_create(const iree_hal_vm_types_t* types,
+         .callable_type_ordinal = 0,
+         .function_ordinal = ordinal + 4,
+     };
++    static const iree_vm_module_signature_type_t stage_fence_arguments[] = {
++        {IREE_VM_SCALAR_TYPE_I32, 0},
++        {IREE_VM_SCALAR_TYPE_I64, 0},
++    };
++    module->callables[stage_fence_ordinal].signature =
++        (iree_vm_module_signature_t){
++            .arguments = {stage_fence_arguments, 2, 2, 0, 0},
++            .results = {&fence_result, 1, 0, 1, 0},
++        };
++    module->descriptor.counts.callable_fields.value_count += 2;
++    module->descriptor.counts.callable_fields.ref_count += 1;
++    module->exports[ordinal + 5] = (iree_vm_module_export_declaration_t){
++        .export_name = IREE_SVL("stage_fence"),
++        .callable_type_ordinal = stage_fence_ordinal,
++        .function_ordinal = ordinal + 5,
++    };
++    static const iree_vm_module_signature_type_t stage_join_arguments[] = {
++        {IREE_VM_SCALAR_TYPE_I32, 0},
++        {IREE_VM_MODULE_SIGNATURE_TYPE_KIND_PTR, 1},
++    };
++    static const iree_vm_module_signature_type_t stage_join_arguments_v1[] = {
++        {IREE_VM_SCALAR_TYPE_I32, 0},
++        {IREE_VM_MODULE_SIGNATURE_TYPE_KIND_REF, 1},
++    };
++    module->callables[stage_join_ordinal].signature =
++        (iree_vm_module_signature_t){
++            .arguments = {options.owned_hal_arguments ? stage_join_arguments_v1
++                                                      : stage_join_arguments,
++                          2, 1, 1, 0},
++        };
++    module->descriptor.counts.callable_fields.value_count += 1;
++    module->descriptor.counts.callable_fields.ref_count += 1;
++    module->exports[ordinal + 6] = (iree_vm_module_export_declaration_t){
++        .export_name = IREE_SVL("stage_join"),
++        .callable_type_ordinal = stage_join_ordinal,
++        .function_ordinal = ordinal + 6,
++    };
+     qsort(module->exports, export_count, sizeof(*module->exports),
+           loom_runtime_module_compare_exports);
+     status = iree_vm_module_initialize(&loom_runtime_module_vtable,
+diff --git a/loom/src/loom/runtime/program/module.h b/loom/src/loom/runtime/program/module.h
+index 3c12df7e..f4268868 100644
+--- a/loom/src/loom/runtime/program/module.h
++++ b/loom/src/loom/runtime/program/module.h
+@@ -27,6 +27,9 @@ typedef struct loom_runtime_stage_t {
+   // Retained native stage, mutually exclusive with command_buffer. Direct
+   // stages have no compiler-planned global transient workspace.
+   loom_runtime_dispatch_t* dispatch;
++  // Optional peer execution timeline (e.g. NPU). NULL executes on the module's
++  // primary execution timeline.
++  loom_runtime_execution_t* execution;
+ } loom_runtime_stage_t;
+ 
+ // Cold capabilities shared by every invocation of one model program.
+diff --git a/loom/src/loom/runtime/program/preparation.c b/loom/src/loom/runtime/program/preparation.c
+index d6c4efd9..f2b1a0e1 100644
+--- a/loom/src/loom/runtime/program/preparation.c
++++ b/loom/src/loom/runtime/program/preparation.c
+@@ -39,6 +39,7 @@ typedef enum loom_runtime_preparation_function_e {
+   LOOM_RUNTIME_PREPARATION_FUNCTION_HOST_STORAGE,
+   LOOM_RUNTIME_PREPARATION_FUNCTION_FEEDBACK,
+   LOOM_RUNTIME_PREPARATION_FUNCTION_REQUEST_STORAGE,
++  LOOM_RUNTIME_PREPARATION_FUNCTION_STAGE_DEVICE,
+   LOOM_RUNTIME_PREPARATION_FUNCTION_COUNT,
+ } loom_runtime_preparation_function_t;
+ 
+@@ -957,6 +958,16 @@ static iree_status_t loom_runtime_preparation_module_start(
+       status = loom_runtime_preparation_add_bank(preparation, stage, call);
+     } else if (function == LOOM_RUNTIME_PREPARATION_FUNCTION_WORKSPACE_LIMIT) {
+       status = loom_runtime_preparation_set_workspace_limit(stage, call);
++    } else if (function == LOOM_RUNTIME_PREPARATION_FUNCTION_STAGE_DEVICE) {
++      iree_string_view_t device = iree_string_view_empty();
++      IREE_RETURN_IF_ERROR(
++          loom_runtime_preparation_string_argument(call, 0, &device));
++      if (!device.size) {
++        return iree_make_status(IREE_STATUS_INVALID_ARGUMENT,
++                                "preparation stage device must not be empty");
++      }
++      status = loom_runtime_preparation_copy_string(
++          preparation, device, &stage->declaration.device);
+     } else {
+       iree_string_view_t key = iree_string_view_empty();
+       IREE_RETURN_IF_ERROR(
+@@ -992,6 +1003,10 @@ static const iree_vm_module_signature_type_t
+ static const iree_vm_module_signature_type_t
+     preparation_workspace_limit_arguments[] = {{IREE_VM_SCALAR_TYPE_I32, 0},
+                                                {IREE_VM_SCALAR_TYPE_I64, 0}};
++static const iree_vm_module_signature_type_t
++    preparation_stage_device_arguments[] = {
++        {IREE_VM_SCALAR_TYPE_I32, 0},
++        {IREE_VM_MODULE_SIGNATURE_TYPE_KIND_REF, 0}};
+ static const iree_vm_module_signature_type_t
+     preparation_config_i64_arguments[] = {
+         {IREE_VM_SCALAR_TYPE_I32, 0},
+@@ -1038,6 +1053,8 @@ static const iree_vm_module_callable_type_declaration_t
+                        .results = {preparation_stage_results, 1, 1, 0, 0}}},
+         {.signature = {.arguments = {preparation_workspace_limit_arguments, 2,
+                                      2, 0, 0}}},
++        {.signature = {.arguments = {preparation_stage_device_arguments, 2, 1,
++                                     1, 0}}},
+         {.signature = {.arguments = {preparation_storage_arguments, 2, 2, 0, 0},
+                        .results = {preparation_stage_results, 1, 1, 0, 0}}},
+         {.signature = {.arguments = {preparation_request_storage_arguments, 2,
+@@ -1061,49 +1078,52 @@ static const iree_vm_module_export_declaration_t preparation_exports[] = {
+      .callable_type_ordinal = 1,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_BIND_PARAMETERS},
+     {.export_name = IREE_SVL("config"),
+-     .callable_type_ordinal = 9,
++     .callable_type_ordinal = 10,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_CONFIG},
+     {.export_name = IREE_SVL("config_i64"),
+-     .callable_type_ordinal = 8,
++     .callable_type_ordinal = 9,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_CONFIG_I64},
+     {.export_name = IREE_SVL("dispatch"),
+-     .callable_type_ordinal = 6,
++     .callable_type_ordinal = 7,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_DISPATCH},
+     {.export_name = IREE_SVL("feedback"),
+      .callable_type_ordinal = 0,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_FEEDBACK},
+     {.export_name = IREE_SVL("host_storage"),
+-     .callable_type_ordinal = 4,
++     .callable_type_ordinal = 5,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_HOST_STORAGE},
+     {.export_name = IREE_SVL("memory_forecast"),
+      .callable_type_ordinal = 1,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_MEMORY_FORECAST},
+     {.export_name = IREE_SVL("parameter"),
+-     .callable_type_ordinal = 10,
++     .callable_type_ordinal = 11,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_PARAMETER},
+     {.export_name = IREE_SVL("parameter_arena"),
+      .callable_type_ordinal = 0,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_PARAMETER_ARENA},
+     {.export_name = IREE_SVL("parameter_bank"),
+-     .callable_type_ordinal = 11,
++     .callable_type_ordinal = 12,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_PARAMETER_BANK},
+     {.export_name = IREE_SVL("request_storage"),
+-     .callable_type_ordinal = 5,
++     .callable_type_ordinal = 6,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_REQUEST_STORAGE},
+     {.export_name = IREE_SVL("source"),
+-     .callable_type_ordinal = 7,
++     .callable_type_ordinal = 8,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_SOURCE},
+     {.export_name = IREE_SVL("source_append"),
+-     .callable_type_ordinal = 9,
++     .callable_type_ordinal = 10,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_SOURCE_APPEND},
+     {.export_name = IREE_SVL("source_scope"),
+      .callable_type_ordinal = 2,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_SOURCE_SCOPE},
+     {.export_name = IREE_SVL("stage"),
+-     .callable_type_ordinal = 6,
++     .callable_type_ordinal = 7,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_STAGE},
+-    {.export_name = IREE_SVL("storage"),
++    {.export_name = IREE_SVL("stage_device"),
+      .callable_type_ordinal = 4,
++     .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_STAGE_DEVICE},
++    {.export_name = IREE_SVL("storage"),
++     .callable_type_ordinal = 5,
+      .function_ordinal = LOOM_RUNTIME_PREPARATION_FUNCTION_STORAGE},
+     {.export_name = IREE_SVL("workspace_limit"),
+      .callable_type_ordinal = 3,
+@@ -1181,7 +1201,7 @@ iree_status_t loom_runtime_preparation_module_create(
+       .counts = {.function_count = LOOM_RUNTIME_PREPARATION_FUNCTION_COUNT,
+                  .callable_type_count = IREE_ARRAYSIZE(preparation_callables),
+                  .export_count = IREE_ARRAYSIZE(preparation_exports),
+-                 .callable_fields = {.value_count = 23, .ref_count = 12}},
++                 .callable_fields = {.value_count = 24, .ref_count = 13}},
+   };
+   iree_status_t status = iree_vm_module_initialize(
+       &preparation_module_vtable, &module->descriptor, &module->base);
+@@ -1389,6 +1409,7 @@ static bool loom_runtime_preparation_stage_code_equal(
+     const loom_runtime_preparation_stage_t* a,
+     const loom_runtime_preparation_stage_t* b) {
+   if (a->kind != b->kind || !iree_string_view_equal(a->root, b->root) ||
++      !iree_string_view_equal(a->device, b->device) ||
+       a->config.flags != b->config.flags ||
+       a->config.binding_count != b->config.binding_count ||
+       !iree_string_view_equal(
+diff --git a/loom/src/loom/runtime/program/preparation.h b/loom/src/loom/runtime/program/preparation.h
+index c6dc2e29..f50a9e1a 100644
+--- a/loom/src/loom/runtime/program/preparation.h
++++ b/loom/src/loom/runtime/program/preparation.h
+@@ -61,6 +61,9 @@ typedef enum loom_runtime_preparation_stage_kind_e {
+ typedef struct loom_runtime_preparation_stage_t {
+   // Exported command or kernel root in the model source catalog.
+   iree_string_view_t root;
++  // Optional peer execution device key in the model's shared pool; empty uses
++  // the deployment's primary execution device.
++  iree_string_view_t device;
+   // Product contract selected explicitly by stage or dispatch registration.
+   loom_runtime_preparation_stage_kind_t kind;
+   // Model-defined selection tag. The preparation service does not interpret it.
+diff --git a/loom/src/loom/runtime/program/stage_set.c b/loom/src/loom/runtime/program/stage_set.c
+index 01c4b3ac..1d73818a 100644
+--- a/loom/src/loom/runtime/program/stage_set.c
++++ b/loom/src/loom/runtime/program/stage_set.c
+@@ -35,6 +35,8 @@ struct loom_runtime_stage_set_job_t {
+   loom_runtime_sources_t sources;
+   // Retained catalog, either caller-provided or created by source indexing.
+   loom_runtime_jit_t* jit;
++  // Optional per-stage peer catalogs; NULL entries use |jit|.
++  loom_runtime_jit_t** stage_jits;
+   // Initial task result consumed only after task release.
+   iree_status_t status;
+   // Optional immutable layout consumer, independent of native readiness.
+@@ -74,6 +76,12 @@ static void loom_runtime_stage_set_job_release(
+   if (job->jit) {
+     loom_runtime_jit_report_snapshot(job->jit, &stages->compilation);
+   }
++  if (job->stage_jits) {
++    for (iree_host_size_t i = 0; i < stages->count; ++i) {
++      loom_runtime_jit_release(job->stage_jits[i]);
++    }
++    iree_allocator_free(stages->host_allocator, job->stage_jits);
++  }
+   loom_runtime_jit_release(job->jit);
+   const loom_runtime_stage_set_completion_fn_t completion = job->completion;
+   void* user_data = job->user_data;
+@@ -112,14 +120,16 @@ static void loom_runtime_stage_set_submit(loom_runtime_stage_set_job_t* job) {
+     const loom_runtime_preparation_stage_t* declaration =
+         loom_runtime_preparation_stage(job->preparation, i);
+     loom_runtime_stage_set_entry_t* entry = &job->entries[i];
++    loom_runtime_jit_t* stage_jit =
++        (job->stage_jits && job->stage_jits[i]) ? job->stage_jits[i] : job->jit;
+     iree_atomic_ref_count_inc(&job->ref_count);
+     status = declaration->kind == LOOM_RUNTIME_PREPARATION_STAGE_DISPATCH
+                  ? loom_runtime_jit_compile_dispatch_async(
+-                       job->jit, loom_runtime_jit_task_sink(job->jit),
++                       stage_jit, loom_runtime_jit_task_sink(stage_jit),
+                        declaration->root, &declaration->config,
+                        loom_runtime_stage_set_compiled, entry)
+                  : loom_runtime_jit_compile_async(
+-                       job->jit, loom_runtime_jit_task_sink(job->jit),
++                       stage_jit, loom_runtime_jit_task_sink(stage_jit),
+                        declaration->root, &declaration->config,
+                        job->layout ? loom_runtime_stage_set_layout : NULL,
+                        loom_runtime_stage_set_compiled, entry);
+@@ -227,9 +237,33 @@ iree_status_t loom_runtime_stage_set_compile_catalog_async(
+     loom_runtime_stage_set_layout_fn_t layout,
+     loom_runtime_stage_set_completion_fn_t completion, void* user_data,
+     iree_allocator_t host_allocator) {
++  return loom_runtime_stage_set_compile_catalogs_async(
++      jit, NULL, preparation, layout, completion, user_data, host_allocator);
++}
++
++iree_status_t loom_runtime_stage_set_compile_catalogs_async(
++    loom_runtime_jit_t* jit, loom_runtime_jit_t* const* stage_jits,
++    const loom_runtime_preparation_t* preparation,
++    loom_runtime_stage_set_layout_fn_t layout,
++    loom_runtime_stage_set_completion_fn_t completion, void* user_data,
++    iree_allocator_t host_allocator) {
+   loom_runtime_stage_set_job_t* job = NULL;
+   IREE_RETURN_IF_ERROR(loom_runtime_stage_set_job_create(
+       preparation, completion, user_data, host_allocator, &job));
++  if (stage_jits && job->stages->count) {
++    iree_status_t status = iree_allocator_malloc_array(
++        host_allocator, job->stages->count, sizeof(*job->stage_jits),
++        (void**)&job->stage_jits);
++    if (!iree_status_is_ok(status)) {
++      loom_runtime_stage_set_free(job->stages);
++      iree_allocator_free(host_allocator, job);
++      return status;
++    }
++    for (iree_host_size_t i = 0; i < job->stages->count; ++i) {
++      job->stage_jits[i] = stage_jits[i];
++      loom_runtime_jit_retain(stage_jits[i]);
++    }
++  }
+   job->jit = jit;
+   job->layout = layout;
+   loom_runtime_jit_retain(jit);
+diff --git a/loom/src/loom/runtime/program/stage_set.h b/loom/src/loom/runtime/program/stage_set.h
+index c31b9dc3..c7c010f2 100644
+--- a/loom/src/loom/runtime/program/stage_set.h
++++ b/loom/src/loom/runtime/program/stage_set.h
+@@ -67,6 +67,17 @@ iree_status_t loom_runtime_stage_set_compile_catalog_async(
+     loom_runtime_stage_set_completion_fn_t completion, void* user_data,
+     iree_allocator_t host_allocator);
+ 
++// Like loom_runtime_stage_set_compile_catalog_async, but allows individual
++// stages to compile against peer device catalogs. When |stage_jits| is
++// non-NULL, it has one entry per preparation stage; NULL entries fall back to
++// |jit|. Each distinct non-NULL catalog is retained through completion.
++iree_status_t loom_runtime_stage_set_compile_catalogs_async(
++    loom_runtime_jit_t* jit, loom_runtime_jit_t* const* stage_jits,
++    const loom_runtime_preparation_t* preparation,
++    loom_runtime_stage_set_layout_fn_t layout,
++    loom_runtime_stage_set_completion_fn_t completion, void* user_data,
++    iree_allocator_t host_allocator);
++
+ void loom_runtime_stage_set_free(loom_runtime_stage_set_t* stages);
+ 
+ #ifdef __cplusplus
+diff --git a/loom/src/loom/serve/service/text/model.c b/loom/src/loom/serve/service/text/model.c
+index 4d99b3e8..682c7b30 100644
+--- a/loom/src/loom/serve/service/text/model.c
++++ b/loom/src/loom/serve/service/text/model.c
+@@ -179,6 +179,48 @@ static iree_status_t loom_serve_text_load_prepare(
+       model->host_allocator, stage_count, sizeof(*model->stages),
+       (void**)&model->stages));
+   model->stage_count = stage_count;
++  const iree_string_view_t primary_name =
++      loom_runtime_device_name(model->device_owner);
++  for (iree_host_size_t i = 0; i < stage_count; ++i) {
++    const loom_runtime_preparation_stage_t* decl =
++        loom_runtime_preparation_stage(model->source.preparation, i);
++    if (!decl->device.size ||
++        iree_string_view_equal(decl->device, primary_name)) {
++      continue;
++    }
++    loom_runtime_device_t* peer =
++        loom_runtime_device_find_peer(model->device_owner, decl->device);
++    if (!peer) {
++      return iree_make_status(IREE_STATUS_INVALID_ARGUMENT,
++                              "stage %zu targets unknown peer device '%.*s'", i,
++                              (int)decl->device.size, decl->device.data);
++    }
++    if (!loom_runtime_device_pool_admits(peer, model->pool)) {
++      return iree_make_status(
++          IREE_STATUS_INVALID_ARGUMENT,
++          "model pool does not include peer device '%.*s' for stage %zu",
++          (int)decl->device.size, decl->device.data, i);
++    }
++    iree_host_size_t peer_index = 0;
++    while (peer_index < model->peer_count &&
++           model->peers[peer_index].device != peer) {
++      ++peer_index;
++    }
++    if (peer_index == model->peer_count) {
++      IREE_RETURN_IF_ERROR(iree_allocator_realloc_array(
++          model->host_allocator, model->peer_count + 1, sizeof(*model->peers),
++          (void**)&model->peers));
++      model->peers[peer_index] = (loom_serve_text_peer_t){.device = peer};
++      ++model->peer_count;
++      IREE_RETURN_IF_ERROR(loom_runtime_device_create_jit(
++          peer, &options->sources, &options->kernel_sanitizer,
++          &model->peers[peer_index].compilation,
++          &model->peers[peer_index].jit));
++    }
++    model->stages[i].peer_index = peer_index + 1;
++    model->stages[i].queue_family =
++        iree_hal_queue_family(loom_runtime_device_dispatch_queue(peer));
++  }
+   return iree_ok_status();
+ }
+ 
+@@ -260,6 +302,16 @@ static void loom_serve_text_load_ready(void* user_data,
+ static iree_status_t loom_serve_text_load_bind(loom_serve_text_model_t* model) {
+   IREE_RETURN_IF_ERROR(loom_runtime_device_create_execution(
+       model->device_owner, model->pool, &model->execution));
++  for (iree_host_size_t p = 0; p < model->peer_count; ++p) {
++    IREE_RETURN_IF_ERROR(loom_runtime_device_create_execution(
++        model->peers[p].device, model->pool, &model->peers[p].execution));
++  }
++  for (iree_host_size_t i = 0; i < model->stage_count; ++i) {
++    if (model->stages[i].peer_index) {
++      model->stages[i].execution =
++          model->peers[model->stages[i].peer_index - 1].execution;
++    }
++  }
+   IREE_RETURN_IF_ERROR(loom_serve_text_stages_bind(
+       model->device_owner, model->pool, model->source.preparation,
+       model->source.shared_stage_count, model->stage_count, model->stages,
+@@ -519,9 +571,30 @@ iree_status_t loom_serve_text_load_advance(loom_serve_text_load_t* load,
+         iree_slim_mutex_lock(&load->event.mutex);
+         load->event.stages_compiling = true;
+         iree_slim_mutex_unlock(&load->event.mutex);
+-        status = loom_runtime_stage_set_compile_catalog_async(
+-            model->jit, model->source.preparation, loom_serve_text_load_layout,
+-            loom_serve_text_load_compiled, load, load->host_allocator);
++        if (model->peer_count) {
++          loom_runtime_jit_t** stage_jits = NULL;
++          status = iree_allocator_malloc_array(
++              load->host_allocator, model->stage_count, sizeof(*stage_jits),
++              (void**)&stage_jits);
++          if (iree_status_is_ok(status)) {
++            for (iree_host_size_t i = 0; i < model->stage_count; ++i) {
++              stage_jits[i] =
++                  model->stages[i].peer_index
++                      ? model->peers[model->stages[i].peer_index - 1].jit
++                      : NULL;
++            }
++            status = loom_runtime_stage_set_compile_catalogs_async(
++                model->jit, stage_jits, model->source.preparation,
++                loom_serve_text_load_layout, loom_serve_text_load_compiled,
++                load, load->host_allocator);
++            iree_allocator_free(load->host_allocator, stage_jits);
++          }
++        } else {
++          status = loom_runtime_stage_set_compile_catalog_async(
++              model->jit, model->source.preparation,
++              loom_serve_text_load_layout, loom_serve_text_load_compiled, load,
++              load->host_allocator);
++        }
+         submitted = iree_status_is_ok(status);
+         if (!submitted) {
+           iree_slim_mutex_lock(&load->event.mutex);
+@@ -628,6 +701,10 @@ iree_status_t loom_serve_text_load_advance(loom_serve_text_load_t* load,
+     // of the load catalog. Every preparation producer has retired by here.
+     loom_runtime_jit_release(model->jit);
+     model->jit = NULL;
++    for (iree_host_size_t p = 0; p < model->peer_count; ++p) {
++      loom_runtime_jit_release(model->peers[p].jit);
++      model->peers[p].jit = NULL;
++    }
+   }
+   if (!iree_status_is_ok(status)) {
+     // Binding may already have queued backing allocation. Failure of a later
+@@ -724,6 +801,12 @@ void loom_serve_text_model_retire(loom_serve_text_model_t* model,
+     loom_runtime_execution_set_retirement_observer(model->execution, wake,
+                                                    user_data);
+   }
++  for (iree_host_size_t p = 0; p < model->peer_count; ++p) {
++    if (model->peers[p].execution) {
++      loom_runtime_execution_set_retirement_observer(model->peers[p].execution,
++                                                     wake, user_data);
++    }
++  }
+   for (iree_host_size_t i = 0; i < model->parameters.count; ++i) {
+     loom_runtime_weights_set_retirement_observer(model->parameters.plans[i],
+                                                  wake, user_data);
+@@ -748,6 +831,10 @@ bool loom_serve_text_model_is_retired(loom_serve_text_model_t* model) {
+   bool retired = !loom_serve_text_warmup_is_pending(model->warmup) &&
+                  (!model->execution ||
+                   loom_runtime_execution_is_retired(model->execution));
++  for (iree_host_size_t p = 0; p < model->peer_count; ++p) {
++    retired &= !model->peers[p].execution ||
++               loom_runtime_execution_is_retired(model->peers[p].execution);
++  }
+   for (iree_host_size_t i = 0; i < model->parameters.count; ++i) {
+     retired &= loom_runtime_weights_is_retired(model->parameters.plans[i]);
+   }
+@@ -796,6 +883,11 @@ iree_status_t loom_serve_text_model_free_retired(
+   iree_allocator_free(model->host_allocator, model->invocation.grants);
+   iree_allocator_free(model->host_allocator, model->checkpoints);
+   loom_runtime_execution_release(model->execution);
++  for (iree_host_size_t p = 0; p < model->peer_count; ++p) {
++    loom_runtime_jit_release(model->peers[p].jit);
++    loom_runtime_execution_release(model->peers[p].execution);
++  }
++  iree_allocator_free(model->host_allocator, model->peers);
+   loom_serve_text_source_deinitialize(&model->source);
+   iree_allocator_free(model->host_allocator, model);
+   return iree_ok_status();
+@@ -811,6 +903,12 @@ iree_status_t loom_serve_text_model_free(loom_serve_text_model_t* model) {
+   iree_status_t status = model->execution
+                              ? loom_runtime_execution_drain(model->execution)
+                              : iree_ok_status();
++  for (iree_host_size_t p = 0; p < model->peer_count; ++p) {
++    if (model->peers[p].execution) {
++      status = iree_status_join(
++          status, loom_runtime_execution_drain(model->peers[p].execution));
++    }
++  }
+   for (iree_host_size_t i = 0; i < model->parameters.count; ++i) {
+     status = iree_status_join(status, loom_runtime_weights_await_retirement(
+                                           model->parameters.plans[i]));
+@@ -1623,6 +1721,16 @@ iree_status_t loom_serve_text_model_submit_epoch(
+ 
+ iree_status_t loom_serve_text_model_complete_epoch(
+     loom_serve_text_model_t* model, loom_serve_text_result_t* out_results) {
++  for (iree_host_size_t p = 0; p < model->peer_count; ++p) {
++    if (!model->peers[p].execution) {
++      continue;
++    }
++    const loom_runtime_execution_frontier_t peer_frontier =
++        loom_runtime_execution_frontier(model->peers[p].execution);
++    uint64_t current = 0;
++    IREE_RETURN_IF_ERROR(
++        iree_hal_semaphore_query(peer_frontier.semaphores[0], &current));
++  }
+   const loom_serve_text_media_epoch_t* media = &model->invocation.media;
+   iree_vm_buffer_t* media_plan =
+       media->plan ? media->plan : model->control.host.buffers[TEXT_HOST_INPUT];
+diff --git a/loom/src/loom/serve/service/text/model_instance.h b/loom/src/loom/serve/service/text/model_instance.h
+index 0d35998d..c65e2ed4 100644
+--- a/loom/src/loom/serve/service/text/model_instance.h
++++ b/loom/src/loom/serve/service/text/model_instance.h
+@@ -25,6 +25,18 @@ typedef enum loom_serve_text_step_kind_e {
+   TEXT_STEP_DECODE,
+ } loom_serve_text_step_kind_t;
+ 
++// Peer execution device (e.g. NPU) sharing the model's pool.
++typedef struct loom_serve_text_peer_t {
++  // Borrowed peer device from the same device group.
++  loom_runtime_device_t* device;
++  // Load-owned peer JIT catalog, released after preparation retires.
++  loom_runtime_jit_t* jit;
++  // Owned peer execution timeline over model->pool.
++  loom_runtime_execution_t* execution;
++  // Independent compilation report avoiding races with primary compilation.
++  loom_runtime_compilation_report_t compilation;
++} loom_serve_text_peer_t;
++
+ // Model-owned execution and row storage shared by bootstrap, invocation, and
+ // continuation ownership. Services borrow opaque model/row handles, not these
+ // representations; all mutation is serialized by the owning model service.
+@@ -49,6 +61,9 @@ struct loom_serve_text_model_t {
+   iree_hal_queue_t* transfer;
+   // Owned model stage/input timeline with independently retired feedback.
+   loom_runtime_execution_t* execution;
++  // Peer execution devices referenced by stages in the same shared pool.
++  iree_host_size_t peer_count;
++  loom_serve_text_peer_t* peers;
+   // Cold recording policy for every reusable stage in this residency.
+   iree_hal_command_buffer_mode_t command_mode;
+   // Load-owned source index and compiler, released after preparation retires.
+diff --git a/loom/src/loom/serve/service/text/stages.c b/loom/src/loom/serve/service/text/stages.c
+index ce31a52d..491a463e 100644
+--- a/loom/src/loom/serve/service/text/stages.c
++++ b/loom/src/loom/serve/service/text/stages.c
+@@ -316,9 +316,11 @@ static void loom_serve_text_record_execute(loomc_task_t* base,
+     }
+     loom_serve_text_stage_t* stage = &job->stages[index];
+     if (stage->program) {
++      const iree_hal_queue_family_t* family =
++          stage->queue_family ? stage->queue_family : job->queue_family;
+       task->status = loom_runtime_jit_stage_record(
+-          stage->compiled, job->queue_family, job->mode, NULL,
+-          stage->fixed_buffers, &stage->command);
++          stage->compiled, family, job->mode, NULL, stage->fixed_buffers,
++          &stage->command);
+     }
+   }
+   if (!iree_status_is_ok(task->status)) {
+@@ -388,6 +390,7 @@ loom_runtime_stage_t loom_serve_text_stage_binding(
+     return (loom_runtime_stage_t){
+         .dispatch = dispatch,
+         .binding_count = loom_runtime_dispatch_binding_count(dispatch),
++        .execution = stage->execution,
+     };
+   }
+   const loom_cmd_program_requirements_t* requirements =
+@@ -397,5 +400,6 @@ loom_runtime_stage_t loom_serve_text_stage_binding(
+       .binding_count = requirements->rebindable_binding_count -
+                        (requirements->transient.required_byte_length != 0),
+       .transient = requirements->transient,
++      .execution = stage->execution,
+   };
+ }
+diff --git a/loom/src/loom/serve/service/text/stages.h b/loom/src/loom/serve/service/text/stages.h
+index afab109f..fbd02f7e 100644
+--- a/loom/src/loom/serve/service/text/stages.h
++++ b/loom/src/loom/serve/service/text/stages.h
+@@ -29,6 +29,12 @@ typedef struct loom_serve_text_stage_t {
+   uint32_t fixed_buffer_count;
+   // Owned views of immutable parameter groups, in reflected fixed-root order.
+   iree_hal_buffer_t** fixed_buffers;
++  // Optional peer queue family for recording; NULL uses primary device family.
++  const iree_hal_queue_family_t* queue_family;
++  // Optional borrowed peer execution timeline; NULL uses primary execution.
++  loom_runtime_execution_t* execution;
++  // Zero for primary device, or 1-based index into model->peers.
++  iree_host_size_t peer_index;
+ } loom_serve_text_stage_t;
+ 
+ // Checkpoint domains shared by every stage and retained by one model residency.
