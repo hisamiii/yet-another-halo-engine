@@ -30,12 +30,13 @@ ROLES = [
     "ffn_down",
 ]
 RESIDUAL_ROLES = {"ssm_out", "attn_output", "ffn_down"}
+F32IN_RESIDUAL_ROLES = {"attn_output"}
 
 DECODE_KERNEL = {
-    "Q4_K":    "ggml_linear_q4k_q8_1_x4",
-    "Q5_K":    "ggml_linear_q5k_q8_1_x4",
-    "Q6_K":    "ggml_linear_q6k_q8_1_x4",
-    "Q8_0":    "ggml_linear_q8_0_q8_1_x4",
+    "Q4_K":    "ggml_linear_q4_k_q8_1_x4_ud",
+    "Q5_K":    "ggml_linear_q5_k_q8_1_x4_ud",
+    "Q6_K":    "ggml_linear_q6_k_q8_1_x4_ud",
+    "Q8_0":    "ggml_linear_q8_0_q8_1_x4_ud",
     "IQ4_XS":  "ggml_linear_iq4_xs_q8_1_x4",
     "Q3_K":    "ggml_linear_q3_k_q8_1_x4",
     "IQ3_S":   "ggml_linear_iq3_s_q8_1_x4",
@@ -83,9 +84,14 @@ def main() -> None:
         dk = DECODE_KERNEL[qtype]
         wk = WMMA_KERNEL[qtype]
         used_decode.add(dk)
+        if role in RESIDUAL_ROLES:
+            used_decode.add(dk + "_residual")
         used_wmma.add(wk)
         if role in RESIDUAL_ROLES:
-            used_wmma_res.add(wk + "_residual")
+            if role in F32IN_RESIDUAL_ROLES:
+                used_wmma_res.add(wk.replace("_f16_wmma", "_f32in_wmma_residual"))
+            else:
+                used_wmma_res.add(wk + "_residual")
         by_role[role].append((layer, name, qtype, nbytes, dk, wk))
 
     lines = [
@@ -110,6 +116,25 @@ def main() -> None:
             f"%input: buffer, %weight: buffer, %output: buffer)"
         )
 
+    # Collect fused ffn_gate + ffn_up -> F16 SwiGLU pairs across all layers
+    gate_by_layer = {e[0]: e for e in by_role["ffn_gate"]}
+    up_by_layer = {e[0]: e for e in by_role["ffn_up"]}
+    used_pairs = set()
+    pair_items = []
+    for layer in sorted(gate_by_layer.keys() & up_by_layer.keys()):
+        _, gname, gtype, gbytes, _, _ = gate_by_layer[layer]
+        _, uname, utype, ubytes, _, _ = up_by_layer[layer]
+        pk = f"ggml_linear_{gtype.lower()}_{utype.lower()}_f16_wmma_swiglu_pair"
+        used_pairs.add(pk)
+        pair_items.append((layer, gname, gbytes, uname, ubytes, pk))
+    lines.append("")
+    for pk in sorted(used_pairs):
+        lines.append(
+            f"kernel.decl @{pk}(%token_count: index, %input_size: index, %output_size: index) "
+            f"launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, "
+            f"%input: buffer, %w_gate: buffer, %w_up: buffer, %output: buffer)"
+        )
+
     for role in ROLES:
         items = sorted(by_role[role], key=lambda e: e[0])
         # Decode command
@@ -131,6 +156,27 @@ def main() -> None:
             "  command.return",
             "}",
         ]
+
+        # Decode/cohort residual-add command for output/down projections
+        if role in RESIDUAL_ROLES:
+            lines += [
+                "",
+                f"command.def public target(@qwen38_execution) @ud_proj_{role}_decode_res(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)] {{",
+                "  scf.switch %layer {",
+            ]
+            for layer, tname, qtype, nbytes, dk, _ in items:
+                lines += [
+                    f"    case {layer} {{",
+                    f'      %w = command.parameter %parameters, "{tname}" : view<{nbytes}xi8>',
+                    f"      kernel.launch @{dk}_residual[%tok, %k, %n](%tok, %k, %n, %q8_in, %w, %out) : [index, index, index](index, index, index, buffer, view<{nbytes}xi8>, buffer)",
+                    "    }",
+                ]
+            lines += [
+                "    default {}",
+                "  }",
+                "  command.return",
+                "}",
+            ]
 
         # Prefill command (store)
         lines += [
@@ -160,10 +206,11 @@ def main() -> None:
                 "  scf.switch %layer {",
             ]
             for layer, tname, qtype, nbytes, _, wk in items:
+                rk = wk.replace("_f16_wmma", "_f32in_wmma_residual") if role in F32IN_RESIDUAL_ROLES else (wk + "_residual")
                 lines += [
                     f"    case {layer} {{",
                     f'      %w = command.parameter %parameters, "{tname}" : view<{nbytes}xi8>',
-                    f"      kernel.launch @{wk}_residual[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<{nbytes}xi8>, buffer)",
+                    f"      kernel.launch @{rk}[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<{nbytes}xi8>, buffer)",
                     "    }",
                 ]
             lines += [
@@ -172,6 +219,27 @@ def main() -> None:
                 "  command.return",
                 "}",
             ]
+
+    # Fused FFN gate + up + SiLU -> F16 prefill dispatch
+    lines += [
+        "",
+        "command.def public target(@qwen38_execution) @ud_proj_ffn_swiglu_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)] {",
+        "  scf.switch %layer {",
+    ]
+    for layer, gname, gbytes, uname, ubytes, pk in pair_items:
+        lines += [
+            f"    case {layer} {{",
+            f'      %wg = command.parameter %parameters, "{gname}" : view<{gbytes}xi8>',
+            f'      %wu = command.parameter %parameters, "{uname}" : view<{ubytes}xi8>',
+            f"      kernel.launch @{pk}[%tok_cap, %k, %n](%control, %k, %n, %x, %wg, %wu, %y) : [index, index, index](buffer, index, index, buffer, view<{gbytes}xi8>, view<{ubytes}xi8>, buffer)",
+            "    }",
+        ]
+    lines += [
+        "    default {}",
+        "  }",
+        "  command.return",
+        "}",
+    ]
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(lines) + "\n")

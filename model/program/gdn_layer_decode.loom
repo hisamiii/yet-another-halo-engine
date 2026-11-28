@@ -4,13 +4,14 @@ target.decl @qwen38_execution
 
 command.decl @ud_proj_attn_qkv_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
 command.decl @ud_proj_attn_gate_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
-command.decl @ud_proj_ssm_out_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_ssm_out_decode_res(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
 command.decl @ud_proj_ffn_gate_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
 command.decl @ud_proj_ffn_up_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
-command.decl @ud_proj_ffn_down_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_ffn_down_decode_res(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
 
 kernel.decl @ggml_quantize_q8_1_x4_f32(%token_count: index, %input_size: index) launch(%token_count_argument: index, %input_size_argument: index, %input: buffer, %output: buffer)
-kernel.decl @ggml_linear_q8_0_q8_1_x4(%token_count: index, %input_size: index, %output_size: index) launch(%token_count_argument: index, %input_size_argument: index, %output_size_argument: index, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @ggml_linear_q8_0_q8_1_x4_ud(%token_count: index, %input_size: index, %output_size: index) launch(%token_count_argument: index, %input_size_argument: index, %output_size_argument: index, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @ud_swiglu_q8_1_x4_f32(%token_count: index) launch(%token_count_argument: index, %gate: buffer, %up: buffer, %output_q8: buffer)
 
 command.decl @qwen38_dispatch_rmsnorm_q8_1_x4_f32_decode(%epsilon: f32) launch(%input: buffer, %weight: buffer, %output_f32: buffer, %output_q8: buffer)
 kernel.decl @qwen38_residual_add_f32_decode() launch(%lhs: buffer, %rhs: buffer, %output: buffer)
@@ -74,8 +75,8 @@ command.def public target(@qwen38_execution) @qwen38_gdn_layer_decode(%layer: in
   command.concurrent {
     command.launch @ud_proj_attn_qkv_decode[%layer, %token_count, %hidden_size, %qkv_size](%parameters, %normalized_q8, %qkv) : [index, index, index, index](buffer, buffer, buffer)
     command.launch @ud_proj_attn_gate_decode[%layer, %token_count, %hidden_size, %gdn_size](%parameters, %normalized_q8, %z) : [index, index, index, index](buffer, buffer, buffer)
-    kernel.launch @ggml_linear_q8_0_q8_1_x4[%token_count, %hidden_size, %gate_size](%token_count, %hidden_size, %gate_size, %normalized_q8, %alpha_weight, %alpha) : [index, index, index](index, index, index, buffer, view<261120xi8>, buffer)
-    kernel.launch @ggml_linear_q8_0_q8_1_x4[%token_count, %hidden_size, %gate_size](%token_count, %hidden_size, %gate_size, %normalized_q8, %beta_weight, %beta) : [index, index, index](index, index, index, buffer, view<261120xi8>, buffer)
+    kernel.launch @ggml_linear_q8_0_q8_1_x4_ud[%token_count, %hidden_size, %gate_size](%token_count, %hidden_size, %gate_size, %normalized_q8, %alpha_weight, %alpha) : [index, index, index](index, index, index, buffer, view<261120xi8>, buffer)
+    kernel.launch @ggml_linear_q8_0_q8_1_x4_ud[%token_count, %hidden_size, %gate_size](%token_count, %hidden_size, %gate_size, %normalized_q8, %beta_weight, %beta) : [index, index, index](index, index, index, buffer, view<261120xi8>, buffer)
   }
 
   %qkv_silu = buffer.alloca<global> align(256) %qkv_bytes : buffer
@@ -89,10 +90,8 @@ command.def public target(@qwen38_execution) @qwen38_gdn_layer_decode(%layer: in
   kernel.launch @qwen38_gdn_norm_gate_decode(%epsilon, %raw_gdn, %ssm_norm_weight, %z, %gated_gdn) : (f32, buffer, view<128xf32>, buffer, buffer)
 
   %gated_gdn_q8 = buffer.alloca<global> align(256) %gdn_q8_bytes : buffer
-  %attention_output = buffer.alloca<global> align(256) %hidden_bytes : buffer
   kernel.launch @ggml_quantize_q8_1_x4_f32[%token_count, %gdn_size](%token_count, %gdn_size, %gated_gdn, %gated_gdn_q8) : [index, index](index, index, buffer, buffer)
-  command.launch @ud_proj_ssm_out_decode[%layer, %token_count, %gdn_size, %hidden_size](%parameters, %gated_gdn_q8, %attention_output) : [index, index, index, index](buffer, buffer, buffer)
-  kernel.launch @qwen38_residual_add_f32_decode(%residual, %attention_output, %residual) : (buffer, buffer, buffer)
+  command.launch @ud_proj_ssm_out_decode_res[%layer, %token_count, %gdn_size, %hidden_size](%parameters, %gated_gdn_q8, %residual) : [index, index, index, index](buffer, buffer, buffer)
 
   %post_normalized = buffer.alloca<global> align(256) %hidden_bytes : buffer
   %post_normalized_q8 = buffer.alloca<global> align(256) %hidden_q8_bytes : buffer
@@ -105,13 +104,9 @@ command.def public target(@qwen38_execution) @qwen38_gdn_layer_decode(%layer: in
     command.launch @ud_proj_ffn_up_decode[%layer, %token_count, %hidden_size, %ffn_size](%parameters, %post_normalized_q8, %ffn_up) : [index, index, index, index](buffer, buffer, buffer)
   }
 
-  %swiglu = buffer.alloca<global> align(256) %ffn_bytes : buffer
   %swiglu_q8 = buffer.alloca<global> align(256) %ffn_q8_bytes : buffer
-  %ffn_output = buffer.alloca<global> align(256) %hidden_bytes : buffer
-  kernel.launch @qwen38_swiglu_f32_decode(%ffn_gate, %ffn_up, %swiglu) : (buffer, buffer, buffer)
-  kernel.launch @ggml_quantize_q8_1_x4_f32[%token_count, %ffn_size](%token_count, %ffn_size, %swiglu, %swiglu_q8) : [index, index](index, index, buffer, buffer)
-  command.launch @ud_proj_ffn_down_decode[%layer, %token_count, %ffn_size, %hidden_size](%parameters, %swiglu_q8, %ffn_output) : [index, index, index, index](buffer, buffer, buffer)
-  kernel.launch @qwen38_residual_add_f32_decode(%residual, %ffn_output, %residual) : (buffer, buffer, buffer)
+  kernel.launch @ud_swiglu_q8_1_x4_f32[%token_count](%token_count, %ffn_gate, %ffn_up, %swiglu_q8) : [index](index, buffer, buffer, buffer)
+  command.launch @ud_proj_ffn_down_decode_res[%layer, %token_count, %ffn_size, %hidden_size](%parameters, %swiglu_q8, %residual) : [index, index, index, index](buffer, buffer, buffer)
   command.return
 }
 

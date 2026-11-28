@@ -1,0 +1,156 @@
+// Single-token grouped-query attention preparation and evaluation with KV8 cache.
+
+template.decl @qwen38.attention.rope_text_value(%position: i32, %lane0: index, %normalized_head: buffer) -> (f32)
+func.decl @qwen38_kv8_quantize_store(%val: f32, %lane0: index, %head0: index, %physical_position: index, %physical_capacity: index, %cache: buffer, %cache_origin: offset)
+func.decl @qwen38_kv8_load_f32(%cache: buffer, %cache_origin: offset, %cache_capacity: index, %token: index, %head0: index, %lane0: index) -> (f32)
+
+config.decl @qwen38.attention.cache_capacity : %value: index where [range(%value, 1, 262144)]
+
+kernel.def export("qwen38_attention_query_prepare_decode") @qwen38_attention_query_prepare_decode() {
+  %unit = index.constant 1 : index
+  %head_count = index.constant 24 : index
+  %workgroup_size = index.constant 256 : index
+  kernel.launch.config workgroups(%head_count, %unit, %unit) workgroup_size(%workgroup_size, %unit, %unit) : index
+} launch(%epsilon: f32, %control: buffer, %query_gate_projection: buffer, %norm_weight: buffer, %query: buffer, %gate: buffer) {
+  %head0 = kernel.workgroup.id<x> : index
+  %head = index.assume %head0 [range(%head0, 0, 23)] : index
+  %lane0 = kernel.workitem.id<x> : index
+  %lane = index.assume %lane0 [range(%lane0, 0, 255)] : index
+  %c0_offset = index.constant 0 : offset
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %projection_view = buffer.view %query_gate_projection[%c0_offset] : buffer -> view<12288xf32>
+  %weight_view = buffer.view %norm_weight[%c0_offset] : buffer -> view<256xf32>
+  %control_view = buffer.view %control[%c0_offset] : buffer -> view<1xi32>
+  %query_view = buffer.view %query[%c0_offset] : buffer -> view<6144xf32>
+  %gate_view = buffer.view %gate[%c0_offset] : buffer -> view<6144xf32>
+  %head_projection_base = index.mul %head, %c512 : index
+  %query_index = index.add %head_projection_base, %lane : index
+  %gate_head_base = index.add %head_projection_base, %c256 : index
+  %gate_index = index.add %gate_head_base, %lane : index
+  %output_head_base = index.mul %head, %c256 : index
+  %output_index = index.add %output_head_base, %lane : index
+  %raw_query = view.load %projection_view[%query_index] : view<12288xf32> -> f32
+  %raw_gate = view.load %projection_view[%gate_index] : view<12288xf32> -> f32
+  %square = scalar.mulf<reassoc|nnan|ninf|nsz|contract> %raw_query, %raw_query : f32
+  %sum = kernel.workgroup.reduce<addf> %square : f32
+  %head_size_f32 = scalar.constant 256.0 : f32
+  %mean = scalar.divf<nnan|ninf|nsz|arcp> %sum, %head_size_f32 : f32
+  %biased_mean = scalar.addf<nnan|ninf|nsz> %mean, %epsilon : f32
+  %inverse_rms = scalar.rsqrtf<nnan|ninf|nsz|afn> %biased_mean : f32
+  %weight = view.load %weight_view[%lane] : view<256xf32> -> f32
+  %normalized0 = scalar.mulf<nnan|ninf|nsz> %raw_query, %inverse_rms : f32
+  %normalized = scalar.mulf<nnan|ninf|nsz> %normalized0, %weight : f32
+  %scratch_bytes = index.constant 1024 : offset
+  %scratch = buffer.alloca<workgroup> align(16) %scratch_bytes : buffer
+  %scratch_view = buffer.view %scratch[%c0_offset] : buffer -> view<256xf32>
+  view.store %normalized, %scratch_view[%lane] : f32, view<256xf32>
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  %position = view.load %control_view[0] : view<1xi32> -> i32
+  %rotated = template.apply<@qwen38.attention.rope_text_value>(%position, %lane, %scratch) : (i32, index, buffer) -> (f32)
+  %gate_value = scalar.logisticf<afn> %raw_gate : f32
+  view.store %rotated, %query_view[%output_index] : f32, view<6144xf32>
+  view.store %gate_value, %gate_view[%output_index] : f32, view<6144xf32>
+  kernel.return
+}
+
+kernel.def export("qwen38_attention_kv_prepare_decode") @qwen38_attention_kv_prepare_decode() {
+  %unit = index.constant 1 : index
+  %head_count = index.constant 4 : index
+  %workgroup_size = index.constant 256 : index
+  kernel.launch.config workgroups(%head_count, %unit, %unit) workgroup_size(%workgroup_size, %unit, %unit) : index
+} launch(%epsilon: f32, %control: buffer, %key_projection: buffer, %value_projection: buffer, %norm_weight: buffer, %key_cache: buffer, %value_cache: buffer) {
+  %cache_capacity = config.get @qwen38.attention.cache_capacity : index
+  %head0 = kernel.workgroup.id<x> : index
+  %head = index.assume %head0 [range(%head0, 0, 3)] : index
+  %lane0 = kernel.workitem.id<x> : index
+  %lane = index.assume %lane0 [range(%lane0, 0, 255)] : index
+  %c0_offset = index.constant 0 : offset
+  %c256 = index.constant 256 : index
+  %key_projection_view = buffer.view %key_projection[%c0_offset] : buffer -> view<1024xf32>
+  %value_projection_view = buffer.view %value_projection[%c0_offset] : buffer -> view<1024xf32>
+  %weight_view = buffer.view %norm_weight[%c0_offset] : buffer -> view<256xf32>
+  %control_view = buffer.view %control[%c0_offset] : buffer -> view<1xi32>
+  %head_base = index.mul %head, %c256 : index
+  %projection_index = index.add %head_base, %lane : index
+  %raw_key = view.load %key_projection_view[%projection_index] : view<1024xf32> -> f32
+  %raw_value = view.load %value_projection_view[%projection_index] : view<1024xf32> -> f32
+  %square = scalar.mulf<reassoc|nnan|ninf|nsz|contract> %raw_key, %raw_key : f32
+  %sum = kernel.workgroup.reduce<addf> %square : f32
+  %head_size_f32 = scalar.constant 256.0 : f32
+  %mean = scalar.divf<nnan|ninf|nsz|arcp> %sum, %head_size_f32 : f32
+  %biased_mean = scalar.addf<nnan|ninf|nsz> %mean, %epsilon : f32
+  %inverse_rms = scalar.rsqrtf<nnan|ninf|nsz|afn> %biased_mean : f32
+  %weight = view.load %weight_view[%lane] : view<256xf32> -> f32
+  %normalized0 = scalar.mulf<nnan|ninf|nsz> %raw_key, %inverse_rms : f32
+  %normalized = scalar.mulf<nnan|ninf|nsz> %normalized0, %weight : f32
+  %scratch_bytes = index.constant 1024 : offset
+  %scratch = buffer.alloca<workgroup> align(16) %scratch_bytes : buffer
+  %scratch_view = buffer.view %scratch[%c0_offset] : buffer -> view<256xf32>
+  view.store %normalized, %scratch_view[%lane] : f32, view<256xf32>
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  %position_i32 = view.load %control_view[0] : view<1xi32> -> i32
+  %position0 = index.cast %position_i32 : i32 to index
+  %position = index.assume %position0 [range(%position0, 0, 262143), lt(%position0, %cache_capacity)] : index
+  %rotated = template.apply<@qwen38.attention.rope_text_value>(%position_i32, %lane, %scratch) : (i32, index, buffer) -> (f32)
+  func.call @qwen38_kv8_quantize_store(%rotated, %lane, %head, %position, %cache_capacity, %key_cache, %c0_offset) : (f32, index, index, index, index, buffer, offset)
+  func.call @qwen38_kv8_quantize_store(%raw_value, %lane, %head, %position, %cache_capacity, %value_cache, %c0_offset) : (f32, index, index, index, index, buffer, offset)
+  kernel.return
+}
+
+kernel.def export("qwen38_attention_decode") @qwen38_attention_decode() {
+  %unit = index.constant 1 : index
+  %head_count = index.constant 24 : index
+  %workgroup_size = index.constant 256 : index
+  kernel.launch.config workgroups(%head_count, %unit, %unit) workgroup_size(%workgroup_size, %unit, %unit) : index
+} launch(%control: buffer, %query: buffer, %gate: buffer, %key_cache: buffer, %value_cache: buffer, %output: buffer) {
+  %cache_capacity = config.get @qwen38.attention.cache_capacity : index
+  %head0 = kernel.workgroup.id<x> : index
+  %head = index.assume %head0 [range(%head0, 0, 23)] : index
+  %lane0 = kernel.workitem.id<x> : index
+  %lane = index.assume %lane0 [range(%lane0, 0, 255)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c6 = index.constant 6 : index
+  %c256 = index.constant 256 : index
+  %c0_offset = index.constant 0 : offset
+  %c0_f32 = scalar.constant 0.0 : f32
+  %negative_large = scalar.constant -3.4028234663852886e+38 : f32
+  %attention_scale = scalar.constant 0.0625 : f32
+  %control_view = buffer.view %control[%c0_offset] : buffer -> view<1xi32>
+  %query_view = buffer.view %query[%c0_offset] : buffer -> view<6144xf32>
+  %gate_view = buffer.view %gate[%c0_offset] : buffer -> view<6144xf32>
+  %output_view = buffer.view %output[%c0_offset] : buffer -> view<6144xf32>
+  %position_i32 = view.load %control_view[0] : view<1xi32> -> i32
+  %position0 = index.cast %position_i32 : i32 to index
+  %position = index.assume %position0 [range(%position0, 0, 262143), lt(%position0, %cache_capacity)] : index
+  %context_count0 = index.add %position, %c1 : index
+  %context_count = index.assume %context_count0 [range(%context_count0, 1, 262144), le(%context_count0, %cache_capacity)] : index
+  %head_base = index.mul %head, %c256 : index
+  %element = index.add %head_base, %lane : index
+  %key_head = index.div %head, %c6 : index
+  %query_value = view.load %query_view[%element] : view<6144xf32> -> f32
+  %final_max, %final_sum, %final_acc = scf.for %token = [%c0 to %context_count step %c1](%old_max = %negative_large : f32, %old_sum = %c0_f32 : f32, %old_acc = %c0_f32 : f32) -> (f32, f32, f32) {
+    %key = func.call @qwen38_kv8_load_f32(%key_cache, %c0_offset, %cache_capacity, %token, %key_head, %lane) : (buffer, offset, index, index, index, index) -> (f32)
+    %value = func.call @qwen38_kv8_load_f32(%value_cache, %c0_offset, %cache_capacity, %token, %key_head, %lane) : (buffer, offset, index, index, index, index) -> (f32)
+    %dot_part0 = scalar.mulf<reassoc|nnan|ninf|nsz|contract> %query_value, %key : f32
+    %dot_part = scalar.mulf<reassoc|nnan|ninf|nsz> %dot_part0, %attention_scale : f32
+    %score = kernel.workgroup.reduce<addf> %dot_part : f32
+    %new_max = scalar.maxnumf %old_max, %score : f32
+    %old_delta = scalar.subf %old_max, %new_max : f32
+    %score_delta = scalar.subf %score, %new_max : f32
+    %old_scale = scalar.expf<afn> %old_delta : f32
+    %new_scale = scalar.expf<afn> %score_delta : f32
+    %rescaled_sum = scalar.mulf<reassoc|nnan|ninf|nsz> %old_sum, %old_scale : f32
+    %new_sum = scalar.addf<reassoc|nnan|ninf|nsz> %rescaled_sum, %new_scale : f32
+    %rescaled_acc = scalar.mulf<reassoc|nnan|ninf|nsz> %old_acc, %old_scale : f32
+    %weighted_value = scalar.mulf<reassoc|nnan|ninf|nsz> %value, %new_scale : f32
+    %new_acc = scalar.addf<reassoc|nnan|ninf|nsz> %rescaled_acc, %weighted_value : f32
+    scf.yield %new_max, %new_sum, %new_acc : f32, f32, f32
+  }
+  %attention_value = scalar.divf<nnan|ninf|nsz|arcp> %final_acc, %final_sum : f32
+  %gate_value = view.load %gate_view[%element] : view<6144xf32> -> f32
+  %gated = scalar.mulf<nnan|ninf|nsz> %attention_value, %gate_value : f32
+  view.store %gated, %output_view[%element] : f32, view<6144xf32>
+  kernel.return
+}

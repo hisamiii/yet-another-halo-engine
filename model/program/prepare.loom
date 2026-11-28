@@ -182,8 +182,8 @@ func.def @qwen38.storage(%packet_capacity_arg: i64, %feedback_capacity: i64, %co
   %block_tokens = scalar.constant 64 : i64
   %origin_stride = scalar.constant 40 : i64
   %origin_bytes = scalar.muli %rows, %origin_stride : i64
-  %target_token_bytes = scalar.constant 65536 : i64
-  %mtp_token_bytes = scalar.constant 4096 : i64
+  %target_token_bytes = scalar.constant 34816 : i64
+  %mtp_token_bytes = scalar.constant 2176 : i64
   %dflash_token_bytes = scalar.constant 20480 : i64
   %draft_token_bytes = scf.select %dflash, %dflash_token_bytes, %mtp_token_bytes : i64
   %false = scalar.constant false : i1
@@ -340,9 +340,9 @@ func.def @qwen38.storage(%packet_capacity_arg: i64, %feedback_capacity: i64, %co
     %mtp_planes = scalar.constant 2 : i64
     %dflash_planes = scalar.constant 10 : i64
     %draft_planes = scf.select %dflash, %dflash_planes, %mtp_planes : i64
-    %plane_token_bytes = scalar.constant 2048 : i64
+    %plane_token_bytes = scalar.constant 1088 : i64
     %plane_stride = scalar.muli %pool, %plane_token_bytes : i64
-    %block_bytes = scalar.constant 131072 : i64
+    %block_bytes = scalar.constant 69632 : i64
     view.store %one64, %regions[0] : i64, view<5xi64>
     view.store %zero64, %regions[1] : i64, view<5xi64>
     view.store %target_planes, %regions[2] : i64, view<5xi64>

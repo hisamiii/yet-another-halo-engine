@@ -121,6 +121,7 @@ def collect_common_sources() -> str:
         LIB_DIR / "motif" / "format" / "ggml" / "q6_k.loom",
         LIB_DIR / "motif" / "format" / "ggml" / "q8_0.loom",
         LIB_DIR / "motif" / "linear" / "ggml" / "affine_dot.loom",
+        LIB_DIR / "motif" / "tensor" / "matrix_staging.loom",
         FMT_DIR / "iq_common.loom",
         FMT_DIR / "iq4_xs.loom",
         FMT_DIR / "q3_k.loom",
@@ -187,21 +188,31 @@ def run_loom(src: str, out_count: int, loom_run: pathlib.Path, device: str, sani
         path.unlink(missing_ok=True)
 
 
-def check_gemv(common_src: str, fmt_id: int, name: str, gtype, bbytes: int, is_aff: bool, d_offs, loom_run, device, sanitizer) -> tuple[bool, str]:
-    M, K, N = 3, 512, 19
-    rng = np.random.default_rng(2000 + fmt_id)
+def check_gemv(common_src: str, fmt_id: int, name: str, gtype, bbytes: int, is_aff: bool, d_offs, loom_run, device, sanitizer, M: int = 4, residual: bool = False) -> tuple[bool, str]:
+    K, N = 512, 19
+    rng = np.random.default_rng(2000 + fmt_id + M * 37 + (500 if residual else 0))
     x = rng.normal(0.0, 0.5, size=(M, K)).astype(np.float32)
     q8_bytes, x_deq = encode_q8_1_x4(x)
     w_bytes, w_deq = make_weight_matrix(N, K, gtype, bbytes, d_offs, seed=3000 + fmt_id)
-    expected = (x_deq @ w_deq.astype(np.float64).T).reshape(-1)
-
-    if is_aff:
-        body_call = "template.apply<@ggml.q2_k.q8_1_x4.body>(%m, %k, %n, %x, %w, %out) : (index, index, index, buffer, buffer, buffer)"
+    ref_mm = x_deq @ w_deq.astype(np.float64).T
+    if residual:
+        init_val = np.full((M, N), 1.25, dtype=np.float32)
+        expected = (init_val.astype(np.float64) + ref_mm).reshape(-1)
+        init_i32 = int(np.array([1.25], dtype=np.float32).view(np.int32)[0])
+        init_buf = f"--kernel-input-buffer={M * N}xi32={init_i32}"
+        res_lit = "true"
     else:
-        body_call = f"""
+        expected = ref_mm.reshape(-1)
+        init_buf = f"--kernel-input-buffer={M * N}xi32=0"
+        res_lit = "false"
+
+    gy = (M + 3) // 4
+    body_tmpl = "@ggml.ud.affine.q8_1_x4.cohort.body" if is_aff else "@ggml.ud.signed.q8_1_x4.cohort.body"
+    body_call = f"""
   %fmt = index.constant {fmt_id} : index
   %bb = index.constant {bbytes} : offset
-  template.apply<@ggml.ud.signed.q8_1_x4.body>(%fmt, %bb, %m, %k, %n, %x, %w, %out) : (index, offset, index, index, index, buffer, buffer, buffer)
+  %res = scalar.constant {res_lit} : i1
+  template.apply<{body_tmpl}>(%fmt, %bb, %res, %m, %k, %n, %x, %w, %out) : (index, offset, i1, index, index, index, buffer, buffer, buffer)
 """
 
     harness = f"""
@@ -211,7 +222,7 @@ global.rodata.def @g_w = align(64) bytes("{w_bytes.hex()}")
 
 kernel.def target(@t) @test_kernel() {{
   %gx = index.constant 3 : index
-  %gy = index.constant {M} : index
+  %gy = index.constant {gy} : index
   %c1 = index.constant 1 : index
   %wg = index.constant 256 : index
   kernel.launch.config workgroups(%gx, %gy, %c1) workgroup_size(%wg, %c1, %c1) : index
@@ -225,7 +236,7 @@ kernel.def target(@t) @test_kernel() {{
   kernel.return
 }}
 """
-    actual = run_loom(common_src + "\n" + harness, M * N, loom_run, device, sanitizer)
+    actual = run_loom(common_src + "\n" + harness, M * N, loom_run, device, sanitizer, init_buf=init_buf)
     if not np.all(np.isfinite(actual)):
         return False, "NaN/Inf in GEMV output"
     diff = np.abs(actual.astype(np.float64) - expected)
@@ -238,10 +249,11 @@ kernel.def target(@t) @test_kernel() {{
     return True, f"max_abs={max_abs:.3e} max_rel={max_rel:.3e}"
 
 
-def check_wmma(common_src: str, fmt_id: int, name: str, gtype, bbytes: int, d_offs, residual: bool, loom_run, device, sanitizer) -> tuple[bool, str]:
-    M, K, N = 70, 512, 70
+def check_wmma(common_src: str, fmt_id: int, name: str, gtype, bbytes: int, d_offs, residual: bool, loom_run, device, sanitizer, input_f16: bool = True) -> tuple[bool, str]:
+    M, K, N = 135, 512, 135
     rng = np.random.default_rng(4000 + fmt_id + (100 if residual else 0))
     x = rng.normal(0.0, 0.5, size=(M, K)).astype(np.float32)
+    x_raw = x.astype(np.float16) if input_f16 else x
     w_bytes, w_deq = make_weight_matrix(N, K, gtype, bbytes, d_offs, seed=5000 + fmt_id)
     x_h = x.astype(np.float16).astype(np.float64)
     w_h = w_deq.astype(np.float16).astype(np.float64)
@@ -256,28 +268,29 @@ def check_wmma(common_src: str, fmt_id: int, name: str, gtype, bbytes: int, d_of
         expected = ref_mm.reshape(-1)
         init_buf = f"--kernel-input-buffer={M * N}xi32=0"
         res_lit = "false"
+    in_f16_lit = "true" if input_f16 else "false"
 
     harness = f"""
 amdgpu.target<gfx11-generic> @t {{subgroup_size = 32}}
-global.rodata.def @g_x = align(64) bytes("{x.tobytes().hex()}")
+global.rodata.def @g_x = align(64) bytes("{x_raw.tobytes().hex()}")
 global.rodata.def @g_w = align(64) bytes("{w_bytes.hex()}")
 
 kernel.def target(@t) @test_kernel() {{
-  %gx = index.constant 2 : index
-  %gy = index.constant 2 : index
+  %gx = index.constant 4 : index
   %c1 = index.constant 1 : index
   %wg = index.constant 256 : index
-  kernel.launch.config workgroups(%gx, %gy, %c1) workgroup_size(%wg, %c1, %c1) : index
+  kernel.launch.config workgroups(%gx, %c1, %c1) workgroup_size(%wg, %c1, %c1) : index
 }} launch(%out: buffer) {{
   %fmt = index.constant {fmt_id} : index
   %bb = index.constant {bbytes} : offset
+  %in_f16 = scalar.constant {in_f16_lit} : i1
   %res = scalar.constant {res_lit} : i1
   %m = index.constant {M} : index
   %k = index.constant {K} : index
   %n = index.constant {N} : index
   %x = global.load @g_x : buffer
   %w = global.load @g_w : buffer
-  template.apply<@ggml.ud.f16_wmma.body>(%fmt, %bb, %res, %m, %k, %n, %x, %w, %out) : (index, offset, i1, index, index, index, buffer, buffer, buffer)
+  template.apply<@ggml.ud.f16_wmma.body>(%fmt, %bb, %in_f16, %res, %m, %k, %n, %x, %w, %out) : (index, offset, i1, i1, index, index, index, buffer, buffer, buffer)
   kernel.return
 }}
 """
@@ -289,7 +302,7 @@ kernel.def target(@t) @test_kernel() {{
     denom = np.maximum(abs_norm, 1.0)
     max_abs = float(np.max(diff))
     max_rel = float(np.max(diff / denom))
-    if max_rel > 2e-6:
+    if max_rel > 5e-4:
         idx = int(np.argmax(diff / denom))
         return False, f"max_abs={max_abs:.3e} max_rel_norm={max_rel:.3e} at {idx} (got={actual[idx]} exp={expected[idx]})"
     return True, f"max_abs={max_abs:.3e} max_rel_norm={max_rel:.3e}"

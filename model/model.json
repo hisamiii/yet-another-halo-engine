@@ -109,13 +109,14 @@
         "hrx_lib/kernel/sequence/qwen3_8/mtp_proposal.loom",
         "hrx_lib/model/Qwen/Qwen3.8-27B/program/config.loom",
         "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_common.loom",
-        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_decode.loom",
-        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_decode_split.loom",
-        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_prefill.loom",
-        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_prefill_matrix.loom",
+        "program/kernel/attention_kv8_common.loom",
+        "program/kernel/attention_kv8_decode.loom",
+        "program/kernel/attention_kv8_decode_split.loom",
+        "program/kernel/attention_kv8_prefill.loom",
+        "program/kernel/attention_kv8_prefill_matrix.loom",
         "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_softmax.loom",
-        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_spans.loom",
-        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_spans_split.loom",
+        "program/kernel/attention_kv8_spans.loom",
+        "program/kernel/attention_kv8_spans_split.loom",
         "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/dflash_attention.loom",
         "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/dflash_chain.loom",
         "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/dflash_convolution.loom",
@@ -169,6 +170,7 @@
         "hrx_lib/motif/sequence/qwen3_8/input.loom",
         "hrx_lib/motif/sequence/qwen3_8/continuation.loom",
         "hrx_lib/motif/tensor/matrix.loom",
+        "hrx_lib/motif/tensor/matrix_staging.loom",
         "hrx_lib/motif/sequence/qwen3_8/draft_vocabulary.loom",
         "hrx_lib/motif/tensor/grouped_convolution.loom",
         "hrx_lib/motif/tensor/topk.loom",
@@ -334,6 +336,74 @@
       },
       "workload": {
         "description": "Greedy chat with checkpoint MTP speculation."
+      }
+    },
+    "target-only-128k": {
+      "service": "chat",
+      "variant": "ud-iq4-xs",
+      "programs": "text-source",
+      "options": {
+        "sampling": {
+          "temperature": 0,
+          "top_p": 1,
+          "top_k": 0
+        }
+      },
+      "execution": {
+        "rows": 1,
+        "context_capacity": 131072,
+        "prefill_capacity": 512,
+        "draft_depth": 0,
+        "continuation_epochs": 1,
+        "checkpoint_capacity": 1
+      },
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "What is 2+2?"
+          }
+        ],
+        "enable_thinking": false,
+        "temperature": 0,
+        "max_tokens": 64
+      },
+      "workload": {
+        "description": "Greedy 128K context chat without speculation."
+      }
+    },
+    "chat-128k": {
+      "service": "chat",
+      "variant": "ud-iq4-xs",
+      "programs": "text-source",
+      "options": {
+        "sampling": {
+          "temperature": 0,
+          "top_p": 1,
+          "top_k": 0
+        }
+      },
+      "execution": {
+        "rows": 1,
+        "context_capacity": 131072,
+        "prefill_capacity": 512,
+        "draft_depth": 3,
+        "continuation_epochs": 2,
+        "checkpoint_capacity": 1
+      },
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "What is 2+2?"
+          }
+        ],
+        "enable_thinking": false,
+        "temperature": 0,
+        "max_tokens": 64
+      },
+      "workload": {
+        "description": "Greedy 128K context chat with checkpoint MTP speculation."
       }
     }
   }

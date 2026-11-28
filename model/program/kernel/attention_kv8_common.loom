@@ -1,0 +1,158 @@
+// KV8 (per-32 symmetric INT8 + F16 scale) cache storage helpers for Qwen3.8-27B.
+//
+// Each token row per K or V plane occupies 1088 bytes (64-byte aligned):
+//   bytes [   0 .. 1023]: 4 heads x 256 channels of signed int8 (i8)
+//   bytes [1024 .. 1087]: 4 heads x 8 groups of 32 channels, each one f16 scale
+//
+// Viewed as view<[cap]x1088xi8> for quantized elements and view<[cap]x544xf16>
+// for scales (f16 indices 512..543).
+
+// Reduces f32 maximum across 32-lane groups using portable XOR shuffles.
+func.def inline @qwen38_kv8_group32_max(%val: f32) -> (f32) {
+  %c1 = scalar.constant 1 : i32
+  %c2 = scalar.constant 2 : i32
+  %c4 = scalar.constant 4 : i32
+  %c8 = scalar.constant 8 : i32
+  %c16 = scalar.constant 16 : i32
+  %c32 = scalar.constant 32 : i32
+  %x1, %v1 = kernel.subgroup.shuffle<xor> %val, %c1, %c32 : f32, i32, i32
+  %m1 = scalar.maxnumf %val, %x1 : f32
+  %x2, %v2 = kernel.subgroup.shuffle<xor> %m1, %c2, %c32 : f32, i32, i32
+  %m2 = scalar.maxnumf %m1, %x2 : f32
+  %x4, %v4 = kernel.subgroup.shuffle<xor> %m2, %c4, %c32 : f32, i32, i32
+  %m4 = scalar.maxnumf %m2, %x4 : f32
+  %x8, %v8 = kernel.subgroup.shuffle<xor> %m4, %c8, %c32 : f32, i32, i32
+  %m8 = scalar.maxnumf %m4, %x8 : f32
+  %x16, %v16 = kernel.subgroup.shuffle<xor> %m8, %c16, %c32 : f32, i32, i32
+  %m16 = scalar.maxnumf %m8, %x16 : f32
+  func.return %m16 : f32
+}
+
+// Quantizes one head channel (lane in 0..255) into KV8 and stores both the
+// signed int8 element and (from sublane 0 of each 32-lane group) the f16 scale.
+func.def public inline @qwen38_kv8_quantize_store(%val: f32, %lane0: index, %head0: index, %physical_position: index, %physical_capacity: index, %cache: buffer, %cache_origin: offset) {
+  %lane = index.assume %lane0 [range(%lane0, 0, 255)] : index
+  %head = index.assume %head0 [range(%head0, 0, 3)] : index
+  %c0 = index.constant 0 : index
+  %c8 = index.constant 8 : index
+  %c32 = index.constant 32 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %c0_f32 = scalar.constant 0.0 : f32
+  %c1_f32 = scalar.constant 1.0 : f32
+  %c127_f32 = scalar.constant 127.0 : f32
+  %cn127_f32 = scalar.constant -127.0 : f32
+  %inv127_f32 = scalar.constant 0.007874015748031496 : f32
+
+  %abs_val = scalar.absf %val : f32
+  %amax = func.call @qwen38_kv8_group32_max(%abs_val) : (f32) -> (f32)
+  %scale_raw = scalar.mulf %amax, %inv127_f32 : f32
+  %scale_f16 = scalar.fptrunc %scale_raw : f32 to f16
+  %scale_q = scalar.extf %scale_f16 : f16 to f32
+  %nz = scalar.cmpf ogt, %scale_q, %c0_f32 : f32
+  %safe_scale = scf.select %nz, %scale_q, %c1_f32 : f32
+  %inv_scale0 = scalar.divf %c1_f32, %safe_scale : f32
+  %inv_scale = scf.select %nz, %inv_scale0, %c0_f32 : f32
+  %scaled = scalar.mulf %val, %inv_scale : f32
+  %clamped_hi = scalar.minnumf %scaled, %c127_f32 : f32
+  %clamped = scalar.maxnumf %clamped_hi, %cn127_f32 : f32
+  %rounded = scalar.roundf %clamped : f32
+  %q_i32 = scalar.fptosi %rounded : f32 to i32
+  %q_i8 = scalar.trunci %q_i32 : i32 to i8
+
+  %q_view = buffer.view %cache[%cache_origin] : buffer -> view<[%physical_capacity]x1088xi8>
+  %s_view = buffer.view %cache[%cache_origin] : buffer -> view<[%physical_capacity]x544xf16>
+  %head_base = index.mul %head, %c256 : index
+  %q_idx = index.add %head_base, %lane : index
+  view.store %q_i8, %q_view[%physical_position, %q_idx] : i8, view<[%physical_capacity]x1088xi8>
+
+  %sublane = index.rem %lane, %c32 : index
+  %is_group_leader = index.cmp eq, %sublane, %c0 : index
+  scf.if %is_group_leader {
+    %group = index.div %lane, %c32 : index
+    %head_group = index.madd %head, %c8, %group : index
+    %s_idx = index.add %c512, %head_group : index
+    view.store %scale_f16, %s_view[%physical_position, %s_idx] : f16, view<[%physical_capacity]x544xf16>
+  }
+  func.return
+}
+
+// Loads and dequantizes a single KV8 element to f32 (used by scalar fallback kernels).
+func.def public inline @qwen38_kv8_load_f32(%cache: buffer, %cache_origin: offset, %cache_capacity: index, %token: index, %head0: index, %lane0: index) -> (f32) {
+  %head = index.assume %head0 [range(%head0, 0, 3)] : index
+  %lane = index.assume %lane0 [range(%lane0, 0, 255)] : index
+  %c8 = index.constant 8 : index
+  %c32 = index.constant 32 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %q_view = buffer.view %cache[%cache_origin] : buffer -> view<[%cache_capacity]x1088xi8>
+  %s_view = buffer.view %cache[%cache_origin] : buffer -> view<[%cache_capacity]x544xf16>
+  %q_idx = index.madd %head, %c256, %lane : index
+  %group = index.div %lane, %c32 : index
+  %head_group = index.madd %head, %c8, %group : index
+  %s_idx = index.add %c512, %head_group : index
+  %q_i8 = view.load %q_view[%token, %q_idx] : view<[%cache_capacity]x1088xi8> -> i8
+  %s_f16 = view.load %s_view[%token, %s_idx] : view<[%cache_capacity]x544xf16> -> f16
+  %q_f32 = scalar.sitofp %q_i8 : i8 to f32
+  %s_f32 = scalar.extf %s_f16 : f16 to f32
+  %val = scalar.mulf<reassoc|nnan|ninf|nsz|contract> %q_f32, %s_f32 : f32
+  func.return %val : f32
+}
+
+// Cooperatively loads up to 64 KV8 rows for one KV head (256 channels) from
+// global memory, dequantizes to F16 via packed 16-byte loads, and stages into
+// view<64x264xf16> workgroup LDS (padding out-of-range rows with zero).
+func.def public inline @qwen38_kv8_stage_tile64(%key_head0: index, %physical_origin: index, %tile_token_count: index, %cache_capacity: index, %workitem: index, %cache: buffer, %cache_origin: offset, %stage: buffer) {
+  %key_head = index.assume %key_head0 [range(%key_head0, 0, 3)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %c0_offset = index.constant 0 : offset
+  %width = target.subgroup.size : index
+  %workgroup_size = index.mul %c4, %width : index
+  %load_stride = index.mul %workgroup_size, %c16 : index
+  %load_iterations = index.div %c256, %width : index
+  %workitem_vector = index.mul %workitem, %c16 : index
+  %c0_f16x8 = vector.splatf 0.0 : vector<8xf16>
+
+  %q_view = buffer.view %cache[%cache_origin] : buffer -> view<[%cache_capacity]x1088xi8>
+  %s_view = buffer.view %cache[%cache_origin] : buffer -> view<[%cache_capacity]x544xf16>
+  %stage_view = buffer.view %stage[%c0_offset] : buffer -> view<64x264xf16>
+  %head_q_base = index.mul %key_head, %c256 : index
+  %head_s_base0 = index.mul %key_head, %c8 : index
+  %head_s_base = index.add %c512, %head_s_base0 : index
+
+  scf.for %it = [%c0 to %load_iterations step %c1] unroll {
+    %linear = index.madd %it, %load_stride, %workitem_vector : index
+    %tile_row = index.div %linear, %c256 : index
+    %channel0 = index.rem %linear, %c256 : index
+    %channel = index.assume %channel0 [range(%channel0, 0, 240), multiple_of(%channel0, 16)] : index
+    %channel_hi = index.add %channel, %c8 : index
+    %row_valid = index.cmp ult, %tile_row, %tile_token_count : index
+    %lo, %hi = scf.if %row_valid -> (vector<8xf16>, vector<8xf16>) {
+      %token0 = index.add %physical_origin, %tile_row : index
+      %token = index.assume %token0 [lt(%token0, %cache_capacity)] : index
+      %q_col = index.add %head_q_base, %channel : index
+      %group = index.div %channel, %c32 : index
+      %s_col = index.add %head_s_base, %group : index
+      %q16 = vector.load %q_view[%token, %q_col] : view<[%cache_capacity]x1088xi8> -> vector<16xi8>
+      %s_f16 = view.load %s_view[%token, %s_col] : view<[%cache_capacity]x544xf16> -> f16
+      %q16_f16 = vector.sitofp %q16 : vector<16xi8> to vector<16xf16>
+      %s16 = vector.splat %s_f16 : vector<16xf16>
+      %deq16 = vector.mulf<nnan|ninf|nsz> %q16_f16, %s16 : vector<16xf16>
+      %vlo = vector.slice %deq16[0] : vector<16xf16> -> vector<8xf16>
+      %vhi = vector.slice %deq16[8] : vector<16xf16> -> vector<8xf16>
+      scf.yield %vlo, %vhi : vector<8xf16>, vector<8xf16>
+    } else {
+      scf.yield %c0_f16x8, %c0_f16x8 : vector<8xf16>, vector<8xf16>
+    }
+    vector.store %lo, %stage_view[%tile_row, %channel] : vector<8xf16>, view<64x264xf16>
+    vector.store %hi, %stage_view[%tile_row, %channel_hi] : vector<8xf16>, view<64x264xf16>
+  }
+  func.return
+}
