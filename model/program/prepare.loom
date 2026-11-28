@@ -1,0 +1,652 @@
+// Cold preparation for the versioned text service. Named model and optional
+// draft parameter scopes supply shared source handles; execution capacities
+// select stages, allocation records, and retained-state layouts. The
+// qwen38.draft_kind specialization chooses checkpoint MTP or DFlash2 without
+// interpreting a filename.
+
+func.decl @qwen38_feedback_bytes(%capacity: index) -> (offset)
+
+func.decl @qwen38_feedback_bank_bytes(%capacity: index) -> (offset)
+
+func.decl import("input") @require(%condition: i32, %diagnostic: buffer)
+
+func.decl import("prepare") @stage(%root: buffer, %tag: i64) -> (i32)
+
+func.decl import("prepare") @config_i64(%stage: i32, %key: buffer, %value: i64)
+
+func.decl import("prepare") @source_scope(%scope: buffer) -> (i32)
+
+func.decl import("prepare") @parameter(%stage: i32, %binding: i32, %input: i32, %source: i32, %policy: buffer)
+
+config.decl @qwen38.draft_kind : %value: i32 where [range(%value, 0, 1)]
+
+func.decl pure @qwen38.padded_tokens(%tokens: i64) -> (i64)
+
+func.decl @qwen38.control_context(%state: buffer) -> (i64, offset)
+
+func.decl @qwen38.allocation(%records: buffer, %slot: index, %bytes: i64, %initial_zero_bytes: i64)
+
+func.decl @qwen38.row_view(%records: buffer, %row_count: index, %row: index, %slot: index, %offset: i64, %length: i64)
+
+func.decl @qwen38_packet_bytes(%capacity: index) -> (offset)
+
+func.decl @qwen38.control_create(%packet_capacity: i64, %feedback_capacity: i64, %context: i64, %pool: i64, %rows: i64, %pins: i64, %packed: i1, %enabled: i1, %dflash: i1, %provider_bytes: offset) -> (buffer)
+
+func.decl @qwen38.speculation_stages(%state: buffer) -> (i32, i32, i32)
+
+func.decl @qwen38.proposal_level(%count: i32) -> (i32)
+
+func.decl @qwen38.speculation_configure(%state: buffer, %ceiling: i32, %capacity: i32)
+
+func.decl @qwen38.speculation_register(%state: buffer, %level: index, %width: i32, %proposal: i32, %verifier: i32)
+
+func.decl @qwen38.control_resize(%state: buffer, %rows: i64) -> (buffer, i64, i64, i64, i64, i64, i1, i1, i1)
+
+func.def public @text_resize_state_v2(%state: buffer, %rows: i64) -> (buffer, buffer, buffer, buffer, buffer, buffer) {
+  %grown, %packet_capacity, %feedback_capacity, %context, %pool, %pins, %packed, %enabled, %dflash = func.call @qwen38.control_resize(%state, %rows) : (buffer, i64) -> (buffer, i64, i64, i64, i64, i64, i1, i1, i1)
+  %allocations, %views, %target, %draft, %geometry = func.call @qwen38.storage(%packet_capacity, %feedback_capacity, %context, %pool, %rows, %pins, %packed, %enabled, %dflash) : (i64, i64, i64, i64, i64, i64, i1, i1, i1) -> (buffer, buffer, buffer, buffer, buffer)
+  func.return %grown, %allocations, %views, %target, %draft, %geometry : buffer, buffer, buffer, buffer, buffer, buffer
+}
+
+global.rodata.def @model_scope = bytes("6d6f64656c")
+
+global.rodata.def @draft_scope = bytes("6472616674")
+
+// qwen38_prefill
+global.rodata.def @prefill_root = bytes("7177656e33385f70726566696c6c")
+
+// qwen38_text_decode_greedy
+global.rodata.def @decode_root = bytes("7177656e33385f746578745f6465636f64655f677265656479")
+
+// qwen38_epoch
+global.rodata.def @epoch_root = bytes("7177656e33385f65706f6368")
+
+// qwen38_mtp_propose
+global.rodata.def @proposal_root = bytes("7177656e33385f6d74705f70726f706f7365")
+
+// qwen38_mtp_warm
+global.rodata.def @warm_root = bytes("7177656e33385f6d74705f7761726d")
+
+// qwen38_verify
+global.rodata.def @verify_root = bytes("7177656e33385f766572696679")
+
+// qwen38_continue
+global.rodata.def @continue_root = bytes("7177656e33385f636f6e74696e7565")
+
+// weights.loom
+global.rodata.def @policy = bytes("776569676874732e6c6f6f6d")
+
+// <|im_end|>
+global.rodata.def @terminal = bytes("3c7c696d5f656e647c3e")
+
+// Empty path component.
+global.rodata.def @empty = bytes("")
+
+// Qwen token packets support at most 512 tokens per epoch.
+global.rodata.def @token_capacity_error = bytes("5177656e20746f6b656e207061636b65747320737570706f7274206174206d6f73742035313220746f6b656e73207065722065706f6368")
+
+// qwen38_dflash_propose
+global.rodata.def @dflash_proposal_root = bytes("7177656e33385f64666c6173685f70726f706f7365")
+
+// qwen38_dflash_warm
+global.rodata.def @dflash_warm_root = bytes("7177656e33385f64666c6173685f7761726d")
+
+// dflash_weights.loom
+global.rodata.def @dflash_policy = bytes("64666c6173685f776569676874732e6c6f6f6d")
+
+// runner.qwen38.capture_features
+global.rodata.def @capture_key = bytes("72756e6e65722e7177656e33382e636170747572655f6665617475726573")
+
+// runner.qwen38.verification_width
+global.rodata.def @width_key = bytes("72756e6e65722e7177656e33382e766572696669636174696f6e5f7769647468")
+
+// DFlash2 supports one through seven proposals per verification block.
+global.rodata.def @options_error = bytes("44466c617368322072657175697265732064726166745f64657074682066726f6d206f6e65207468726f75676820736576656e")
+
+func.def @check_options(%valid: i1) {
+  %condition = scalar.extui %valid : i1 to i32
+  %error = global.load @options_error : buffer
+  func.call @require(%condition, %error) : (i32, buffer)
+  func.return
+}
+
+// runner.qwen38.prefill_token_count
+global.rodata.def @prefill_key = bytes("72756e6e65722e7177656e33382e70726566696c6c5f746f6b656e5f636f756e74")
+
+// runner.qwen38.span_capacity
+global.rodata.def @span_key = bytes("72756e6e65722e7177656e33382e7370616e5f6361706163697479")
+
+// qwen38.attention.cache_capacity
+global.rodata.def @context_key = bytes("7177656e33382e617474656e74696f6e2e63616368655f6361706163697479")
+
+// qwen38.attention.pool_capacity
+global.rodata.def @pool_key = bytes("7177656e33382e617474656e74696f6e2e706f6f6c5f6361706163697479")
+
+// runner.qwen38.mixed_inputs
+global.rodata.def @mixed_key = bytes("72756e6e65722e7177656e33382e6d697865645f696e70757473")
+
+// qwen38.feedback_capacity
+global.rodata.def @feedback_capacity_key = bytes("7177656e33382e666565646261636b5f6361706163697479")
+
+// qwen38.packet_capacity
+global.rodata.def @packet_capacity_key = bytes("7177656e33382e7061636b65745f6361706163697479")
+
+func.def @declare_stage(%root: buffer, %tokens: i64, %spans: i64, %context: i64, %pool: i64, %roots: i32, %mixed: i64, %model_source: i32, %packet_capacity: i64) -> (i32) {
+  %stage = func.call @stage(%root, %tokens) : (buffer, i64) -> (i32)
+  %packet_key = global.load @packet_capacity_key : buffer
+  func.call @config_i64(%stage, %packet_key, %packet_capacity) : (i32, buffer, i64)
+  %mixed_key = global.load @mixed_key : buffer
+  func.call @config_i64(%stage, %mixed_key, %mixed) : (i32, buffer, i64)
+  %prefill_key = global.load @prefill_key : buffer
+  func.call @config_i64(%stage, %prefill_key, %tokens) : (i32, buffer, i64)
+  %span_key = global.load @span_key : buffer
+  func.call @config_i64(%stage, %span_key, %spans) : (i32, buffer, i64)
+  %context_key = global.load @context_key : buffer
+  func.call @config_i64(%stage, %context_key, %context) : (i32, buffer, i64)
+  %pool_key = global.load @pool_key : buffer
+  func.call @config_i64(%stage, %pool_key, %pool) : (i32, buffer, i64)
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %bounded_roots = scalar.assume %roots [range(%roots, 0, 7)] : i32
+  %root_count = index.cast %bounded_roots : i32 to index
+  %source = scalar.constant 0 : i32
+  %empty = global.load @empty : buffer
+  %policy = global.load @policy : buffer
+  scf.for %i = [%c0 to %root_count step %c1] {
+    %binding = index.cast %i : index to i32
+    func.call @parameter(%stage, %binding, %source, %model_source, %policy) : (i32, i32, i32, i32, buffer)
+  }
+  func.return %stage : i32
+}
+
+// Fixed cache planes precede append-only private/recurrent slots. Increasing
+// resident capacity changes directories but preserves every payload address.
+func.def @qwen38.storage(%packet_capacity_arg: i64, %feedback_capacity: i64, %context: i64, %pool: i64, %rows_arg: i64, %pins: i64, %packed: i1, %enabled: i1, %dflash: i1) -> (buffer, buffer, buffer, buffer, buffer) {
+  %packet_capacity = scalar.assume %packet_capacity_arg [range(%packet_capacity_arg, 2, 2147483646)] : i64
+  %rows = scalar.assume %rows_arg [range(%rows_arg, 1, 2147483647)] : i64
+  %origin = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c5 = index.constant 5 : index
+  %c6 = index.constant 6 : index
+  %c7 = index.constant 7 : index
+  %c8 = index.constant 8 : index
+  %c9 = index.constant 9 : index
+  %c10 = index.constant 10 : index
+  %zero64 = scalar.constant 0 : i64
+  %word_bytes = scalar.constant 4 : i64
+  %c63 = scalar.constant 63 : i64
+  %block_tokens = scalar.constant 64 : i64
+  %origin_stride = scalar.constant 40 : i64
+  %origin_bytes = scalar.muli %rows, %origin_stride : i64
+  %target_token_bytes = scalar.constant 65536 : i64
+  %mtp_token_bytes = scalar.constant 4096 : i64
+  %dflash_token_bytes = scalar.constant 20480 : i64
+  %draft_token_bytes = scf.select %dflash, %dflash_token_bytes, %mtp_token_bytes : i64
+  %false = scalar.constant false : i1
+  %no_dflash = scalar.cmpi eq, %dflash, %false : i1
+  %mtp = scalar.andi %enabled, %no_dflash : i1
+  %hidden_stride = scalar.constant 20480 : i64
+  %vocabulary_stride = scalar.constant 22784 : i64
+  %draft_carry_stride = scf.select %dflash, %vocabulary_stride, %hidden_stride : i64
+  %carry_stride = scf.select %enabled, %draft_carry_stride, %zero64 : i64
+  %target_residual_bytes = scalar.constant 10485760 : i64
+  %feature_residual_bytes = scalar.constant 62914560 : i64
+  %residual_bytes = scf.select %dflash, %feature_residual_bytes, %target_residual_bytes : i64
+  %control_bytes = scalar.constant 12 : i64
+  %gdn_bytes = scalar.constant 156893184 : i64
+  %gdn_offset = scalar.constant 256 : i64
+  %attention_offset = scalar.addi %gdn_offset, %gdn_bytes : i64
+  %token_bytes = scalar.constant 2048 : i64
+  %two_plane_stride = scalar.constant 8 : i64
+  %cohort_token_bytes = scalar.muli %packet_capacity, %two_plane_stride : i64
+  %progress_bytes = scalar.constant 32 : i64
+  %progress_extent = scalar.constant 256 : i64
+  %packet_count = index.cast %packet_capacity : i64 to index
+  %packet_extent = func.call @qwen38_packet_bytes(%packet_count) : (index) -> (offset)
+  %metadata_bytes = index.cast %packet_extent : offset to i64
+  %descriptor_stride = scalar.constant 24 : i64
+  %descriptor_header = scalar.constant 12 : i64
+  %descriptor_bytes = scalar.muli %packet_capacity, %descriptor_stride : i64
+  %committed_bytes = scalar.addi %descriptor_bytes, %descriptor_header : i64
+  %output_bytes = scalar.muli %packet_capacity, %word_bytes : i64
+  %feedback_count = index.cast %feedback_capacity : i64 to index
+  %feedback_extent = func.call @qwen38_feedback_bytes(%feedback_count) : (index) -> (offset)
+  %result_bytes = index.cast %feedback_extent : offset to i64
+  %pooled = scalar.cmpi ne, %pool, %zero64 : i64
+  %dense_attention_bytes = scalar.muli %context, %target_token_bytes : i64
+  %attention_bytes = scf.select %pooled, %zero64, %dense_attention_bytes : i64
+  %tokens_offset = scalar.addi %attention_offset, %attention_bytes : i64
+  %progress_offset = scalar.addi %tokens_offset, %token_bytes : i64
+  %row_stride = scalar.addi %progress_offset, %progress_extent : i64
+  %pinned = scalar.cmpi ne, %pins, %zero64 : i64
+  %owners = scalar.addi %rows, %pins : i64
+  %fork_slots = scalar.addi %owners, %rows : i64
+  %state_slots = scf.select %pinned, %fork_slots, %rows : i64
+  %row_bytes = scalar.muli %row_stride, %state_slots : i64
+  %pool_bytes = scalar.muli %pool, %target_token_bytes : i64
+  %arena_bytes = scalar.addi %row_bytes, %pool_bytes : i64
+  %padded_context = scalar.addi %context, %c63 : i64
+  %blocks_per_row = scalar.divui %padded_context, %block_tokens : i64
+  %map_entries = scalar.muli %blocks_per_row, %rows : i64
+  %map_bytes = scalar.muli %map_entries, %word_bytes : i64
+  %pooled_table_bytes = scalar.addi %origin_bytes, %map_bytes : i64
+  %table_bytes = scf.select %pooled, %pooled_table_bytes, %origin_bytes : i64
+  %carry_bytes = scalar.muli %carry_stride, %owners : i64
+  %draft_row_bytes = scalar.muli %context, %draft_token_bytes : i64
+  %dense_draft_bytes = scalar.muli %rows, %draft_row_bytes : i64
+  %pooled_draft_bytes = scalar.muli %pool, %draft_token_bytes : i64
+  %draft_bytes = scf.select %pooled, %pooled_draft_bytes, %dense_draft_bytes : i64
+  %allocation_bytes = index.constant 264 : offset
+  %allocations = buffer.alloca<private> align(8) %allocation_bytes : buffer
+  func.call @qwen38.allocation(%allocations, %c0, %residual_bytes, %residual_bytes) : (buffer, index, i64, i64)
+  func.call @qwen38.allocation(%allocations, %c1, %arena_bytes, %zero64) : (buffer, index, i64, i64)
+  %packed_metadata = scf.select %packed, %metadata_bytes, %zero64 : i64
+  %packed_table = scf.select %packed, %table_bytes, %zero64 : i64
+  %packed_tokens = scf.select %packed, %cohort_token_bytes, %zero64 : i64
+  %packed_outputs = scf.select %packed, %output_bytes, %zero64 : i64
+  func.call @qwen38.allocation(%allocations, %c2, %packed_metadata, %zero64) : (buffer, index, i64, i64)
+  func.call @qwen38.allocation(%allocations, %c3, %packed_table, %zero64) : (buffer, index, i64, i64)
+  func.call @qwen38.allocation(%allocations, %c4, %packed_tokens, %zero64) : (buffer, index, i64, i64)
+  func.call @qwen38.allocation(%allocations, %c5, %packed_outputs, %zero64) : (buffer, index, i64, i64)
+  // MTP needs an initial hidden carry; DFlash initializes its own header and
+  // bitmap when publishing position zero, leaving unused table bytes alone.
+  %initial_carry = scf.select %mtp, %carry_bytes, %zero64 : i64
+  %draft_committed = scf.select %enabled, %committed_bytes, %zero64 : i64
+  %draft_results = scf.select %enabled, %result_bytes, %zero64 : i64
+  %draft_cache = scf.select %enabled, %draft_bytes, %zero64 : i64
+  %draft_table = scf.select %enabled, %table_bytes, %zero64 : i64
+  func.call @qwen38.allocation(%allocations, %c6, %carry_bytes, %initial_carry) : (buffer, index, i64, i64)
+  func.call @qwen38.allocation(%allocations, %c7, %draft_committed, %zero64) : (buffer, index, i64, i64)
+  func.call @qwen38.allocation(%allocations, %c8, %draft_results, %zero64) : (buffer, index, i64, i64)
+  func.call @qwen38.allocation(%allocations, %c9, %draft_cache, %zero64) : (buffer, index, i64, i64)
+  func.call @qwen38.allocation(%allocations, %c10, %draft_table, %zero64) : (buffer, index, i64, i64)
+  %row_count = index.cast %rows : i64 to index
+  %view_stride = index.constant 64 : offset
+  %view_bytes = index.scale %row_count, %view_stride : index, offset -> offset
+  %views = buffer.alloca<private> align(8) %view_bytes : buffer
+  %table_payload_bytes = index.cast %origin_bytes : i64 to offset
+  %target_origins = buffer.alloca<private> align(8) %table_payload_bytes : buffer
+  %draft_origins = buffer.alloca<private> align(8) %table_payload_bytes : buffer
+  %target = buffer.view %target_origins[%origin] : buffer -> view<[%row_count]x5xi64>
+  %draft = buffer.view %draft_origins[%origin] : buffer -> view<[%row_count]x5xi64>
+  scf.for %i = [%c0 to %row_count step %c1] {
+    view.store %zero64, %target[%i, 0] : i64, view<[%row_count]x5xi64>
+    view.store %zero64, %target[%i, 1] : i64, view<[%row_count]x5xi64>
+    view.store %zero64, %target[%i, 2] : i64, view<[%row_count]x5xi64>
+    view.store %zero64, %target[%i, 3] : i64, view<[%row_count]x5xi64>
+    view.store %zero64, %target[%i, 4] : i64, view<[%row_count]x5xi64>
+    view.store %zero64, %draft[%i, 0] : i64, view<[%row_count]x5xi64>
+    view.store %zero64, %draft[%i, 1] : i64, view<[%row_count]x5xi64>
+    view.store %zero64, %draft[%i, 2] : i64, view<[%row_count]x5xi64>
+    view.store %zero64, %draft[%i, 3] : i64, view<[%row_count]x5xi64>
+    view.store %zero64, %draft[%i, 4] : i64, view<[%row_count]x5xi64>
+  }
+  scf.for %i = [%c0 to %row_count step %c1] {
+    %row = index.cast %i : index to i64
+    %relative = scalar.muli %row, %row_stride : i64
+    %base = scalar.addi %pool_bytes, %relative : i64
+    %gdn_base = scalar.addi %base, %gdn_offset : i64
+    %attention_base = scalar.addi %base, %attention_offset : i64
+    %tokens_base = scalar.addi %base, %tokens_offset : i64
+    %progress_base = scalar.addi %base, %progress_offset : i64
+    func.call @qwen38.row_view(%views, %row_count, %i, %c0, %base, %control_bytes) : (buffer, index, index, index, i64, i64)
+    func.call @qwen38.row_view(%views, %row_count, %i, %c1, %attention_base, %attention_bytes) : (buffer, index, index, index, i64, i64)
+    func.call @qwen38.row_view(%views, %row_count, %i, %c2, %tokens_base, %token_bytes) : (buffer, index, index, index, i64, i64)
+    func.call @qwen38.row_view(%views, %row_count, %i, %c3, %progress_base, %progress_bytes) : (buffer, index, index, index, i64, i64)
+    %kv_base = scf.select %pooled, %zero64, %attention_base : i64
+    view.store %gdn_base, %target[%i, 0] : i64, view<[%row_count]x5xi64>
+    view.store %gdn_base, %target[%i, 1] : i64, view<[%row_count]x5xi64>
+    view.store %kv_base, %target[%i, 2] : i64, view<[%row_count]x5xi64>
+    %dense_draft_base = scalar.muli %row, %draft_row_bytes : i64
+    %draft_base = scf.select %pooled, %zero64, %dense_draft_base : i64
+    view.store %draft_base, %draft[%i, 2] : i64, view<[%row_count]x5xi64>
+    %map_stride = scalar.muli %blocks_per_row, %word_bytes : i64
+    %map_relative = scalar.muli %row, %map_stride : i64
+    %map_base = scalar.addi %origin_bytes, %map_relative : i64
+    view.store %map_base, %target[%i, 4] : i64, view<[%row_count]x5xi64>
+    view.store %map_base, %draft[%i, 4] : i64, view<[%row_count]x5xi64>
+  }
+  // Cache regions are {allocation, origin, plane_count, plane_stride,
+  // block_bytes}. Model geometry stays here; physical slabs may cut across
+  // logical block boundaries and are chosen by the live allocator.
+  %header_bytes = index.constant 64 : offset
+  %target_geometry_bytes = index.constant 104 : offset
+  %draft_geometry_bytes = index.constant 144 : offset
+  %pooled_geometry_bytes = scf.select %enabled, %draft_geometry_bytes, %target_geometry_bytes : offset
+  %geometry_bytes = scf.select %pooled, %pooled_geometry_bytes, %header_bytes : offset
+  %geometry = buffer.alloca<private> align(8) %geometry_bytes : buffer
+  %geometry_view = buffer.view %geometry[%origin] : buffer -> view<8xi64>
+  view.store %block_tokens, %geometry_view[0] : i64, view<8xi64>
+  view.store %origin_bytes, %geometry_view[1] : i64, view<8xi64>
+  view.store %carry_stride, %geometry_view[2] : i64, view<8xi64>
+  %bank_capacity = index.cast %feedback_capacity : i64 to index
+  %bank_extent = func.call @qwen38_feedback_bank_bytes(%bank_capacity) : (index) -> (offset)
+  %feedback_split = index.cast %bank_extent : offset to i64
+  view.store %feedback_split, %geometry_view[3] : i64, view<8xi64>
+  %recurrent_origin = scalar.addi %pool_bytes, %gdn_offset : i64
+  view.store %recurrent_origin, %geometry_view[4] : i64, view<8xi64>
+  view.store %row_stride, %geometry_view[5] : i64, view<8xi64>
+  view.store %gdn_bytes, %geometry_view[6] : i64, view<8xi64>
+  view.store %state_slots, %geometry_view[7] : i64, view<8xi64>
+  scf.if %pooled {
+    %regions = buffer.view %geometry[%header_bytes] : buffer -> view<5xi64>
+    %one64 = scalar.constant 1 : i64
+    %nine64 = scalar.constant 9 : i64
+    %target_planes = scalar.constant 32 : i64
+    %mtp_planes = scalar.constant 2 : i64
+    %dflash_planes = scalar.constant 10 : i64
+    %draft_planes = scf.select %dflash, %dflash_planes, %mtp_planes : i64
+    %plane_token_bytes = scalar.constant 2048 : i64
+    %plane_stride = scalar.muli %pool, %plane_token_bytes : i64
+    %block_bytes = scalar.constant 131072 : i64
+    view.store %one64, %regions[0] : i64, view<5xi64>
+    view.store %zero64, %regions[1] : i64, view<5xi64>
+    view.store %target_planes, %regions[2] : i64, view<5xi64>
+    view.store %plane_stride, %regions[3] : i64, view<5xi64>
+    view.store %block_bytes, %regions[4] : i64, view<5xi64>
+    scf.if %enabled {
+      %draft_regions = buffer.view %geometry[%target_geometry_bytes] : buffer -> view<5xi64>
+      view.store %nine64, %draft_regions[0] : i64, view<5xi64>
+      view.store %zero64, %draft_regions[1] : i64, view<5xi64>
+      view.store %draft_planes, %draft_regions[2] : i64, view<5xi64>
+      view.store %plane_stride, %draft_regions[3] : i64, view<5xi64>
+      view.store %block_bytes, %draft_regions[4] : i64, view<5xi64>
+    }
+  }
+  func.return %allocations, %views, %target_origins, %draft_origins, %geometry : buffer, buffer, buffer, buffer, buffer
+}
+
+// Dense projection and single-owner decoding share the allocation and weights.
+// Each input layout stores target, proposal, warmup, and verification for
+// the general matrix, single-owner decode, and single-panel matrix. The
+// continuation and decode bound follow these three four-handle banks.
+func.def pure @dense_phases_bytes() -> (offset) {
+  %bytes = index.constant 56 : offset
+  func.return %bytes : offset
+}
+
+func.def @dense_phases_origin(%state: buffer, %mixed: i1) -> (offset) {
+  %packet_capacity, %provider = func.call @qwen38.control_context(%state) : (buffer) -> (i64, offset)
+  %c0_offset = index.constant 0 : offset
+  %stride = func.call pure @dense_phases_bytes() : () -> (offset)
+  %offset = scf.select %mixed, %stride, %c0_offset : offset
+  %origin = index.add %provider, %offset : offset
+  func.return %origin : offset
+}
+
+// Native Q5 projection shares one weight traversal across this many rows.
+// All live widths through one panel share its four stages and allocations.
+func.def pure @dense_projection_panel_rows() -> (i64) {
+  %rows = scalar.constant 32 : i64
+  func.return %rows : i64
+}
+
+func.def @declare_dense_target(%tokens: i64, %spans: i64, %context: i64, %pool: i64, %model_source: i32, %dflash: i1, %mixed: i64, %packet_capacity: i64) -> (i32) {
+  %one32 = scalar.constant 1 : i32
+  %one64 = scalar.constant 1 : i64
+  %epoch_root = global.load @epoch_root : buffer
+  %target = func.call @declare_stage(%epoch_root, %tokens, %spans, %context, %pool, %one32, %mixed, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
+  scf.if %dflash {
+    %capture_key = global.load @capture_key : buffer
+    func.call @config_i64(%target, %capture_key, %one64) : (i32, buffer, i64)
+  }
+  func.return %target : i32
+}
+
+func.def @declare_phases(%tokens: i64, %spans: i64, %proposal_capacity: i64, %context: i64, %pool: i64, %model_source: i32, %draft_source: i32, %enabled: i1, %dflash: i1, %width: i64, %mixed: i64, %packet_capacity: i64) -> (i32, i32, i32, i32) {
+  %zero32 = scalar.constant 0 : i32
+  %one32 = scalar.constant 1 : i32
+  %three32 = scalar.constant 3 : i32
+  %seven32 = scalar.constant 7 : i32
+  %one64 = scalar.constant 1 : i64
+  %target = func.call @declare_dense_target(%tokens, %spans, %context, %pool, %model_source, %dflash, %mixed, %packet_capacity) : (i64, i64, i64, i64, i32, i1, i64, i64) -> (i32)
+  %proposal, %warm, %verify = scf.if %enabled -> (i32, i32, i32) {
+    %mtp_proposal_root = global.load @proposal_root : buffer
+    %dflash_proposal_root = global.load @dflash_proposal_root : buffer
+    %mtp_warm_root = global.load @warm_root : buffer
+    %dflash_warm_root = global.load @dflash_warm_root : buffer
+    %proposal_root = scf.select %dflash, %dflash_proposal_root, %mtp_proposal_root : buffer
+    %warm_root = scf.select %dflash, %dflash_warm_root, %mtp_warm_root : buffer
+    %verify_root = global.load @verify_root : buffer
+    %two32 = scalar.constant 2 : i32
+    %five32 = scalar.constant 5 : i32
+    %proposal_roots = scf.select %dflash, %two32, %five32 : i32
+    %warm_roots = scf.select %dflash, %zero32, %seven32 : i32
+    %dflash_policy = global.load @dflash_policy : buffer
+    %width_key = global.load @width_key : buffer
+    %proposal = func.call @declare_stage(%proposal_root, %proposal_capacity, %proposal_capacity, %context, %pool, %proposal_roots, %mixed, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
+    func.call @config_i64(%proposal, %width_key, %width) : (i32, buffer, i64)
+    scf.if %dflash {
+      func.call @parameter(%proposal, %two32, %zero32, %draft_source, %dflash_policy) : (i32, i32, i32, i32, buffer)
+      func.call @parameter(%proposal, %three32, %zero32, %draft_source, %dflash_policy) : (i32, i32, i32, i32, buffer)
+    }
+    %warm = func.call @declare_stage(%warm_root, %tokens, %spans, %context, %pool, %warm_roots, %mixed, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
+    scf.if %dflash {
+      func.call @parameter(%warm, %zero32, %zero32, %draft_source, %dflash_policy) : (i32, i32, i32, i32, buffer)
+      func.call @parameter(%warm, %one32, %zero32, %draft_source, %dflash_policy) : (i32, i32, i32, i32, buffer)
+    }
+    %verify = func.call @declare_stage(%verify_root, %tokens, %spans, %context, %pool, %one32, %mixed, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
+    func.call @config_i64(%verify, %width_key, %width) : (i32, buffer, i64)
+    scf.if %dflash {
+      %capture_key = global.load @capture_key : buffer
+      func.call @config_i64(%verify, %capture_key, %one64) : (i32, buffer, i64)
+    }
+    scf.yield %proposal, %warm, %verify : i32, i32, i32
+  } else {
+    scf.yield %zero32, %zero32, %zero32 : i32, i32, i32
+  }
+  func.return %target, %proposal, %warm, %verify : i32, i32, i32, i32
+}
+
+func.def @declare_packed_layout(%state: buffer, %mixed: i1, %tokens: i64, %spans: i64, %proposal_capacity: i64, %context: i64, %pool: i64, %model_source: i32, %draft_source: i32, %enabled: i1, %dflash: i1, %width: i64, %packet_capacity: i64) {
+  %origin = func.call @dense_phases_origin(%state, %mixed) : (buffer, i1) -> (offset)
+  %stages = buffer.view %state[%origin] : buffer -> view<14xi32>
+  %c1_i64 = scalar.constant 1 : i64
+  %c0_i32 = scalar.constant 0 : i32
+  %layout = scalar.extui %mixed : i1 to i64
+  %general, %proposal, %warm, %verify = func.call @declare_phases(%tokens, %spans, %proposal_capacity, %context, %pool, %model_source, %draft_source, %enabled, %dflash, %width, %layout, %packet_capacity) : (i64, i64, i64, i64, i64, i32, i32, i1, i1, i64, i64, i64) -> (i32, i32, i32, i32)
+  %short_width = scalar.minui %tokens, %width : i64
+  %wide = scalar.cmpi ugt, %tokens, %short_width : i64
+  %multiple = scalar.cmpi ugt, %spans, %c1_i64 : i64
+  %distinct = scalar.ori %wide, %multiple : i1
+  %single, %single_proposal, %single_warm, %single_verify = scf.if %distinct -> (i32, i32, i32, i32) {
+    %target, %draft, %catchup, %verifier = func.call @declare_phases(%short_width, %c1_i64, %c1_i64, %context, %pool, %model_source, %draft_source, %enabled, %dflash, %width, %layout, %packet_capacity) : (i64, i64, i64, i64, i64, i32, i32, i1, i1, i64, i64, i64) -> (i32, i32, i32, i32)
+    scf.yield %target, %draft, %catchup, %verifier : i32, i32, i32, i32
+  } else {
+    scf.yield %general, %proposal, %warm, %verify : i32, i32, i32, i32
+  }
+  %continuation = scf.if %enabled -> (i32) {
+    %root = global.load @continue_root : buffer
+    %stage = func.call @declare_stage(%root, %c1_i64, %spans, %context, %pool, %c0_i32, %layout, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
+    %feedback_key = global.load @feedback_capacity_key : buffer
+    func.call @config_i64(%stage, %feedback_key, %spans) : (i32, buffer, i64)
+    scf.yield %stage : i32
+  } else {
+    scf.yield %c0_i32 : i32
+  }
+  %panel_rows = func.call pure @dense_projection_panel_rows() : () -> (i64)
+  %needs_panel = scalar.cmpi ugt, %tokens, %panel_rows : i64
+  %panel, %panel_draft, %panel_warm, %panel_verify = scf.if %needs_panel -> (i32, i32, i32, i32) {
+    %owners = scalar.minui %spans, %panel_rows : i64
+    // Each proposing owner reserves a full verification span in this packet.
+    %complete = scalar.divui %panel_rows, %width : i64
+    %proposals = scalar.minui %proposal_capacity, %complete : i64
+    %stage, %draft, %warmup, %verifier = func.call @declare_phases(%panel_rows, %owners, %proposals, %context, %pool, %model_source, %draft_source, %enabled, %dflash, %width, %layout, %packet_capacity) : (i64, i64, i64, i64, i64, i32, i32, i1, i1, i64, i64, i64) -> (i32, i32, i32, i32)
+    scf.yield %stage, %draft, %warmup, %verifier : i32, i32, i32, i32
+  } else {
+    scf.yield %general, %proposal, %warm, %verify : i32, i32, i32, i32
+  }
+  view.store %general, %stages[0] : i32, view<14xi32>
+  view.store %proposal, %stages[1] : i32, view<14xi32>
+  view.store %warm, %stages[2] : i32, view<14xi32>
+  view.store %verify, %stages[3] : i32, view<14xi32>
+  view.store %single, %stages[4] : i32, view<14xi32>
+  view.store %single_proposal, %stages[5] : i32, view<14xi32>
+  view.store %single_warm, %stages[6] : i32, view<14xi32>
+  view.store %single_verify, %stages[7] : i32, view<14xi32>
+  view.store %panel, %stages[8] : i32, view<14xi32>
+  view.store %panel_draft, %stages[9] : i32, view<14xi32>
+  view.store %panel_warm, %stages[10] : i32, view<14xi32>
+  view.store %panel_verify, %stages[11] : i32, view<14xi32>
+  view.store %continuation, %stages[12] : i32, view<14xi32>
+  %bound = scalar.trunci %short_width : i64 to i32
+  view.store %bound, %stages[13] : i32, view<14xi32>
+  func.return
+}
+
+// Shorter DFlash blocks trade speculative depth for shared target work as the
+// live cohort grows: two/four owners use at most three proposals, and five to
+// eight use one. Singleton work retains the configured ceiling. Register only
+// reachable pairs below that ceiling; existing stages cover equal widths.
+// All variants borrow the same target/draft sources and retained storage.
+func.def @declare_cohort_stages(%state: buffer, %ceiling: i64, %proposal_capacity: i64, %context: i64, %pool: i64, %model_source: i32, %draft_source: i32, %packet_capacity: i64) {
+  %c0 = scalar.constant 0 : i32
+  %c1 = scalar.constant 1 : i32
+  %c2 = scalar.constant 2 : i32
+  %c3 = scalar.constant 3 : i32
+  %c0_i64 = scalar.constant 0 : i64
+  %c1_i64 = scalar.constant 1 : i64
+  %single_width = scalar.constant 2 : i64
+  %cohort_width = scalar.constant 4 : i64
+  %capacity_limit = scalar.constant 8 : i64
+  %admitted = scalar.minui %proposal_capacity, %capacity_limit : i64
+  %ceiling_word = scalar.trunci %ceiling : i64 to i32
+  %capacity_word = scalar.trunci %admitted : i64 to i32
+  func.call @qwen38.speculation_configure(%state, %ceiling_word, %capacity_word) : (buffer, i32, i32)
+  %nonempty_capacity = scalar.maxui %capacity_word, %c1 : i32
+  %last_word = func.call @qwen38.proposal_level(%nonempty_capacity) : (i32) -> (i32)
+  %last = index.cast %last_word : i32 to index
+  %begin = index.constant 1 : index
+  %step = index.constant 1 : index
+  %end = index.add %last, %step : index
+  %wide_level = index.constant 3 : index
+  %proposal_root = global.load @dflash_proposal_root : buffer
+  %verify_root = global.load @verify_root : buffer
+  %draft_policy = global.load @dflash_policy : buffer
+  %width_key = global.load @width_key : buffer
+  %capture_key = global.load @capture_key : buffer
+  scf.for %level = [%begin to %end step %step] {
+    %wide = index.cmp eq, %level, %wide_level : index
+    %width = scf.select %wide, %single_width, %cohort_width : i64
+    %shorter = scalar.cmpi ult, %width, %ceiling : i64
+    scf.if %shorter {
+      %shift = index.cast %level : index to i64
+      %rounded = scalar.shli %c1_i64, %shift : i64
+      // A partial cohort fits both the token reservation and the owner budget.
+      %spans = scalar.minui %rounded, %admitted : i64
+      %tokens = scalar.muli %spans, %width : i64
+      %proposal = func.call @declare_stage(%proposal_root, %spans, %spans, %context, %pool, %c2, %c0_i64, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
+      func.call @config_i64(%proposal, %width_key, %width) : (i32, buffer, i64)
+      func.call @parameter(%proposal, %c2, %c0, %draft_source, %draft_policy) : (i32, i32, i32, i32, buffer)
+      func.call @parameter(%proposal, %c3, %c0, %draft_source, %draft_policy) : (i32, i32, i32, i32, buffer)
+      %verifier = func.call @declare_stage(%verify_root, %tokens, %spans, %context, %pool, %c1, %c0_i64, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
+      func.call @config_i64(%verifier, %width_key, %width) : (i32, buffer, i64)
+      func.call @config_i64(%verifier, %capture_key, %c1_i64) : (i32, buffer, i64)
+      %width_word = scalar.trunci %width : i64 to i32
+      func.call @qwen38.speculation_register(%state, %level, %width_word, %proposal, %verifier) : (buffer, index, i32, i32, i32)
+    }
+  }
+  func.return
+}
+
+// Only a single owner's prompt tail, decode step, or verification block can
+// use the narrow projection. Its token reservation bounds both feedback banks.
+template.decl @qwen38.epoch.stages(%state: buffer, %mixed: i1, %token_count: i32, %span_count: i32) -> (i32, i32, i32, i32, i32)
+
+template.def<@qwen38.epoch.stages> @qwen38_dense_phase_stages(%state: buffer, %mixed: i1, %token_count: i32, %span_count: i32) -> (i32, i32, i32, i32, i32) {
+  %origin = func.call @dense_phases_origin(%state, %mixed) : (buffer, i1) -> (offset)
+  %stages = buffer.view %state[%origin] : buffer -> view<14xi32>
+  %bound = view.load %stages[13] : view<14xi32> -> i32
+  %c1_i32 = scalar.constant 1 : i32
+  %one_owner = scalar.cmpi eq, %span_count, %c1_i32 : i32
+  %short = scalar.cmpi ule, %token_count, %bound : i32
+  %narrow = scalar.andi %one_owner, %short : i1
+  %wide_bank = index.constant 0 : offset
+  %short_bank = index.constant 16 : offset
+  %panel_bank = index.constant 32 : offset
+  %rows64 = func.call pure @dense_projection_panel_rows() : () -> (i64)
+  %panel_rows = scalar.trunci %rows64 : i64 to i32
+  %fits_panel = scalar.cmpi ule, %token_count, %panel_rows : i32
+  %matrix_bank = scf.select %fits_panel, %panel_bank, %wide_bank : offset
+  %offset = scf.select %narrow, %short_bank, %matrix_bank : offset
+  %bank = index.add %origin, %offset : offset
+  %phase = buffer.view %state[%bank] : buffer -> view<4xi32>
+  %target = view.load %phase[0] : view<4xi32> -> i32
+  %draft = view.load %phase[1] : view<4xi32> -> i32
+  %warm = view.load %phase[2] : view<4xi32> -> i32
+  %verify = view.load %phase[3] : view<4xi32> -> i32
+  %continuation = view.load %stages[12] : view<14xi32> -> i32
+  %width, %chosen_proposal, %chosen_verifier = func.call @qwen38.speculation_stages(%state) : (buffer) -> (i32, i32, i32)
+  %c0_i32 = scalar.constant 0 : i32
+  %alternative = scalar.cmpi ne, %width, %c0_i32 : i32
+  %proposal = scf.select %alternative, %chosen_proposal, %draft : i32
+  %verifier = scf.select %alternative, %chosen_verifier, %verify : i32
+  template.return %target, %proposal, %warm, %verifier, %continuation : i32, i32, i32, i32, i32
+}
+
+func.def public @text_prepare_v2(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %pins: i64, %draft_depth: i32, %span_budget: i64, %weights: buffer, %options: buffer) -> (i64, i32, buffer, buffer, buffer, buffer, buffer, buffer, buffer) {
+  %packet_capacity = func.call pure @qwen38.padded_tokens(%prefill) : (i64) -> (i64)
+  %origin = index.constant 0 : offset
+  %zero32 = scalar.constant 0 : i32
+  %one32 = scalar.constant 1 : i32
+  %seven32 = scalar.constant 7 : i32
+  %model_scope = global.load @model_scope : buffer
+  %model_source = func.call @source_scope(%model_scope) : (buffer) -> (i32)
+  %draft_kind = config.get @qwen38.draft_kind : i32
+  %dflash = scalar.cmpi eq, %draft_kind, %one32 : i32
+  %checkpoint_draft = scalar.cmpi eq, %draft_kind, %zero32 : i32
+  %draft_source = scf.if %dflash -> (i32) {
+    %draft_scope = global.load @draft_scope : buffer
+    %source = func.call @source_scope(%draft_scope) : (buffer) -> (i32)
+    scf.yield %source : i32
+  } else {
+    scf.yield %zero32 : i32
+  }
+  %positive_depth = scalar.cmpi uge, %draft_depth, %one32 : i32
+  %bounded_depth = scalar.cmpi ule, %draft_depth, %seven32 : i32
+  %dflash_depth = scalar.andi %positive_depth, %bounded_depth : i1
+  %right_options = scalar.ori %checkpoint_draft, %dflash_depth : i1
+  func.call @check_options(%right_options) : (i1)
+  %zero64 = scalar.constant 0 : i64
+  %one64 = scalar.constant 1 : i64
+  %depth64 = scalar.extui %draft_depth : i32 to i64
+  %width = scalar.addi %depth64, %one64 : i64
+  %capacity = scalar.constant 512 : i64
+  %prefill_fits = scalar.cmpi ule, %prefill, %capacity : i64
+  %prefill_fits32 = scalar.extui %prefill_fits : i1 to i32
+  %capacity_error = global.load @token_capacity_error : buffer
+  func.call @require(%prefill_fits32, %capacity_error) : (i32, buffer)
+  %prefill_root = global.load @prefill_root : buffer
+  %decode_root = global.load @decode_root : buffer
+  %prefill_stage = func.call @declare_stage(%prefill_root, %prefill, %rows, %context, %pool, %one32, %zero64, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
+  %decode_stage = func.call @declare_stage(%decode_root, %prefill, %rows, %context, %pool, %one32, %zero64, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
+  %enabled = scalar.cmpi ne, %draft_depth, %zero32 : i32
+  %packed = scalar.cmpi ne, %span_budget, %zero64 : i64
+  %feedback_capacity = scalar.maxui %span_budget, %one64 : i64
+  %layout_bytes = func.call pure @dense_phases_bytes() : () -> (offset)
+  %provider_bytes = index.add %layout_bytes, %layout_bytes : offset
+  %state = func.call @qwen38.control_create(%packet_capacity, %feedback_capacity, %context, %pool, %rows, %pins, %packed, %enabled, %dflash, %provider_bytes) : (i64, i64, i64, i64, i64, i64, i1, i1, i1, offset) -> (buffer)
+  %steps = buffer.view %state[%origin] : buffer -> view<2xi32>
+  view.store %prefill_stage, %steps[0] : i32, view<2xi32>
+  view.store %decode_stage, %steps[1] : i32, view<2xi32>
+  scf.if %packed {
+    %ordinary = scalar.constant false : i1
+    %mixed = scalar.constant true : i1
+    %verified = scalar.divui %prefill, %width : i64
+    %owners = scalar.minui %verified, %span_budget : i64
+    %proposal_capacity = scalar.maxui %owners, %one64 : i64
+    func.call @declare_packed_layout(%state, %ordinary, %prefill, %span_budget, %proposal_capacity, %context, %pool, %model_source, %draft_source, %enabled, %dflash, %width, %packet_capacity) : (buffer, i1, i64, i64, i64, i64, i64, i32, i32, i1, i1, i64, i64)
+    func.call @declare_packed_layout(%state, %mixed, %prefill, %span_budget, %proposal_capacity, %context, %pool, %model_source, %draft_source, %enabled, %dflash, %width, %packet_capacity) : (buffer, i1, i64, i64, i64, i64, i64, i32, i32, i1, i1, i64, i64)
+    scf.if %dflash {
+      func.call @declare_cohort_stages(%state, %width, %proposal_capacity, %context, %pool, %model_source, %draft_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i32, i64)
+    }
+  }
+  %shared = scalar.constant 2 : i32
+  %terminal = global.load @terminal : buffer
+  %allocations, %views, %target_origins, %draft_origins, %geometry = func.call @qwen38.storage(%packet_capacity, %feedback_capacity, %context, %pool, %rows, %pins, %packed, %enabled, %dflash) : (i64, i64, i64, i64, i64, i64, i1, i1, i1) -> (buffer, buffer, buffer, buffer, buffer)
+  func.return %prefill, %shared, %state, %terminal, %allocations, %views, %target_origins, %draft_origins, %geometry : i64, i32, buffer, buffer, buffer, buffer, buffer, buffer, buffer
+}

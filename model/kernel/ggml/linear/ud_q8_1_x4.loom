@@ -1,0 +1,170 @@
+// Exported Q8_1 x4 decode/narrow-batch GEMV kernels for UD-IQ4_XS GGML formats.
+//
+// Uniform ABI matching hrx-loom-library/kernel/ggml/linear/q4_k_q8_1_x4.loom:
+//   config: (token_count, input_size, output_size)
+//   launch: (token_count, input_size, output_size, q8_input, weight, output)
+
+template.decl @ggml.ud.signed.q8_1_x4.body(%fmt: index, %block_bytes: offset, %token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer)
+template.decl @ggml.q2_k.q8_1_x4.body(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer)
+
+kernel.def export("ggml_linear_iq4_xs_q8_1_x4") @ggml_linear_iq4_xs_q8_1_x4(%token_count: index, %input_size: index, %output_size: index) {
+  %bt = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bn = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %sg = target.subgroup.size : index
+  %wg = index.constant 256 : index
+  %c1 = index.constant 1 : index
+  %spwg = index.div %wg, %sg : index
+  %pad = index.sub %spwg, %c1 : index
+  %pn = index.add %bn, %pad : index
+  %tiles = index.div %pn, %spwg : index
+  kernel.launch.config workgroups(%tiles, %bt, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %fmt = index.constant 0 : index
+  %bb = index.constant 136 : offset
+  template.apply<@ggml.ud.signed.q8_1_x4.body>(%fmt, %bb, %token_count, %input_size, %output_size, %q8_input, %weight, %output) : (index, offset, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+kernel.def export("ggml_linear_q3_k_q8_1_x4") @ggml_linear_q3_k_q8_1_x4(%token_count: index, %input_size: index, %output_size: index) {
+  %bt = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bn = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %sg = target.subgroup.size : index
+  %wg = index.constant 256 : index
+  %c1 = index.constant 1 : index
+  %spwg = index.div %wg, %sg : index
+  %pad = index.sub %spwg, %c1 : index
+  %pn = index.add %bn, %pad : index
+  %tiles = index.div %pn, %spwg : index
+  kernel.launch.config workgroups(%tiles, %bt, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %fmt = index.constant 1 : index
+  %bb = index.constant 110 : offset
+  template.apply<@ggml.ud.signed.q8_1_x4.body>(%fmt, %bb, %token_count, %input_size, %output_size, %q8_input, %weight, %output) : (index, offset, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+kernel.def export("ggml_linear_iq3_s_q8_1_x4") @ggml_linear_iq3_s_q8_1_x4(%token_count: index, %input_size: index, %output_size: index) {
+  %bt = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bn = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %sg = target.subgroup.size : index
+  %wg = index.constant 256 : index
+  %c1 = index.constant 1 : index
+  %spwg = index.div %wg, %sg : index
+  %pad = index.sub %spwg, %c1 : index
+  %pn = index.add %bn, %pad : index
+  %tiles = index.div %pn, %spwg : index
+  kernel.launch.config workgroups(%tiles, %bt, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %fmt = index.constant 2 : index
+  %bb = index.constant 110 : offset
+  template.apply<@ggml.ud.signed.q8_1_x4.body>(%fmt, %bb, %token_count, %input_size, %output_size, %q8_input, %weight, %output) : (index, offset, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+kernel.def export("ggml_linear_iq3_xxs_q8_1_x4") @ggml_linear_iq3_xxs_q8_1_x4(%token_count: index, %input_size: index, %output_size: index) {
+  %bt = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bn = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %sg = target.subgroup.size : index
+  %wg = index.constant 256 : index
+  %c1 = index.constant 1 : index
+  %spwg = index.div %wg, %sg : index
+  %pad = index.sub %spwg, %c1 : index
+  %pn = index.add %bn, %pad : index
+  %tiles = index.div %pn, %spwg : index
+  kernel.launch.config workgroups(%tiles, %bt, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %fmt = index.constant 3 : index
+  %bb = index.constant 98 : offset
+  template.apply<@ggml.ud.signed.q8_1_x4.body>(%fmt, %bb, %token_count, %input_size, %output_size, %q8_input, %weight, %output) : (index, offset, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+kernel.def export("ggml_linear_iq2_s_q8_1_x4") @ggml_linear_iq2_s_q8_1_x4(%token_count: index, %input_size: index, %output_size: index) {
+  %bt = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bn = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %sg = target.subgroup.size : index
+  %wg = index.constant 256 : index
+  %c1 = index.constant 1 : index
+  %spwg = index.div %wg, %sg : index
+  %pad = index.sub %spwg, %c1 : index
+  %pn = index.add %bn, %pad : index
+  %tiles = index.div %pn, %spwg : index
+  kernel.launch.config workgroups(%tiles, %bt, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %fmt = index.constant 4 : index
+  %bb = index.constant 82 : offset
+  template.apply<@ggml.ud.signed.q8_1_x4.body>(%fmt, %bb, %token_count, %input_size, %output_size, %q8_input, %weight, %output) : (index, offset, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+kernel.def export("ggml_linear_iq2_xs_q8_1_x4") @ggml_linear_iq2_xs_q8_1_x4(%token_count: index, %input_size: index, %output_size: index) {
+  %bt = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bn = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %sg = target.subgroup.size : index
+  %wg = index.constant 256 : index
+  %c1 = index.constant 1 : index
+  %spwg = index.div %wg, %sg : index
+  %pad = index.sub %spwg, %c1 : index
+  %pn = index.add %bn, %pad : index
+  %tiles = index.div %pn, %spwg : index
+  kernel.launch.config workgroups(%tiles, %bt, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %fmt = index.constant 5 : index
+  %bb = index.constant 74 : offset
+  template.apply<@ggml.ud.signed.q8_1_x4.body>(%fmt, %bb, %token_count, %input_size, %output_size, %q8_input, %weight, %output) : (index, offset, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+kernel.def export("ggml_linear_iq4_nl_q8_1_x4") @ggml_linear_iq4_nl_q8_1_x4(%token_count: index, %input_size: index, %output_size: index) {
+  %bt = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bn = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %sg = target.subgroup.size : index
+  %wg = index.constant 256 : index
+  %c1 = index.constant 1 : index
+  %spwg = index.div %wg, %sg : index
+  %pad = index.sub %spwg, %c1 : index
+  %pn = index.add %bn, %pad : index
+  %tiles = index.div %pn, %spwg : index
+  kernel.launch.config workgroups(%tiles, %bt, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %fmt = index.constant 6 : index
+  %bb = index.constant 144 : offset
+  template.apply<@ggml.ud.signed.q8_1_x4.body>(%fmt, %bb, %token_count, %input_size, %output_size, %q8_input, %weight, %output) : (index, offset, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+kernel.def export("ggml_linear_q2_k_q8_1_x4") @ggml_linear_q2_k_q8_1_x4(%token_count: index, %input_size: index, %output_size: index) {
+  %bt = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bn = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %sg = target.subgroup.size : index
+  %wg = index.constant 256 : index
+  %c1 = index.constant 1 : index
+  %spwg = index.div %wg, %sg : index
+  %pad = index.sub %spwg, %c1 : index
+  %pn = index.add %bn, %pad : index
+  %tiles = index.div %pn, %spwg : index
+  kernel.launch.config workgroups(%tiles, %bt, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  template.apply<@ggml.q2_k.q8_1_x4.body>(%token_count, %input_size, %output_size, %q8_input, %weight, %output) : (index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+// Zero-safe Q5_K output-head projection supporting indirect 0-row dispatch.
+template.decl @ggml.q5k.q8_1_x4.single.body(%weight_channels: index, %token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer)
+
+kernel.def export("ggml_linear_q5k_q8_1_x4_bounded") @ggml_linear_q5k_q8_1_x4_bounded(%work_rows: index, %input_size: index, %output_size: index) {
+  %bt = index.assume %work_rows [range(%work_rows, 0, 2048)] : index
+  %bn = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %sg = target.subgroup.size : index
+  %wg = index.constant 256 : index
+  %c1 = index.constant 1 : index
+  %spwg = index.div %wg, %sg : index
+  %pad = index.sub %spwg, %c1 : index
+  %pn = index.add %bn, %pad : index
+  %tiles = index.div %pn, %spwg : index
+  kernel.launch.config workgroups(%tiles, %bt, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %wc = index.constant 1 : index
+  template.apply<@ggml.q5k.q8_1_x4.single.body>(%wc, %token_count, %input_size, %output_size, %q8_input, %weight, %output) : (index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}

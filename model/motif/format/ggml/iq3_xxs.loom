@@ -1,0 +1,90 @@
+// GGML IQ3_XXS three-bit grid super-blocks (98 bytes / 256 values).
+//
+// Layout per 98-byte block (2-byte aligned):
+//   [0..1]   f16 d
+//   [2..65]  u8  qs[64] (8 groups x 8 bytes; 8-bit index into 256 x 4B grid)
+//   [66..97] u32 ss[8]  (2-byte aligned: bits 28..31 = 4-bit scale, bits 7*l..7*l+6 = 7-bit ksigns)
+//
+// Value = d * (0.5 + (a >> 28)) * 0.5 * (+/- grid_iq3xxs[qs][j]), codes in [-62, 62].
+
+global.rodata.def @ggml_iq3_xxs_grid = align(64) bytes("0404040414040404240404040c0c04041c0c04043e0c040404140404141404040c1c0404142404041c3e04042c3e04040c040c041c040c04040c0c04140c0c040c140c042c140c04041c0c04141c0c040c240c04242c0c04043e0c040404140414041404240414040c0c140404141404141414040c1c14041c1c14043e1c14040c2c14043e2c14042c3e14040c041c043e041c04040c1c04140c1c042c141c04043e1c041c0c24043e1c2404242424043e2c24041c3e24042c3e24040c042c043e042c04141c2c04142c2c042c1c340424343404040c3e04240c3e04340c3e041c243e040c343e040c04040c1c04040c040c040c140c040c0c14040c1c14040c041c040c141c040c241c040c3e24040c042c040c04040c0c14040c0c0c0c0c0c04140c0c14140c0c0c04140c1c04140c040c140c140c140c0c14140c041c140c143e140c04041c0c14041c0c04141c0c0c1c1c0c34241c0c34341c0c0c04240c2c04240c042c240c04142c0c24142c0c34242c0c0c3e2c0c2c04340c14143e0c04243e0c04040414140404140c0c04141c0c04140414041414140414341404140c1c0414142404140c040c141c040c142c040c14040c0c14140c0c140c140c14041c0c141c340c143e340c14043e0c1404041414140414140c0c14143e0c141404141414141414143e1c1414042414142c2c14140c041c14040c1c14240c1c14043e1c14243e1c142c1c24141c2c24141c042c143e142c140c242c14243e2c140c043e141c043e14340c3e142c243e140c04041c040c041c140c041c0c14041c1c14041c042c041c2c34041c143e041c04040c1c14040c1c04140c1c0c1c0c1c24240c1c34240c1c0c04141c1c04141c040c141c2c14141c142c141c143e141c0c0c1c1c1c1c1c1c041c241c3e24241c143e241c04042c1c34042c1c14142c1c2c2c2c1c240c341c341c341c1c34341c1c1c3e1c04343e1c240404243e0c04242c1c04243e1c04241c2c04243e2c0424243e0c24041414243e1c14240424142404341424343414243e041c242c241c24240424240c2c2424243424242c142c241c242c24043e2c242c043e24040c3e24140c3e24041c3e24140c042c0c24042c043e042c04040c2c34040c2c34140c2c2c2c0c2c240c142c141c142c143e142c14041c2c1c2c1c2c040c242c1c14242c3e14242c143e242c14042c2c0c1c2c2c042c342c24143e2c14243e2c241404342424043434240434243404340c140c340c340c343e0c143424341434041c1c34341c1c34242424342c042c34142c2c341c1c34341c043e340c143e341c04043e2c04043e3e04043e040c043e141c043e142c043e34140c3e04240c3e140c143e2c24143e142c143e04041c3e2c0c1c3e1c1c1c3e04341c3e0c14243e0c24243e04042c3e14042c3e24142c3e041c343e")
+
+func.decl @ggml_iq_apply_signs16(%vals: vector<16xi8>, %s0_i32: i32, %s1_i32: i32) -> (vector<16xi8>)
+
+func.decl @ggml_iq_ksigns(%s7_in: i32) -> (i32)
+
+func.def public inline @ggml_iq3_xxs_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32) {
+  %c_block_bytes = index.constant 98 : offset
+  %c_qs_base = index.constant 2 : offset
+  %c_ss_base = index.constant 66 : offset
+  %c_zero_off = index.constant 0 : offset
+  %c_four_bytes = index.constant 4 : offset
+  %c2 = index.constant 2 : index
+  %c14 = index.constant 14 : index
+
+  %c = index.assume %chunk [range(%chunk, 0, 15)] : index
+  %g0 = index.div %c, %c2 : index
+  %g = index.assume %g0 [range(%g0, 0, 7)] : index
+  %half0 = index.rem %c, %c2 : index
+  %half = index.assume %half0 [range(%half0, 0, 1)] : index
+
+  %block_delta = index.scale %block, %c_block_bytes : index, offset -> offset
+  %block_origin = index.add %row_byte_base, %block_delta : offset
+
+  %d_view = buffer.view %weight[%block_origin] : buffer -> view<1xf16>
+  %d_f16 = view.load %d_view[0] : view<1xf16> -> f16
+  %d = scalar.extf %d_f16 : f16 to f32
+
+  // Load 2-byte aligned u32 ss[g].
+  %ss_origin = index.add %block_origin, %c_ss_base : offset
+  %ss_view = buffer.view %weight[%ss_origin] : buffer -> view<8xi32, align(2)>
+  %a = view.load %ss_view[%g] : view<8xi32, align(2)> -> i32
+
+  %c28_i32 = scalar.constant 28 : i32
+  %c7_i32 = scalar.constant 7 : i32
+  %c_half_f = scalar.constant 0.5 : f32
+  %sc4 = scalar.shrui %a, %c28_i32 : i32
+  %sc4_f = scalar.uitofp %sc4 : i32 to f32
+  %sc_plus = scalar.addf %sc4_f, %c_half_f : f32
+  %d_sc = scalar.mulf %d, %sc_plus : f32
+  %scale = scalar.mulf %d_sc, %c_half_f : f32
+
+  // Signs for l0 = 2*half (shift 14*half) and l1 = 2*half+1 (shift 14*half+7).
+  %sh0_idx = index.mul %half, %c14 : index
+  %sh0 = index.cast %sh0_idx : index to i32
+  %sh1 = scalar.addi %sh0, %c7_i32 : i32
+  %s0_7 = scalar.shrui %a, %sh0 : i32
+  %s1_7 = scalar.shrui %a, %sh1 : i32
+  %s0 = func.call @ggml_iq_ksigns(%s0_7) : (i32) -> (i32)
+  %s1 = func.call @ggml_iq_ksigns(%s1_7) : (i32) -> (i32)
+
+  // Load 4 qs bytes at qs[4*c .. 4*c+3].
+  %qs_delta = index.scale %c, %c_four_bytes : index, offset -> offset
+  %qs_off0 = index.add %block_origin, %c_qs_base : offset
+  %qs_origin = index.add %qs_off0, %qs_delta : offset
+  %qs_view = buffer.view %weight[%qs_origin] : buffer -> view<4xi8>
+  %q0_i8 = view.load %qs_view[0] : view<4xi8> -> i8
+  %q1_i8 = view.load %qs_view[1] : view<4xi8> -> i8
+  %q2_i8 = view.load %qs_view[2] : view<4xi8> -> i8
+  %q3_i8 = view.load %qs_view[3] : view<4xi8> -> i8
+  %q0 = scalar.extui %q0_i8 : i8 to i32
+  %q1 = scalar.extui %q1_i8 : i8 to i32
+  %q2 = scalar.extui %q2_i8 : i8 to i32
+  %q3 = scalar.extui %q3_i8 : i8 to i32
+  %idx0 = index.cast %q0 : i32 to index
+  %idx1 = index.cast %q1 : i32 to index
+  %idx2 = index.cast %q2 : i32 to index
+  %idx3 = index.cast %q3 : i32 to index
+
+  %grid_buf = global.load @ggml_iq3_xxs_grid : buffer
+  %grid_view = buffer.view %grid_buf[%c_zero_off] : buffer -> view<256xi32>
+  %g0_w = view.load %grid_view[%idx0] : view<256xi32> -> i32
+  %g1_w = view.load %grid_view[%idx1] : view<256xi32> -> i32
+  %g2_w = view.load %grid_view[%idx2] : view<256xi32> -> i32
+  %g3_w = view.load %grid_view[%idx3] : view<256xi32> -> i32
+  %g_vec = vector.from_elements %g0_w, %g1_w, %g2_w, %g3_w : vector<4xi32>
+  %mags = vector.bitcast %g_vec : vector<4xi32> to vector<16xi8>
+
+  %codes = func.call @ggml_iq_apply_signs16(%mags, %s0, %s1) : (vector<16xi8>, i32, i32) -> (vector<16xi8>)
+  func.return %codes, %scale : vector<16xi8>, f32
+}

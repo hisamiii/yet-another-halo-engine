@@ -1,0 +1,41 @@
+// GGML IQ4_NL 16-value chunk adapter (8 x 18-byte blocks = 144 bytes / 256 values).
+//
+// Adapts the 32-value IQ4_NL block format to the uniform 256-value macro-block
+// (16 chunks of 16 values) signature shared by all custom signed GGML motifs.
+
+func.def public inline @ggml_iq4_nl_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32) {
+  %c_macro_bytes = index.constant 144 : offset
+  %c_sub_bytes = index.constant 18 : offset
+  %c_payload_off = index.constant 2 : offset
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+
+  %c = index.assume %chunk [range(%chunk, 0, 15)] : index
+  %sub0 = index.div %c, %c2 : index
+  %sub = index.assume %sub0 [range(%sub0, 0, 7)] : index
+  %half0 = index.rem %c, %c2 : index
+  %half = index.assume %half0 [range(%half0, 0, 1)] : index
+
+  %macro_delta = index.scale %block, %c_macro_bytes : index, offset -> offset
+  %sub_delta = index.scale %sub, %c_sub_bytes : index, offset -> offset
+  %b0 = index.add %row_byte_base, %macro_delta : offset
+  %sub_origin = index.add %b0, %sub_delta : offset
+  %payload_origin = index.add %sub_origin, %c_payload_off : offset
+
+  %scale_view = buffer.view %weight[%sub_origin] : buffer -> view<1xf16>
+  %scale_f16 = view.load %scale_view[0] : view<1xf16> -> f16
+  %scale = scalar.extf %scale_f16 : f16 to f32
+
+  %qs_view = buffer.view %weight[%payload_origin] : buffer -> view<16xi8>
+  %qs = vector.load %qs_view[0] : view<16xi8> -> vector<16xi8>
+
+  %shift_idx = index.mul %half, %c4 : index
+  %shift_i8 = index.cast %shift_idx : index to i8
+  %shift_v = vector.splat %shift_i8 : vector<16xi8>
+  %mask_v = vector.splati 15 : vector<16xi8>
+  %shifted = vector.shrui %qs, %shift_v : vector<16xi8>
+  %indices = vector.andi %shifted, %mask_v : vector<16xi8>
+  %codebook = vector.constanti [-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113] : vector<16xi8>
+  %codes = vector.table.lookup %codebook[%indices] : vector<16xi8>, vector<16xi8> -> vector<16xi8>
+  func.return %codes, %scale : vector<16xi8>, f32
+}

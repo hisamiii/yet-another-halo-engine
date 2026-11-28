@@ -9,3 +9,8 @@ notes/
 engine/build/
 engine/hal/
 external/
+
+# Local runtime links / assets for loom-serve model card
+model/hrx_lib
+model/parameter/
+model/tokenizer.json

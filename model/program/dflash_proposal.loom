@@ -1,0 +1,189 @@
+// DFlash2 candidate construction and proposal execution. The target
+// vocabulary head provides unary candidates, while draft projections and
+// codebooks supply transition scores. Embeddings and vocabulary weights
+// borrow the target source; only the reserved target-input suffix survives
+// the transient proposal work.
+
+config.decl @runner.qwen38.verification_width : %value: index where [range(%value, 2, 8)]
+
+target.decl @qwen38_execution
+
+config.decl @runner.qwen38.span_capacity : %value: index where [range(%value, 1, 2147483647)]
+
+func.decl pure @qwen38_output_workgroup_budget() -> (index)
+
+kernel.decl @ggml_quantize_q8_1_x4_f32_bounded(%tokens: index, %inputs: index, %budget: index) launch(%tokens_argument: index, %inputs_argument: index, %input: buffer, %output: buffer)
+
+kernel.decl @qwen38_dflash_vocabulary_head(%rows: index, %inputs: index, %full_columns: index, %prefix_columns: index, %budget: index) launch(%rows_argument: index, %row_begin: index, %inputs_argument: index, %full_columns_argument: index, %prefix_columns_argument: index, %control: buffer, %input: buffer, %weight: buffer, %full_output: buffer, %prefix_output: buffer)
+
+kernel.decl @qwen38_dflash_vocabulary_table(%spans: index) launch(%spans_argument: index, %draft: buffer, %control: buffer, %carry: buffer, %input: buffer, %weight: buffer, %output: buffer)
+
+command.decl @qwen38_dflash_transform() launch(%parameters: buffer, %context_parameters: buffer, %epoch: buffer, %rows: buffer, %context: buffer, %embedding: buffer, %normalized: buffer)
+
+kernel.decl @qwen38_dflash_proposal_prepare() launch(%epoch: buffer, %target_tokens: buffer, %draft: buffer, %origins: buffer, %anchors: buffer, %draft_tokens: buffer, %selection: buffer, %carry: buffer)
+
+kernel.decl @qwen38_dflash_selection_rows(%blocks: index) launch(%blocks_argument: index, %draft: buffer, %normalized: buffer, %output: buffer)
+
+kernel.decl @qwen38_dflash_proposal_publish() launch(%draft: buffer, %origins: buffer, %proposals: buffer, %target_tokens: buffer, %results: buffer)
+
+kernel.decl @qwen38_dflash_topk_partial(%rows: index) launch(%rows_argument: index, %first: index, %total: index, %draft: buffer, %control: buffer, %carry: buffer, %logits: buffer, %table: buffer, %scores: buffer, %ids: buffer)
+
+kernel.decl @qwen38_dflash_topk_merge(%rows: index) launch(%rows_argument: index, %control: buffer, %partial_scores: buffer, %partial_ids: buffer, %scores: buffer, %ids: buffer)
+
+kernel.decl @qwen38_dflash_select(%blocks: index) launch(%blocks_argument: index, %control: buffer, %anchors: buffer, %candidates: buffer, %unary: buffer, %hidden: buffer, %predecessors: buffer, %successors: buffer, %output: buffer)
+
+kernel.decl @qwen38_input_embedding_f32(%tokens: index) launch(%mixed_inputs: index, %control: buffer, %token_ids: buffer, %weight: buffer, %output: buffer)
+
+kernel.decl @qwen38_linear_q4k_f16_wmma_x64(%tokens: index, %inputs: index, %outputs: index) launch(%control: buffer, %inputs_argument: index, %outputs_argument: index, %input: buffer, %weight: buffer, %output: buffer)
+
+kernel.decl @qwen38_linear_q4k_f16_wmma_x128(%tokens: index, %inputs: index, %outputs: index) launch(%control: buffer, %inputs_argument: index, %outputs_argument: index, %input: buffer, %weight: buffer, %output: buffer)
+
+// The target vocabulary head supplies unary candidates; the small draft
+// projection and codebooks supply transition scores. Both parameter roots are
+// borrowed, so embeddings and vocabulary weights remain shared with the target.
+command.def public target(@qwen38_execution) @qwen38_dflash_candidates(%spans: index) launch(%target_parameters: buffer, %draft_parameters: buffer, %draft: buffer, %control: buffer, %carry: buffer, %anchors: buffer, %normalized: buffer, %proposals: buffer) where [range(%spans, 1, 64)] {
+  %verification_width = config.get @runner.qwen38.verification_width : index
+  %anchor_count = index.constant 1 : index
+  %draft_depth = index.sub %verification_width, %anchor_count : index
+  %rows = index.mul %spans, %draft_depth : index
+  %hidden_size = index.constant 5120 : index
+  %rank = index.constant 256 : index
+  %logit_stride = index.constant 993280 : offset
+  %partial_stride = index.constant 3904 : offset
+  %candidate_stride = index.constant 64 : offset
+  %hidden_stride = index.constant 1024 : offset
+  // Two native 32-row contractions can share the window concurrently.
+  %two_cohorts = index.constant 64 : index
+  %window = index.min %rows, %two_cohorts : index
+  %logit_bytes = index.scale %window, %logit_stride : index, offset -> offset
+  %partial_bytes = index.scale %rows, %partial_stride : index, offset -> offset
+  %candidate_bytes = index.scale %rows, %candidate_stride : index, offset -> offset
+  %hidden_bytes = index.scale %rows, %hidden_stride : index, offset -> offset
+  %table_stride = index.constant 4096 : offset
+  %table_bytes = index.scale %rows, %table_stride : index, offset -> offset
+  %table = buffer.alloca<global> align(256) %table_bytes : buffer
+  %logits = buffer.alloca<global> align(256) %logit_bytes : buffer
+  %partial_scores = buffer.alloca<global> align(256) %partial_bytes : buffer
+  %partial_ids = buffer.alloca<global> align(256) %partial_bytes : buffer
+  %scores = buffer.alloca<global> align(256) %candidate_bytes : buffer
+  %candidates = buffer.alloca<global> align(256) %candidate_bytes : buffer
+  %hidden = buffer.alloca<global> align(256) %hidden_bytes : buffer
+  %projection = command.parameter %draft_parameters, "selector_hidden.weight" : view<737280xi8>
+  %predecessors = command.parameter %draft_parameters, "selector_predecessor.weight" : view<35758080xi8>
+  %successors = command.parameter %draft_parameters, "selector_successor.weight" : view<35758080xi8>
+  %c65 = index.constant 65 : index
+  %narrow = index.cmp ult, %rows, %c65 : index
+  %reduce = scalar.constant true : i1
+  command.concurrent {
+    command.launch @qwen38_dflash_project_vocabulary[%spans, %window, %reduce](%target_parameters, %draft, %control, %carry, %normalized, %logits, %table, %partial_scores, %partial_ids) : [index, index, i1](buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    scf.if %narrow {
+      kernel.launch @qwen38_linear_q4k_f16_wmma_x64[%rows, %hidden_size, %rank](%control, %hidden_size, %rank, %normalized, %projection, %hidden) : [index, index, index](buffer, index, index, buffer, view<737280xi8>, buffer)
+    } else {
+      kernel.launch @qwen38_linear_q4k_f16_wmma_x128[%rows, %hidden_size, %rank](%control, %hidden_size, %rank, %normalized, %projection, %hidden) : [index, index, index](buffer, index, index, buffer, view<737280xi8>, buffer)
+    }
+  }
+  kernel.launch @qwen38_dflash_topk_merge[%rows](%rows, %control, %partial_scores, %partial_ids, %scores, %candidates) : [index](index, buffer, buffer, buffer, buffer, buffer)
+  kernel.launch @qwen38_dflash_select[%spans](%spans, %control, %anchors, %candidates, %scores, %hidden, %predecessors, %successors, %proposals) : [index](index, buffer, buffer, buffer, buffer, buffer, view<35758080xi8>, view<35758080xi8>, buffer)
+  command.return
+}
+
+// Publication writes the reserved target input suffix and its work facts.
+// Draft activations, private block K/V, and selector intermediates are transient.
+command.def public target(@qwen38_execution) @qwen38_dflash_propose() launch(%embedding_parameters: buffer, %head_parameters: buffer, %draft_parameters: buffer, %context_parameters: buffer, %epoch: buffer, %target_tokens: buffer, %rows: buffer, %cache: buffer, %carry: buffer, %results: buffer) {
+  %spans = config.get @runner.qwen38.span_capacity : index
+  %verification_width = config.get @runner.qwen38.verification_width : index
+  %anchor_count = index.constant 1 : index
+  %draft_depth = index.sub %verification_width, %anchor_count : index
+  %tokens = index.mul %spans, %verification_width : index
+  %selected = index.mul %spans, %draft_depth : index
+  %hidden_stride = index.constant 20480 : offset
+  %hidden_bytes = index.scale %tokens, %hidden_stride : index, offset -> offset
+  %selected_bytes = index.scale %selected, %hidden_stride : index, offset -> offset
+  %word_bytes = index.constant 4 : offset
+  %proposal_bytes = index.scale %selected, %word_bytes : index, offset -> offset
+  %header_bytes = index.constant 12 : offset
+  %descriptor_stride = index.constant 24 : offset
+  %descriptor_bytes = index.scale %spans, %descriptor_stride : index, offset -> offset
+  %metadata_bytes = index.add %header_bytes, %descriptor_bytes : offset
+  %token_bytes = index.scale %tokens, %word_bytes : index, offset -> offset
+  %mapping_bytes = index.scale %spans, %word_bytes : index, offset -> offset
+  %draft = buffer.alloca<global> align(256) %metadata_bytes : buffer
+  %mapping = buffer.alloca<global> align(256) %mapping_bytes : buffer
+  %anchors = buffer.alloca<global> align(256) %mapping_bytes : buffer
+  %inputs = buffer.alloca<global> align(256) %token_bytes : buffer
+  %selection_bytes = index.constant 16 : offset
+  %selection = buffer.alloca<global> align(256) %selection_bytes : buffer
+  %embedding = buffer.alloca<global> align(256) %hidden_bytes : buffer
+  %normalized = buffer.alloca<global> align(256) %hidden_bytes : buffer
+  %compact = buffer.alloca<global> align(256) %selected_bytes : buffer
+  %proposals = buffer.alloca<global> align(256) %proposal_bytes : buffer
+  %embedding_weight = command.parameter %embedding_parameters, "token_embd.weight" : view<546304000xi8>
+  kernel.launch @qwen38_dflash_proposal_prepare(%epoch, %target_tokens, %draft, %mapping, %anchors, %inputs, %selection, %carry) : (buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+  %ordinary_inputs = index.constant 0 : index
+  kernel.launch @qwen38_input_embedding_f32[%tokens](%ordinary_inputs, %draft, %inputs, %embedding_weight, %embedding) : [index](index, buffer, buffer, view<546304000xi8>, buffer)
+  command.launch @qwen38_dflash_transform(%draft_parameters, %context_parameters, %draft, %rows, %cache, %embedding, %normalized) : (buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+  kernel.launch @qwen38_dflash_selection_rows[%spans](%spans, %draft, %normalized, %compact) : [index](index, buffer, buffer, buffer)
+  command.launch @qwen38_dflash_candidates[%spans](%head_parameters, %draft_parameters, %draft, %selection, %carry, %anchors, %compact, %proposals) : [index](buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+  kernel.launch @qwen38_dflash_proposal_publish(%draft, %mapping, %proposals, %target_tokens, %results) : (buffer, buffer, buffer, buffer, buffer)
+  command.return
+}
+
+command.def public target(@qwen38_execution) @qwen38_dflash_vocabulary_logits(%spans: index) launch(%parameters: buffer, %draft: buffer, %control: buffer, %carry: buffer, %normalized: buffer, %logits: buffer, %table: buffer) {
+  %width = config.get @runner.qwen38.verification_width : index
+  %anchor_count = index.constant 1 : index
+  %depth = index.sub %width, %anchor_count : index
+  %rows = index.mul %spans, %depth : index
+  %reduce = scalar.constant false : i1
+  %unused = buffer.null : buffer
+  command.launch @qwen38_dflash_project_vocabulary[%spans, %rows, %reduce](%parameters, %draft, %control, %carry, %normalized, %logits, %table, %unused, %unused) : [index, index, i1](buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+  command.return
+}
+
+// The sparse table covers all live spans and independent weight cohorts
+// within a score window can run concurrently. Candidate construction retains
+// their partial top-16 lists before the next window overwrites the logits.
+command.def target(@qwen38_execution) @qwen38_dflash_project_vocabulary(%spans: index, %window: index, %reduce: i1) launch(%parameters: buffer, %draft: buffer, %control: buffer, %carry: buffer, %normalized: buffer, %logits: buffer, %table: buffer, %partial_scores: buffer, %partial_ids: buffer) {
+  %budget = func.call pure @qwen38_output_workgroup_budget() : () -> (index)
+  %width = config.get @runner.qwen38.verification_width : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %depth = index.sub %width, %c1 : index
+  %tokens = index.mul %spans, %depth : index
+  %hidden = index.constant 5120 : index
+  %cohort = index.constant 32 : index
+  %full_columns = index.constant 248320 : index
+  %prefix_columns = index.constant 98304 : index
+  %input_stride = index.constant 5760 : offset
+  %input_bytes = index.scale %tokens, %input_stride : index, offset -> offset
+  %packed = buffer.alloca<global> align(256) %input_bytes : buffer
+  %weight = command.parameter %parameters, "output.weight" : view<1042944000xi8>
+  kernel.launch @ggml_quantize_q8_1_x4_f32_bounded[%tokens, %hidden, %budget](%tokens, %hidden, %normalized, %packed) : [index, index, index](index, index, buffer, buffer)
+  scf.for %begin = [%c0 to %tokens step %window] unroll {
+    %rest = index.sub %tokens, %begin : index
+    %count = index.min %rest, %window : index
+    command.concurrent {
+      scf.for %row = [%c0 to %count step %cohort] unroll {
+        %first = index.add %begin, %row : index
+        %remaining = index.sub %count, %row : index
+        %rows = index.min %remaining, %cohort : index
+        %input_origin = index.scale %first, %input_stride : index, offset -> offset
+        %input = buffer.view %packed[%input_origin] : buffer -> view<[%rows]x5760xi8>
+        %full_stride = index.constant 993280 : offset
+        %prefix_stride = index.constant 393216 : offset
+        %full_origin = index.scale %row, %full_stride : index, offset -> offset
+        %prefix_origin = index.scale %row, %prefix_stride : index, offset -> offset
+        %full_output = buffer.view %logits[%full_origin] : buffer -> view<[%rows]x248320xf32>
+        %prefix_output = buffer.view %logits[%prefix_origin] : buffer -> view<[%rows]x98304xf32>
+        kernel.launch @qwen38_dflash_vocabulary_head[%rows, %hidden, %full_columns, %prefix_columns, %budget](%rows, %first, %hidden, %full_columns, %prefix_columns, %control, %input, %weight, %full_output, %prefix_output) : [index, index, index, index, index](index, index, index, index, index, buffer, view<[%rows]x5760xi8>, view<1042944000xi8>, view<[%rows]x248320xf32>, view<[%rows]x98304xf32>)
+      }
+      %first_window = index.cmp eq, %begin, %c0 : index
+      scf.if %first_window {
+        kernel.launch @qwen38_dflash_vocabulary_table[%spans](%spans, %draft, %control, %carry, %packed, %weight, %table) : [index](index, buffer, buffer, buffer, buffer, view<1042944000xi8>, buffer)
+      }
+    }
+    scf.if %reduce {
+      kernel.launch @qwen38_dflash_topk_partial[%count](%count, %begin, %tokens, %draft, %control, %carry, %logits, %table, %partial_scores, %partial_ids) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    }
+  }
+  command.return
+}

@@ -58,10 +58,38 @@ def dmesg_bad_count() -> int | None:
     return sum(1 for ln in p.stdout.splitlines() if BAD_DMESG.search(ln))
 
 
+def is_ac_online() -> bool | None:
+    found = False
+    for tp in sorted(glob.glob("/sys/class/power_supply/*/type")):
+        if read_text(tp) != "Mains":
+            continue
+        found = True
+        if read_text(os.path.join(os.path.dirname(tp), "online")) == "1":
+            return True
+    return False if found else None
+
+
+def set_power(mode: str) -> None:
+    if is_ac_online() is False:
+        raise RuntimeError(f"Refusing --power-{mode} while laptop is off AC mains power")
+    powercfg = "/home/q/Development/Scratch/tools/powercfg.py"
+    if not os.path.exists(powercfg):
+        raise RuntimeError(f"powercfg.py not found at {powercfg}")
+    subprocess.run(["python3", powercfg, mode], check=True)
+
+
+def restore_power_stock() -> None:
+    powercfg = "/home/q/Development/Scratch/tools/powercfg.py"
+    if os.path.exists(powercfg):
+        subprocess.run(["python3", powercfg, "stock"], check=False)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--label", required=True, help="benchlock label (e.g. stage0-gate or stage2-bench)")
     ap.add_argument("--require-auto-dpm", action="store_true", help="Fail if GPU DPM is not 'auto' before or after run")
+    ap.add_argument("--power-work", action="store_true", help="Apply powercfg.py work before run and restore stock after")
+    ap.add_argument("--power-limits", action="store_true", help="Apply powercfg.py limits (full power, fans auto)")
     ap.add_argument("--no-benchlock", action="store_true")
     ap.add_argument("cmd", nargs=argparse.REMAINDER)
     args = ap.parse_args()
@@ -70,9 +98,16 @@ def main() -> int:
     if not cmd:
         ap.error("provide command after --")
 
+    if args.power_work:
+        set_power("work")
+    elif args.power_limits:
+        set_power("limits")
+
     dpm_path, dpm_before = gpu_dpm_level()
     if args.require_auto_dpm and dpm_before != "auto":
         print(f"bench_runner: FAIL require-auto-dpm violated before run (dpm={dpm_before!r} at {dpm_path})")
+        if args.power_work:
+            restore_power_stock()
         return 1
 
     t_before = gpu_temp_c()
@@ -85,7 +120,11 @@ def main() -> int:
         full_cmd = [benchlock, "run", args.label, "--", *cmd]
 
     t0 = time.monotonic()
-    res = subprocess.run(full_cmd)
+    try:
+        res = subprocess.run(full_cmd)
+    finally:
+        if args.power_work:
+            restore_power_stock()
     dt = time.monotonic() - t0
 
     _, dpm_after = gpu_dpm_level()

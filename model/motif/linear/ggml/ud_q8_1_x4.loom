@@ -1,0 +1,287 @@
+// Unified Q8_1 x4 subgroup dot-product schedules for UD-IQ4_XS GGML formats.
+//
+// Format IDs (compile-time specialized via templates, zero runtime branches):
+//   0: IQ4_XS  (136 B / 256 values, signed)
+//   1: Q3_K    (110 B / 256 values, signed)
+//   2: IQ3_S   (110 B / 256 values, signed)
+//   3: IQ3_XXS ( 98 B / 256 values, signed)
+//   4: IQ2_S   ( 82 B / 256 values, signed)
+//   5: IQ2_XS  ( 74 B / 256 values, signed)
+//   6: IQ4_NL  (144 B / 256 values, signed, 8 x 18B sub-blocks)
+//   7: Q2_K    ( 84 B / 256 values, affine unsigned)
+//
+// Sixteen lanes split each 256-value super-block into 16-value chunks and
+// contract via native hardware vector.dot4i<s8s8>. Wave32 processes 2 blocks
+// per iteration; wave64 processes 4. One subgroup publishes one output channel.
+
+func.decl @ggml_iq4_xs_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
+func.decl @ggml_q3_k_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
+func.decl @ggml_iq3_s_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
+func.decl @ggml_iq3_xxs_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
+func.decl @ggml_iq2_s_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
+func.decl @ggml_iq2_xs_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
+func.decl @ggml_iq4_nl_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
+func.decl @ggml_q2_k_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32, f32)
+
+func.decl @ggml_q8_1_x4_chunk16(%input: buffer, %row: offset, %block: index, %half: index) -> (vector<16xi8>, f32, f32)
+
+template.decl @ggml.qk.unsigned_q8_1_dot(%quantized_values: vector<16xi8>, %d_scale: f32, %dmin_scale: f32, %q8_values: vector<16xi8>, %q8_d: f32, %q8_s: f32) -> (f32)
+
+template.decl @ggml.ud.load_signed_chunk16(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
+
+template.def<@ggml.ud.load_signed_chunk16> device @ggml_ud_load_iq4_xs(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32) where [eq(%fmt, 0)] {
+  %c, %s = func.call @ggml_iq4_xs_load_chunk16(%weight, %row_byte_base, %block, %chunk) : (buffer, offset, index, index) -> (vector<16xi8>, f32)
+  template.return %c, %s : vector<16xi8>, f32
+}
+
+template.def<@ggml.ud.load_signed_chunk16> device @ggml_ud_load_q3_k(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32) where [eq(%fmt, 1)] {
+  %c, %s = func.call @ggml_q3_k_load_chunk16(%weight, %row_byte_base, %block, %chunk) : (buffer, offset, index, index) -> (vector<16xi8>, f32)
+  template.return %c, %s : vector<16xi8>, f32
+}
+
+template.def<@ggml.ud.load_signed_chunk16> device @ggml_ud_load_iq3_s(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32) where [eq(%fmt, 2)] {
+  %c, %s = func.call @ggml_iq3_s_load_chunk16(%weight, %row_byte_base, %block, %chunk) : (buffer, offset, index, index) -> (vector<16xi8>, f32)
+  template.return %c, %s : vector<16xi8>, f32
+}
+
+template.def<@ggml.ud.load_signed_chunk16> device @ggml_ud_load_iq3_xxs(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32) where [eq(%fmt, 3)] {
+  %c, %s = func.call @ggml_iq3_xxs_load_chunk16(%weight, %row_byte_base, %block, %chunk) : (buffer, offset, index, index) -> (vector<16xi8>, f32)
+  template.return %c, %s : vector<16xi8>, f32
+}
+
+template.def<@ggml.ud.load_signed_chunk16> device @ggml_ud_load_iq2_s(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32) where [eq(%fmt, 4)] {
+  %c, %s = func.call @ggml_iq2_s_load_chunk16(%weight, %row_byte_base, %block, %chunk) : (buffer, offset, index, index) -> (vector<16xi8>, f32)
+  template.return %c, %s : vector<16xi8>, f32
+}
+
+template.def<@ggml.ud.load_signed_chunk16> device @ggml_ud_load_iq2_xs(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32) where [eq(%fmt, 5)] {
+  %c, %s = func.call @ggml_iq2_xs_load_chunk16(%weight, %row_byte_base, %block, %chunk) : (buffer, offset, index, index) -> (vector<16xi8>, f32)
+  template.return %c, %s : vector<16xi8>, f32
+}
+
+template.def<@ggml.ud.load_signed_chunk16> device @ggml_ud_load_iq4_nl(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32) where [eq(%fmt, 6)] {
+  %c, %s = func.call @ggml_iq4_nl_load_chunk16(%weight, %row_byte_base, %block, %chunk) : (buffer, offset, index, index) -> (vector<16xi8>, f32)
+  template.return %c, %s : vector<16xi8>, f32
+}
+
+// Signed 16-value dot against Q8_1_x4 chunk16.
+func.def public inline @ggml_ud_signed_q8_1_dot16(%w_codes: vector<16xi8>, %w_scale: f32, %q8_codes: vector<16xi8>, %q8_d: f32) -> (f32) {
+  %zero_i32 = scalar.constant 0 : i32
+  %zero_dots = vector.splati 0 : vector<4xi32>
+  %partial = vector.dot4i<s8s8> %w_codes, %q8_codes, %zero_dots : vector<16xi8>, vector<16xi8>, vector<4xi32>
+  %dot_i32 = vector.reduce<addi> %partial, %zero_i32 : vector<4xi32>, i32
+  %dot_f32 = scalar.sitofp %dot_i32 : i32 to f32
+  %scale = scalar.mulf<reassoc|nnan|ninf|nsz> %q8_d, %w_scale : f32
+  %contrib = scalar.mulf<reassoc|nnan|ninf|nsz> %scale, %dot_f32 : f32
+  func.return %contrib : f32
+}
+
+template.decl @ggml.ud.signed.q8_1_x4.body(%fmt: index, %block_bytes: offset, %token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer)
+
+template.def<@ggml.ud.signed.q8_1_x4.body> device @ggml_ud_signed_q8_1_x4_body(%fmt: index, %block_bytes: offset, %token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %q8_noalias, %weight_noalias, %output_noalias = buffer.assume.noalias %q8_input, %weight, %output : buffer, buffer, buffer
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bounded_input_size = index.assume %input_size [range(%input_size, 256, 32768), multiple_of(%input_size, 256)] : index
+  %bounded_output_size = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.constant 256 : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c128 = index.constant 128 : index
+  %c256 = index.constant 256 : index
+  %q8_group_bytes = index.constant 144 : offset
+  %c0_f32 = scalar.constant 0.0 : f32
+
+  %subgroups_per_wg = index.div %workgroup_size, %subgroup_size : index
+  %channel_tile = kernel.workgroup.id<x> : index
+  %token0 = kernel.workgroup.id<y> : index
+  %token = index.assume %token0 [lt(%token0, %bounded_token_count)] : index
+  %subgroup = kernel.subgroup.id : index
+  %lane = kernel.subgroup.lane.id : index
+
+  %channel_base = index.mul %channel_tile, %subgroups_per_wg : index
+  %channel0 = index.add %channel_base, %subgroup : index
+  %valid_channel = index.cmp ult, %channel0, %bounded_output_size : index
+  %safe_channel0 = scf.select %valid_channel, %channel0, %c0 : index
+  %safe_channel = index.assume %safe_channel0 [lt(%safe_channel0, %bounded_output_size)] : index
+
+  %block_count = index.div %bounded_input_size, %c256 : index
+  %weight_row_bytes = index.scale %block_count, %block_bytes : index, offset -> offset
+  %weight_row_byte_base = index.scale %safe_channel, %weight_row_bytes : index, offset -> offset
+
+  %q8_group_count = index.div %bounded_input_size, %c128 : index
+  %q8_row_bytes = index.scale %q8_group_count, %q8_group_bytes : index, offset -> offset
+  %q8_row_byte_base = index.scale %token, %q8_row_bytes : index, offset -> offset
+
+  %blocks_per_iter = index.div %subgroup_size, %c16 : index
+  %q8_groups_per_iter = index.div %subgroup_size, %c8 : index
+  %values_per_iter = index.mul %subgroup_size, %c16 : index
+  %iter_pad = index.sub %values_per_iter, %c1 : index
+  %padded_input = index.add %bounded_input_size, %iter_pad : index
+  %iter_count = index.div %padded_input, %values_per_iter : index
+
+  %chunk0 = index.rem %lane, %c16 : index
+  %chunk = index.assume %chunk0 [range(%chunk0, 0, 15)] : index
+  %half0 = index.rem %lane, %c2 : index
+  %half = index.assume %half0 [range(%half0, 0, 1)] : index
+  %lane_block = index.div %lane, %c16 : index
+  %lane_q8_group = index.div %lane, %c8 : index
+  %q8_inner0 = index.div %lane, %c2 : index
+  %q8_inner1 = index.rem %q8_inner0, %c4 : index
+  %q8_inner = index.assume %q8_inner1 [range(%q8_inner1, 0, 3)] : index
+
+  %lane_acc = scf.if %valid_channel -> (f32) {
+    %sum = scf.for %iter = [%c0 to %iter_count step %c1](%acc = %c0_f32 : f32) -> (f32) {
+      %iter_block = index.mul %iter, %blocks_per_iter : index
+      %block0 = index.add %iter_block, %lane_block : index
+      %valid_block = index.cmp ult, %block0, %block_count : index
+      %contrib = scf.if %valid_block -> (f32) {
+        %block = index.assume %block0 [lt(%block0, %block_count)] : index
+        %iter_q8_group = index.mul %iter, %q8_groups_per_iter : index
+        %q8_group0 = index.add %iter_q8_group, %lane_q8_group : index
+        %q8_group = index.assume %q8_group0 [lt(%q8_group0, %q8_group_count)] : index
+        %q8_block = index.madd %q8_group, %c4, %q8_inner : index
+        %q8_values, %q8_d, %q8_s = func.call @ggml_q8_1_x4_chunk16(%q8_noalias, %q8_row_byte_base, %q8_block, %half) : (buffer, offset, index, index) -> (vector<16xi8>, f32, f32)
+        %w_codes, %w_scale = template.apply<@ggml.ud.load_signed_chunk16>(%fmt, %weight_noalias, %weight_row_byte_base, %block, %chunk) : (index, buffer, offset, index, index) -> (vector<16xi8>, f32)
+        %dot = func.call @ggml_ud_signed_q8_1_dot16(%w_codes, %w_scale, %q8_values, %q8_d) : (vector<16xi8>, f32, vector<16xi8>, f32) -> (f32)
+        scf.yield %dot : f32
+      } else {
+        scf.yield %c0_f32 : f32
+      }
+      %next = scalar.addf<reassoc|nnan|ninf|nsz> %acc, %contrib : f32
+      scf.yield %next : f32
+    }
+    scf.yield %sum : f32
+  } else {
+    scf.yield %c0_f32 : f32
+  }
+
+  %dot = kernel.subgroup.reduce<addf> %lane_acc : f32
+  %is_lane_zero = index.cmp eq, %lane, %c0 : index
+  scf.if %valid_channel {
+    scf.if %is_lane_zero {
+      %origin = index.constant 0 : offset
+      %output_view = buffer.view %output_noalias[%origin] : buffer -> view<[%bounded_token_count]x[%bounded_output_size]xf32>
+      view.store %dot, %output_view[%token, %channel0] : f32, view<[%bounded_token_count]x[%bounded_output_size]xf32>
+    }
+  }
+  template.return
+}
+
+// Q2_K affine Q8_1_x4 contraction body (reuses @ggml.qk.unsigned_q8_1_dot).
+template.decl @ggml.q2_k.q8_1_x4.body(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer)
+
+template.def<@ggml.q2_k.q8_1_x4.body> device @ggml_q2_k_q8_1_x4_body(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %q8_noalias, %weight_noalias, %output_noalias = buffer.assume.noalias %q8_input, %weight, %output : buffer, buffer, buffer
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bounded_input_size = index.assume %input_size [range(%input_size, 256, 32768), multiple_of(%input_size, 256)] : index
+  %bounded_output_size = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.constant 256 : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c128 = index.constant 128 : index
+  %c256 = index.constant 256 : index
+  %block_bytes = index.constant 84 : offset
+  %q8_group_bytes = index.constant 144 : offset
+  %c0_f32 = scalar.constant 0.0 : f32
+
+  %subgroups_per_wg = index.div %workgroup_size, %subgroup_size : index
+  %channel_tile = kernel.workgroup.id<x> : index
+  %token0 = kernel.workgroup.id<y> : index
+  %token = index.assume %token0 [lt(%token0, %bounded_token_count)] : index
+  %subgroup = kernel.subgroup.id : index
+  %lane = kernel.subgroup.lane.id : index
+
+  %channel_base = index.mul %channel_tile, %subgroups_per_wg : index
+  %channel0 = index.add %channel_base, %subgroup : index
+  %valid_channel = index.cmp ult, %channel0, %bounded_output_size : index
+  %safe_channel0 = scf.select %valid_channel, %channel0, %c0 : index
+  %safe_channel = index.assume %safe_channel0 [lt(%safe_channel0, %bounded_output_size)] : index
+
+  %block_count = index.div %bounded_input_size, %c256 : index
+  %weight_row_bytes = index.scale %block_count, %block_bytes : index, offset -> offset
+  %weight_row_byte_base = index.scale %safe_channel, %weight_row_bytes : index, offset -> offset
+
+  %q8_group_count = index.div %bounded_input_size, %c128 : index
+  %q8_row_bytes = index.scale %q8_group_count, %q8_group_bytes : index, offset -> offset
+  %q8_row_byte_base = index.scale %token, %q8_row_bytes : index, offset -> offset
+
+  %blocks_per_iter = index.div %subgroup_size, %c16 : index
+  %q8_groups_per_iter = index.div %subgroup_size, %c8 : index
+  %values_per_iter = index.mul %subgroup_size, %c16 : index
+  %iter_pad = index.sub %values_per_iter, %c1 : index
+  %padded_input = index.add %bounded_input_size, %iter_pad : index
+  %iter_count = index.div %padded_input, %values_per_iter : index
+
+  %chunk0 = index.rem %lane, %c16 : index
+  %chunk = index.assume %chunk0 [range(%chunk0, 0, 15)] : index
+  %half0 = index.rem %lane, %c2 : index
+  %half = index.assume %half0 [range(%half0, 0, 1)] : index
+  %lane_block = index.div %lane, %c16 : index
+  %lane_q8_group = index.div %lane, %c8 : index
+  %q8_inner0 = index.div %lane, %c2 : index
+  %q8_inner1 = index.rem %q8_inner0, %c4 : index
+  %q8_inner = index.assume %q8_inner1 [range(%q8_inner1, 0, 3)] : index
+
+  // NOTE: Q2_K has a distinct dmin_scale for each 16-value chunk (half 0 vs half 1),
+  // whereas Q8_1_x4 stores one full-block sum `q8_s` over 32 values!
+  // Compute the exact 16-value sum of q8_values directly in integer arithmetic
+  // (using dot4i with [1,1,1,1]) so Q2_K's per-16-value min correction is exact!
+  %lane_acc = scf.if %valid_channel -> (f32) {
+    %sum = scf.for %iter = [%c0 to %iter_count step %c1](%acc = %c0_f32 : f32) -> (f32) {
+      %iter_block = index.mul %iter, %blocks_per_iter : index
+      %block0 = index.add %iter_block, %lane_block : index
+      %valid_block = index.cmp ult, %block0, %block_count : index
+      %contrib = scf.if %valid_block -> (f32) {
+        %block = index.assume %block0 [lt(%block0, %block_count)] : index
+        %iter_q8_group = index.mul %iter, %q8_groups_per_iter : index
+        %q8_group0 = index.add %iter_q8_group, %lane_q8_group : index
+        %q8_group = index.assume %q8_group0 [lt(%q8_group0, %q8_group_count)] : index
+        %q8_block = index.madd %q8_group, %c4, %q8_inner : index
+        %q8_values, %q8_d, %q8_s = func.call @ggml_q8_1_x4_chunk16(%q8_noalias, %q8_row_byte_base, %q8_block, %half) : (buffer, offset, index, index) -> (vector<16xi8>, f32, f32)
+        %w_codes, %d_scale, %dmin_scale = func.call @ggml_q2_k_load_chunk16(%weight_noalias, %weight_row_byte_base, %block, %chunk) : (buffer, offset, index, index) -> (vector<16xi8>, f32, f32)
+        %zero_i32 = scalar.constant 0 : i32
+        %zero_dots = vector.splati 0 : vector<4xi32>
+        %ones = vector.splati 1 : vector<16xi8>
+        %partial_dot = vector.dot4i<s8s8> %w_codes, %q8_values, %zero_dots : vector<16xi8>, vector<16xi8>, vector<4xi32>
+        %partial_sum = vector.dot4i<s8s8> %ones, %q8_values, %zero_dots : vector<16xi8>, vector<16xi8>, vector<4xi32>
+        %dot_i32 = vector.reduce<addi> %partial_dot, %zero_i32 : vector<4xi32>, i32
+        %sum_i32 = vector.reduce<addi> %partial_sum, %zero_i32 : vector<4xi32>, i32
+        %dot_f32 = scalar.sitofp %dot_i32 : i32 to f32
+        %sum_f32 = scalar.sitofp %sum_i32 : i32 to f32
+        %term0 = scalar.mulf<reassoc|nnan|ninf|nsz> %d_scale, %dot_f32 : f32
+        %term1 = scalar.mulf<reassoc|nnan|ninf|nsz> %dmin_scale, %sum_f32 : f32
+        %diff = scalar.subf<reassoc|nnan|ninf|nsz> %term0, %term1 : f32
+        %dot = scalar.mulf<reassoc|nnan|ninf|nsz> %q8_d, %diff : f32
+        scf.yield %dot : f32
+      } else {
+        scf.yield %c0_f32 : f32
+      }
+      %next = scalar.addf<reassoc|nnan|ninf|nsz> %acc, %contrib : f32
+      scf.yield %next : f32
+    }
+    scf.yield %sum : f32
+  } else {
+    scf.yield %c0_f32 : f32
+  }
+
+  %dot = kernel.subgroup.reduce<addf> %lane_acc : f32
+  %is_lane_zero = index.cmp eq, %lane, %c0 : index
+  scf.if %valid_channel {
+    scf.if %is_lane_zero {
+      %origin = index.constant 0 : offset
+      %output_view = buffer.view %output_noalias[%origin] : buffer -> view<[%bounded_token_count]x[%bounded_output_size]xf32>
+      view.store %dot, %output_view[%token, %channel0] : f32, view<[%bounded_token_count]x[%bounded_output_size]xf32>
+    }
+  }
+  template.return
+}

@@ -1,0 +1,194 @@
+// Model output normalization, Q5_K vocabulary projection, and token selection
+// for Qwen3.8-27B-UD-IQ4_XS (output.weight is Q5_K, 874,086,400 bytes).
+
+target.decl @qwen38_execution
+
+func.decl pure @qwen38_output_workgroup_budget() -> (index)
+
+kernel.decl @ggml_quantize_q8_1_x4_f32_bounded(%token_count: index, %input_size: index, %workgroup_budget: index) launch(%token_count_argument: index, %input_size_argument: index, %input: buffer, %output: buffer)
+
+kernel.decl @ggml_linear_q5k_q8_1_x4_bounded(%work_rows: index, %input_size: index, %output_size: index) launch(%token_count_argument: index, %input_size_argument: index, %output_size_argument: index, %input: buffer, %weight: buffer, %output: buffer)
+
+kernel.decl @qwen38_rmsnorm_f32_decode() launch(%epsilon: f32, %input: buffer, %weight: buffer, %output: buffer)
+
+kernel.decl @qwen38_rmsnorm_f32_prefill(%token_count: index) launch(%token_count_argument: index, %epsilon: f32, %input: buffer, %weight: buffer, %output: buffer)
+
+kernel.decl @qwen38_rmsnorm_f32_prefill_last() launch(%control: buffer, %epsilon: f32, %input: buffer, %weight: buffer, %output: buffer)
+
+command.decl @qwen38_dispatch_greedy_argmax_partial_rows_f32(%dispatch_token_count: index, %dispatch_logit_stride: index, %dispatch_output_size: index, %token_count_argument: index, %logit_stride_argument: index, %output_size_argument: index) launch(%logits: buffer, %partial_logits: buffer, %partial_token_ids: buffer)
+
+command.decl @qwen38_dispatch_greedy_argmax_reduce_rows_f32(%dispatch_token_count: index, %dispatch_output_size: index, %token_count_argument: index, %output_size_argument: index) launch(%partial_logits: buffer, %partial_token_ids: buffer, %token_ids: buffer)
+
+kernel.decl @qwen38_sample_rows(%rows: index) launch(%rows_argument: index, %first: index, %epoch: buffer, %logits: buffer, %partial_logits: buffer, %partial_ids: buffer, %outputs: buffer)
+
+kernel.decl @qwen38_sampling_partial_rows(%rows: index, %workgroup_budget: index) launch(%rows_argument: index, %first: index, %epoch: buffer, %logits: buffer, %partial_logits: buffer, %partial_ids: buffer)
+
+command.def target(@qwen38_execution) @qwen38_pack_head_input(%rows: index, %input_origin: offset, %budget: index) launch(%normalized: buffer, %packed: buffer) {
+  %width = index.constant 5120 : index
+  %input = buffer.view %normalized[%input_origin] : buffer -> view<[%rows]x5120xf32>
+  kernel.launch @ggml_quantize_q8_1_x4_f32_bounded[%rows, %width, %budget](%rows, %width, %input, %packed) : [index, index, index](index, index, view<[%rows]x5120xf32>, buffer)
+  command.return
+}
+
+command.def target(@qwen38_execution) @qwen38_project_packed_head(%token_count: index, %input_base: offset, %output_base: offset, %workgroup_budget: index) launch(%parameters: buffer, %normalized_q8: buffer, %logits: buffer) {
+  %hidden_size = index.constant 5120 : index
+  %vocabulary_size = index.constant 248320 : index
+  %output_weight = command.parameter %parameters, "output.weight" : view<874086400xi8>
+  %c0 = index.constant 0 : index
+  %enabled = index.cmp ne, %workgroup_budget, %c0 : index
+  %work_rows = scf.select %enabled, %token_count, %c0 : index
+  %input_group = buffer.view %normalized_q8[%input_base] : buffer -> view<[%token_count]x5760xi8>
+  %logits_group = buffer.view %logits[%output_base] : buffer -> view<[%token_count]x248320xf32>
+  kernel.launch @ggml_linear_q5k_q8_1_x4_bounded[%work_rows, %hidden_size, %vocabulary_size](%token_count, %hidden_size, %vocabulary_size, %input_group, %output_weight, %logits_group) : [index, index, index](index, index, index, view<[%token_count]x5760xi8>, view<874086400xi8>, view<[%token_count]x248320xf32>)
+  command.return
+}
+
+command.def public target(@qwen38_execution) @qwen38_output_projection_logits(%token_count: index, %normalized_origin: offset, %output_origin: offset) launch(%parameters: buffer, %normalized: buffer, %logits: buffer) where [range(%token_count, 1, 512)] {
+  %budget = func.call pure @qwen38_output_workgroup_budget() : () -> (index)
+  %stride = index.constant 5760 : offset
+  %length = index.scale %token_count, %stride : index, offset -> offset
+  %packed = buffer.alloca<global> align(256) %length : buffer
+  %packed_origin = index.constant 0 : offset
+  command.launch @qwen38_pack_head_input[%token_count, %normalized_origin, %budget](%normalized, %packed) : [index, offset, index](buffer, buffer)
+  command.launch @qwen38_project_packed_head[%token_count, %packed_origin, %output_origin, %budget](%parameters, %packed, %logits) : [index, offset, offset, index](buffer, buffer, buffer)
+  command.return
+}
+
+command.def target(@qwen38_execution) @qwen38_select_window(%rows: index, %input_offset: offset, %budget: index, %request_policy: i1) launch(%parameters: buffer, %packed: buffer, %scores: buffer, %partial_scores: buffer, %partial_ids: buffer, %ids: buffer) {
+  %origin = index.constant 0 : offset
+  command.launch @qwen38_project_packed_head[%rows, %input_offset, %origin, %budget](%parameters, %packed, %scores) : [index, offset, offset, index](buffer, buffer, buffer)
+  %false = scalar.constant false : i1
+  %greedy = scalar.cmpi eq, %request_policy, %false : i1
+  scf.if %greedy {
+    %c0 = index.constant 0 : index
+    %enabled = index.cmp ne, %budget, %c0 : index
+    %work_rows = scf.select %enabled, %rows, %c0 : index
+    %stride = index.constant 248320 : index
+    %vocabulary = index.constant 248077 : index
+    command.launch @qwen38_dispatch_greedy_argmax_partial_rows_f32[%work_rows, %stride, %vocabulary, %rows, %stride, %vocabulary](%scores, %partial_scores, %partial_ids) : [index, index, index, index, index, index](buffer, buffer, buffer)
+    command.launch @qwen38_dispatch_greedy_argmax_reduce_rows_f32[%work_rows, %vocabulary, %rows, %vocabulary](%partial_scores, %partial_ids, %ids) : [index, index, index, index](buffer, buffer, buffer)
+  }
+  command.return
+}
+
+command.def public target(@qwen38_execution) @qwen38_select_projection(%rows: index, %live: index, %normalized_origin: offset, %output_origin: offset, %request_policy: i1) launch(%parameters: buffer, %normalized: buffer, %epoch: buffer, %token_ids: buffer) {
+  %budget = func.call pure @qwen38_output_workgroup_budget() : () -> (index)
+  %cohort = index.constant 32 : index
+  %c1 = index.constant 1 : index
+  %window = index.min %rows, %cohort : index
+  %input_stride = index.constant 5760 : offset
+  %score_stride = index.constant 993280 : offset
+  %winner_stride = index.constant 244 : offset
+  %id_stride = index.constant 4 : offset
+  %input_bytes = index.scale %rows, %input_stride : index, offset -> offset
+  %score_bytes = index.scale %window, %score_stride : index, offset -> offset
+  %winner_bytes = index.scale %window, %winner_stride : index, offset -> offset
+  %packed = buffer.alloca<global> align(256) %input_bytes : buffer
+  %scores = buffer.alloca<global> align(256) %score_bytes : buffer
+  %partial_scores = buffer.alloca<global> align(256) %winner_bytes : buffer
+  %partial_ids = buffer.alloca<global> align(256) %winner_bytes : buffer
+  command.launch @qwen38_pack_head_input[%rows, %normalized_origin, %budget](%normalized, %packed) : [index, offset, index](buffer, buffer)
+  %c0 = index.constant 0 : index
+  scf.for %first = [%c0 to %rows step %cohort] unroll {
+    %remaining = index.sub %rows, %first : index
+    %count = index.min %remaining, %cohort : index
+    %input_offset = index.scale %first, %input_stride : index, offset -> offset
+    %id_offset = index.scale %first, %id_stride : index, offset -> offset
+    %id_origin = index.add %output_origin, %id_offset : offset
+    %ids = buffer.view %token_ids[%id_origin] : buffer -> view<[%count]xi32>
+    %c4 = index.constant 4 : index
+    %c8 = index.constant 8 : index
+    %c16 = index.constant 16 : index
+    %first_end = index.add %first, %c1 : index
+    %four_end = index.add %first, %c4 : index
+    %eight_end = index.add %first, %c8 : index
+    %sixteen_end = index.add %first, %c16 : index
+    %four_rows = index.min %count, %c4 : index
+    %eight_rows = index.min %count, %c8 : index
+    %sixteen_rows = index.min %count, %c16 : index
+    %over_eight = index.cmp ugt, %live, %eight_end : index
+    %over_sixteen = index.cmp ugt, %live, %sixteen_end : index
+    %over_four = index.cmp ugt, %live, %four_end : index
+    %over_one = index.cmp ugt, %live, %first_end : index
+    %one_row = index.cmp eq, %live, %first_end : index
+    %multi_budget = scf.select %over_one, %budget, %c0 : index
+    %panel_budget = scf.select %over_four, %budget, %c0 : index
+    %wide_budget = scf.select %over_eight, %budget, %c0 : index
+    %full_budget = scf.select %over_sixteen, %budget, %c0 : index
+    %sixteen_budget = scf.select %over_sixteen, %c0, %wide_budget : index
+    %eight_budget = scf.select %over_eight, %c0, %panel_budget : index
+    %four_budget = scf.select %over_four, %c0, %multi_budget : index
+    %one_budget = scf.select %one_row, %budget, %c0 : index
+    command.launch @qwen38_select_window[%count, %input_offset, %full_budget, %request_policy](%parameters, %packed, %scores, %partial_scores, %partial_ids, %ids) : [index, offset, index, i1](buffer, buffer, buffer, buffer, buffer, view<[%count]xi32>)
+    command.launch @qwen38_select_window[%sixteen_rows, %input_offset, %sixteen_budget, %request_policy](%parameters, %packed, %scores, %partial_scores, %partial_ids, %ids) : [index, offset, index, i1](buffer, buffer, buffer, buffer, buffer, view<[%count]xi32>)
+    command.launch @qwen38_select_window[%eight_rows, %input_offset, %eight_budget, %request_policy](%parameters, %packed, %scores, %partial_scores, %partial_ids, %ids) : [index, offset, index, i1](buffer, buffer, buffer, buffer, buffer, view<[%count]xi32>)
+    command.launch @qwen38_select_window[%four_rows, %input_offset, %four_budget, %request_policy](%parameters, %packed, %scores, %partial_scores, %partial_ids, %ids) : [index, offset, index, i1](buffer, buffer, buffer, buffer, buffer, view<[%count]xi32>)
+    command.launch @qwen38_select_window[%c1, %input_offset, %one_budget, %request_policy](%parameters, %packed, %scores, %partial_scores, %partial_ids, %ids) : [index, offset, index, i1](buffer, buffer, buffer, buffer, buffer, view<[%count]xi32>)
+    scf.if %request_policy {
+      kernel.launch @qwen38_sampling_partial_rows[%count, %budget](%count, %first, %epoch, %scores, %partial_scores, %partial_ids) : [index, index](index, index, buffer, buffer, buffer, buffer)
+      kernel.launch @qwen38_sample_rows[%count](%count, %first, %epoch, %scores, %partial_scores, %partial_ids, %ids) : [index](index, index, buffer, buffer, buffer, buffer, view<[%count]xi32>)
+    }
+  }
+  command.return
+}
+
+command.def public target(@qwen38_execution) @qwen38_output_projection_greedy(%token_count: index, %normalized_origin: offset, %output_origin: offset) launch(%parameters: buffer, %normalized: buffer, %token_id: buffer) where [range(%token_count, 1, 512)] {
+  %request_policy = scalar.constant false : i1
+  %epoch = buffer.null : buffer
+  command.launch @qwen38_select_projection[%token_count, %token_count, %normalized_origin, %output_origin, %request_policy](%parameters, %normalized, %epoch, %token_id) : [index, index, offset, offset, i1](buffer, buffer, buffer, buffer)
+  command.return
+}
+
+command.def public target(@qwen38_execution) @qwen38_output_projection_sampled(%token_count: index) launch(%parameters: buffer, %epoch: buffer, %normalized: buffer, %token_ids: buffer) where [range(%token_count, 1, 2147483647)] {
+  %request_policy = scalar.constant true : i1
+  %c1 = index.constant 1 : index
+  %several_rows = index.cmp ugt, %token_count, %c1 : index
+  %live = scf.if %several_rows -> (index) {
+    %header_origin = index.constant 0 : offset
+    %header = buffer.view %epoch[%header_origin] : buffer -> view<3xi32>
+    %count_word = view.load %header[2] : view<3xi32> -> i32
+    %selected = index.cast %count_word : i32 to index
+    scf.yield %selected : index
+  } else {
+    scf.yield %token_count : index
+  }
+  %origin = index.constant 0 : offset
+  command.launch @qwen38_select_projection[%token_count, %live, %origin, %origin, %request_policy](%parameters, %normalized, %epoch, %token_ids) : [index, index, offset, offset, i1](buffer, buffer, buffer, buffer)
+  command.return
+}
+
+command.def target(@qwen38_execution) @qwen38_output_head(%residual_offset: offset) launch(%parameters: buffer, %residual: buffer, %normalized: buffer, %token_id: buffer) {
+  %epsilon = scalar.constant 9.9999999999999995e-07 : f32
+  %norm_weight = command.parameter %parameters, "output_norm.weight" : view<5120xf32>
+  %residual_row = buffer.view %residual[%residual_offset] : buffer -> view<5120xf32>
+  kernel.launch @qwen38_rmsnorm_f32_decode(%epsilon, %residual_row, %norm_weight, %normalized) : (f32, view<5120xf32>, view<5120xf32>, buffer)
+  %c1 = index.constant 1 : index
+  %origin = index.constant 0 : offset
+  command.launch @qwen38_output_projection_greedy[%c1, %origin, %origin](%parameters, %normalized, %token_id) : [index, offset, offset](buffer, buffer, buffer)
+  command.return
+}
+
+command.def public target(@qwen38_execution) @qwen38_output_head_greedy_with_hidden(%residual_offset: offset) launch(%parameters: buffer, %residual: buffer, %normalized: buffer, %token_id: buffer) {
+  command.launch @qwen38_output_head[%residual_offset](%parameters, %residual, %normalized, %token_id) : [offset](buffer, buffer, buffer, buffer)
+  command.return
+}
+
+command.def public target(@qwen38_execution) @qwen38_output_head_prefill_greedy_with_hidden() launch(%parameters: buffer, %residual: buffer, %control: buffer, %normalized: buffer, %token_id: buffer) {
+  %epsilon = scalar.constant 9.9999999999999995e-07 : f32
+  %norm_weight = command.parameter %parameters, "output_norm.weight" : view<5120xf32>
+  kernel.launch @qwen38_rmsnorm_f32_prefill_last(%control, %epsilon, %residual, %norm_weight, %normalized) : (buffer, f32, buffer, view<5120xf32>, buffer)
+  %c1 = index.constant 1 : index
+  %origin = index.constant 0 : offset
+  command.launch @qwen38_output_projection_greedy[%c1, %origin, %origin](%parameters, %normalized, %token_id) : [index, offset, offset](buffer, buffer, buffer)
+  command.return
+}
+
+command.def public target(@qwen38_execution) @qwen38_output_head_rows_greedy_depth4() launch(%parameters: buffer, %residual: buffer, %normalized: buffer, %token_ids: buffer) {
+  %token_count = index.constant 4 : index
+  %epsilon = scalar.constant 9.9999999999999995e-07 : f32
+  %norm_weight = command.parameter %parameters, "output_norm.weight" : view<5120xf32>
+  kernel.launch @qwen38_rmsnorm_f32_prefill[%token_count](%token_count, %epsilon, %residual, %norm_weight, %normalized) : [index](index, f32, buffer, view<5120xf32>, buffer)
+  %origin = index.constant 0 : offset
+  command.launch @qwen38_output_projection_greedy[%token_count, %origin, %origin](%parameters, %normalized, %token_ids) : [index, offset, offset](buffer, buffer, buffer)
+  command.return
+}

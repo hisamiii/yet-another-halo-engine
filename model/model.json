@@ -1,0 +1,340 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ROCm/hrx-system/main/loom/py/loom/model/model-card.v1.schema.json",
+  "schema_version": 1,
+  "model": {
+    "id": "Qwen/Qwen3.8-27B-UD-IQ4_XS",
+    "name": "Qwen3.8-27B-UD-IQ4_XS",
+    "description": "Qwen3.8-27B UD-IQ4_XS quantized text chat on AMD Strix Halo via Loom 0.3.",
+    "origin": {
+      "kind": "hf",
+      "repository": "Qwen/Qwen3.8-27B",
+      "revision": "1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0"
+    },
+    "license": "Apache-2.0"
+  },
+  "origins": {
+    "checkpoint": {
+      "kind": "hf",
+      "repository": "Qwen/Qwen3.8-27B",
+      "revision": "1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0"
+    },
+    "quantized": {
+      "kind": "hf",
+      "repository": "unsloth/Qwen3.8-27B-GGUF",
+      "revision": "f1bfb127c64f7072bdd2cad55f258b9c8b2910fe"
+    }
+  },
+  "programs": {
+    "text-source": {
+      "directory": "program",
+      "origin": ".",
+      "inputs": [
+        {
+          "data": [
+            "program/dflash_weights.loom",
+            "program/weights.loom"
+          ],
+          "path": "program/prepare.loom"
+        },
+        "hrx_lib/program/text/qwen3_8/chat.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/identity.loom"
+      ],
+      "libraries": [
+        "program/ud_dispatch.loom",
+        "program/attention_layer_decode.loom",
+        "program/attention_layer_prefill.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/continue.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/dflash.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/dflash_context.loom",
+        "program/dflash_proposal.loom",
+        "program/epoch.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/gdn_commit.loom",
+        "program/gdn_layer_decode.loom",
+        "program/gdn_layer_prefill.loom",
+        "program/model_decode.loom",
+        "program/model_prefill.loom",
+        "program/mtp.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/native_dispatch.loom",
+        "program/output_head_decode.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/prefill.loom",
+        "program/verify.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/vision_projector.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/weights_prepare.loom",
+        "hrx_lib/program/text/qwen3_8/encode.loom",
+        "hrx_lib/program/text/qwen3_8/epoch.loom",
+        "hrx_lib/program/text/qwen3_8/epoch_dispatch.loom",
+        {
+          "data": [
+            "hrx_lib/program/text/publication.h"
+          ],
+          "format": "cxx",
+          "options": [
+            "cxx:'I=../../..'"
+          ],
+          "path": "hrx_lib/program/text/qwen3_8/publish.cxx"
+        },
+        "hrx_lib/program/text/qwen3_8/vision_pixels.loom",
+        "hrx_lib/program/text/qwen3_8/vision_stages.loom",
+        "hrx_lib/motif/sequence/qwen3_8/packet.loom",
+        "hrx_lib/motif/sequence/qwen3_8/feedback.loom",
+        "hrx_lib/program/text/qwen3_8/epoch_target.loom",
+        "hrx_lib/program/text/qwen3_8/speculation.loom",
+        "hrx_lib/program/text/qwen3_8/storage.loom",
+        "hrx_lib/program/text/qwen3_8/chat_history.loom",
+        "hrx_lib/program/text/qwen3_8/chat_media.loom",
+        "hrx_lib/program/text/qwen3_8/vision_geometry.loom",
+        "hrx_lib/program/text/qwen3_8/media.loom",
+        "kernel/ggml/linear/ud_q8_1_x4.loom",
+        "kernel/ggml/linear/ud_f16_wmma.loom",
+        "motif/linear/ggml/ud_q8_1_x4.loom",
+        "motif/linear/ggml/ud_f16_wmma.loom",
+        "motif/format/ggml/iq_common.loom",
+        "motif/format/ggml/iq4_xs.loom",
+        "motif/format/ggml/q3_k.loom",
+        "motif/format/ggml/q2_k.loom",
+        "motif/format/ggml/iq3_s.loom",
+        "motif/format/ggml/iq3_xxs.loom",
+        "motif/format/ggml/iq2_s.loom",
+        "motif/format/ggml/iq2_xs.loom",
+        "motif/format/ggml/iq4_nl_chunk16.loom",
+        "hrx_lib/kernel/ggml/linear/q4_k_q8_1_x4.loom",
+        "hrx_lib/kernel/ggml/linear/q5_k_q8_1_x4.loom",
+        "hrx_lib/kernel/ggml/linear/q6_k_f32.loom",
+        "hrx_lib/kernel/ggml/linear/q6_k_q8_1_x4.loom",
+        "hrx_lib/kernel/ggml/linear/q6_k_q8_1_x4_panels.loom",
+        "hrx_lib/kernel/ggml/linear/q8_0_q8_1_x4.loom",
+        "hrx_lib/kernel/ggml/quantize/q8_1_x4_f32.loom",
+        "hrx_lib/kernel/sequence/qwen3_8/accept.loom",
+        "hrx_lib/kernel/sequence/qwen3_8/continuation.loom",
+        "hrx_lib/kernel/sequence/qwen3_8/mtp_proposal.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/config.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_common.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_decode.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_decode_split.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_prefill.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_prefill_matrix.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_softmax.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_spans.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/attention_spans_split.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/dflash_attention.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/dflash_chain.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/dflash_convolution.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/dflash_proposal.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/dflash_selection.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/dflash_vocabulary.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/features.loom",
+        "program/kernel/token_embedding.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/gdn_common.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/gdn_decode.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/gdn_prefill.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/gdn_recurrent.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/gdn_spans.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/gdn_speculation.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/decode_control.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/linear_q4k_f16_wmma.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/linear_q5k_f16_wmma.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/linear_q6k_f16_wmma_metadata.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/linear_q6k_panel.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/linear_signed_f16.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/linear_small_panel.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/linear_cohort.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/mtp_prepare.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/layer_decode.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/layer_prefill.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/greedy_argmax.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/output_projection.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/output_spans.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/sampling.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/vision_attention.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/vision_ffn.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/vision_key_value.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/vision_merger.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/vision_normalization.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/vision_patch_embedding.loom",
+        "hrx_lib/model/Qwen/Qwen3.8-27B/program/kernel/vision_resize.loom",
+        "hrx_lib/motif/sequence/qwen3_8/span.loom",
+        "hrx_lib/motif/vision/qwen3_8/workspace.loom",
+        "hrx_lib/motif/linear/ggml/q4_k_q8_1_x4.loom",
+        "hrx_lib/motif/linear/ggml/q5_k_q8_1_x4.loom",
+        "hrx_lib/motif/linear/ggml/affine_dot.loom",
+        "hrx_lib/motif/format/ggml/q4_k.loom",
+        "hrx_lib/motif/format/ggml/q8_1_x4.loom",
+        "hrx_lib/motif/format/ggml/q5_k.loom",
+        "hrx_lib/motif/format/ggml/q6_k.loom",
+        "hrx_lib/motif/linear/ggml/q6_k_f32.loom",
+        "hrx_lib/motif/linear/ggml/q6_k_q8_1_x4.loom",
+        "hrx_lib/motif/linear/ggml/q6_k_q8_1_x4_panels.loom",
+        "hrx_lib/motif/linear/ggml/q8_0_q8_1_x4.loom",
+        "hrx_lib/motif/format/ggml/q8_0.loom",
+        "hrx_lib/motif/sequence/qwen3_8/input.loom",
+        "hrx_lib/motif/sequence/qwen3_8/continuation.loom",
+        "hrx_lib/motif/tensor/matrix.loom",
+        "hrx_lib/motif/sequence/qwen3_8/draft_vocabulary.loom",
+        "hrx_lib/motif/tensor/grouped_convolution.loom",
+        "hrx_lib/motif/tensor/topk.loom",
+        "hrx_lib/motif/tensor/gated_delta.loom",
+        "hrx_lib/motif/linear/ggml/q4_k_f32_panel.loom",
+        "hrx_lib/motif/linear/ggml/q5_k_q8_1_x4_cohort.loom",
+        "hrx_lib/motif/linear/ggml/q6_k_f32_cohort.loom",
+        "hrx_lib/motif/linear/ggml/q6_k_f32_panel.loom",
+        "hrx_lib/motif/linear/ggml/q6_k_q8_1_x4_cohort.loom",
+        "hrx_lib/motif/tensor/rmsnorm.loom",
+        "hrx_lib/motif/tensor/sampling.loom",
+        "hrx_lib/motif/tensor/random.loom",
+        "hrx_lib/motif/vision/qwen3_8/attention.loom",
+        "hrx_lib/motif/vision/qwen3_8/ffn.loom",
+        "hrx_lib/motif/vision/qwen3_8/key_value.loom",
+        "hrx_lib/motif/vision/qwen3_8/merger.loom",
+        "hrx_lib/motif/vision/qwen3_8/normalization.loom",
+        "hrx_lib/motif/vision/qwen3_8/patch.loom",
+        "hrx_lib/motif/vision/qwen3_8/panels.loom",
+        "hrx_lib/motif/vision/qwen3_8/precision.loom",
+        "hrx_lib/motif/vision/qwen3_8/resize.loom"
+      ]
+    }
+  },
+  "services": {
+    "chat": {
+      "kind": "text",
+      "version": 2,
+      "options": [
+        "sampling"
+      ],
+      "interface": {
+        "input": [
+          "text messages",
+          "tool definitions",
+          "tool results"
+        ],
+        "output": [
+          "content",
+          "reasoning_content",
+          "tool calls"
+        ],
+        "drafting": "Target-only or checkpoint MTP within the text service."
+      },
+      "constraints": {
+        "mtp_draft_depth": {
+          "minimum": 1,
+          "maximum": 7
+        },
+        "continuation_epochs": [
+          1,
+          2
+        ],
+        "sampling": {
+          "top_p": "(0, 1]",
+          "top_k": "nonnegative signed 32-bit integer",
+          "seed": "signed 64-bit integer",
+          "temperature": "zero for greedy, otherwise positive normal F32"
+        },
+        "text_targets": [
+          "AMDGPU RDNA"
+        ]
+      }
+    }
+  },
+  "variants": {
+    "ud-iq4-xs": {
+      "description": "UD-IQ4_XS text weights, including checkpoint MTP.",
+      "services": {
+        "chat": {
+          "programs": [
+            "text-source"
+          ],
+          "config": {
+            "qwen38.draft_kind": 0
+          },
+          "parameters": {
+            "model": {
+              "files": [
+                {
+                  "path": "parameter/model.gguf",
+                  "origin": "@quantized/Qwen3.8-27B-UD-IQ4_XS.gguf",
+                  "format": "gguf"
+                }
+              ]
+            }
+          },
+          "tokenizers": {
+            "text": {
+              "path": "tokenizer.json",
+              "origin": "@checkpoint/tokenizer.json",
+              "format": "huggingface-json"
+            }
+          }
+        }
+      }
+    }
+  },
+  "presets": {
+    "target-only": {
+      "service": "chat",
+      "variant": "ud-iq4-xs",
+      "programs": "text-source",
+      "options": {
+        "sampling": {
+          "temperature": 0,
+          "top_p": 1,
+          "top_k": 0
+        }
+      },
+      "execution": {
+        "rows": 2,
+        "context_capacity": 32768,
+        "prefill_capacity": 512,
+        "draft_depth": 0,
+        "continuation_epochs": 1,
+        "checkpoint_capacity": 2
+      },
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "What is 2+2?"
+          }
+        ],
+        "enable_thinking": false,
+        "temperature": 0,
+        "max_tokens": 64
+      },
+      "workload": {
+        "description": "Greedy chat without speculation for exact parity verification."
+      }
+    },
+    "chat": {
+      "service": "chat",
+      "variant": "ud-iq4-xs",
+      "programs": "text-source",
+      "options": {
+        "sampling": {
+          "temperature": 0,
+          "top_p": 1,
+          "top_k": 0
+        }
+      },
+      "execution": {
+        "rows": 4,
+        "context_capacity": 32768,
+        "prefill_capacity": 512,
+        "draft_depth": 3,
+        "continuation_epochs": 2,
+        "checkpoint_capacity": 4
+      },
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "What is 2+2?"
+          }
+        ],
+        "enable_thinking": false,
+        "temperature": 0,
+        "max_tokens": 64
+      },
+      "workload": {
+        "description": "Greedy chat with checkpoint MTP speculation."
+      }
+    }
+  }
+}

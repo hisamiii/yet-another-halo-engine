@@ -1,0 +1,229 @@
+// Full-attention prefill and packed-epoch layer for Qwen3.8-27B-UD-IQ4_XS.
+
+target.decl @qwen38_execution
+
+config.decl @qwen38.attention.cache_capacity : %value: index where [range(%value, 1, 262144)]
+config.decl @qwen38.attention.pool_capacity : %value: index where [range(%value, 0, 2147483584), multiple_of(%value, 64)]
+config.decl @qwen38.attention.decode_split_count : %value: index where [range(%value, 1, 64)]
+
+command.decl @ud_proj_attn_q_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_attn_k_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_attn_v_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_attn_output_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_ffn_gate_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_ffn_up_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_ffn_down_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_attn_q_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_attn_k_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_attn_v_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_attn_output_prefill_res(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_ffn_gate_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_ffn_up_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_ffn_down_prefill_res(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
+
+kernel.decl @ggml_quantize_q8_1_x4_f32(%token_count: index, %input_size: index) launch(%token_capacity: index, %input_size_data: index, %input: buffer, %output: buffer)
+kernel.decl @qwen38_rmsnorm_f32_prefill(%token_count: index) launch(%token_capacity: index, %epsilon: f32, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @qwen38_residual_add_f32_prefill(%token_count: index) launch(%token_capacity: index, %lhs: buffer, %rhs: buffer, %output: buffer)
+kernel.decl @qwen38_swiglu_f32_prefill(%token_count: index) launch(%token_capacity: index, %gate: buffer, %up: buffer, %output: buffer)
+kernel.decl @qwen38_attention_query_prepare_prefill(%token_count: index) launch(%control: buffer, %epsilon: f32, %query_gate_projection: buffer, %norm_weight: buffer, %query: buffer, %gate: buffer)
+kernel.decl @qwen38_attention_kv_prepare_prefill(%token_count: index) launch(%control: buffer, %epsilon: f32, %key_projection: buffer, %value_projection: buffer, %norm_weight: buffer, %key_cache: buffer, %value_cache: buffer)
+command.decl @qwen38_dispatch_attention_prefill_f16(%dispatch_token_count: index) launch(%control: buffer, %query: buffer, %gate: buffer, %key_cache: buffer, %value_cache: buffer, %output: buffer)
+command.decl @qwen38_dispatch_attention_decode_split_partial(%token_count: index, %token_ordinal: index, %control_position_index: index) launch(%control: buffer, %query: buffer, %key_cache: buffer, %value_cache: buffer, %partials: buffer)
+kernel.decl @qwen38_attention_decode_split_reduce() launch(%token_count: index, %token_ordinal: index, %gate: buffer, %partials: buffer, %output: buffer)
+kernel.decl @qwen38_attention_query_prepare_spans(%token_capacity: index, %span_capacity: index) launch(%mixed_inputs: index, %epoch: buffer, %epsilon: f32, %projection: buffer, %weight: buffer, %query: buffer, %gate: buffer, %input_tokens: buffer)
+kernel.decl @qwen38_attention_kv_prepare_spans(%token_capacity: index, %span_capacity: index) launch(%mixed_inputs: index, %epoch: buffer, %rows: buffer, %layer_origin: offset, %epsilon: f32, %key_projection: buffer, %value_projection: buffer, %weight: buffer, %state: buffer, %input_tokens: buffer)
+command.decl @qwen38_dispatch_attention_spans_f16(%dispatch_token_capacity: index, %dispatch_span_capacity: index, %layer_origin: offset) launch(%epoch: buffer, %rows: buffer, %query: buffer, %gate: buffer, %state: buffer, %output: buffer)
+command.decl @qwen38_dispatch_attention_spans_split_partial(%dispatch_token_capacity: index, %dispatch_span_capacity: index, %token_capacity: index, %layer_origin: offset) launch(%epoch: buffer, %rows: buffer, %query: buffer, %state: buffer, %partials: buffer)
+kernel.decl @qwen38_attention_spans_split_reduce(%dispatch_token_capacity: index, %span_capacity: index) launch(%token_capacity: index, %epoch: buffer, %gate: buffer, %partials: buffer, %output: buffer)
+
+command.def public target(@qwen38_execution) @qwen38_attention_layer_prefill(%live_rows: index, %live_spans: index, %token_count: index, %requested_schedule_token_count: index, %layer: index, %attention_ordinal: index, %verification_depth: index, %span_capacity: index, %mixed_inputs: index) launch(%parameters: buffer, %residual: buffer, %attention_cache: buffer, %control: buffer, %attention_output: buffer, %rows: buffer, %input_tokens: buffer) where [range(%token_count, 1, 512), range(%requested_schedule_token_count, 1, 512), range(%layer, 0, 64), range(%attention_ordinal, 0, 15), range(%verification_depth, 0, 8), range(%span_capacity, 0, 2147483647), range(%mixed_inputs, 0, 1)] {
+  %token_capacity = index.constant 512 : index
+  %hidden_size = index.constant 5120 : index
+  %query_gate_size = index.constant 12288 : index
+  %key_value_size = index.constant 1024 : index
+  %attention_size = index.constant 6144 : index
+  %ffn_size = index.constant 17408 : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %epsilon = scalar.constant 9.9999999999999995e-07 : f32
+
+  %role_q = index.constant 3 : index
+  %role_k = index.constant 4 : index
+  %role_v = index.constant 5 : index
+  %role_o = index.constant 6 : index
+  %role_ffn_gate = index.constant 7 : index
+  %role_ffn_up = index.constant 8 : index
+  %role_ffn_down = index.constant 9 : index
+
+  %verifying = index.cmp eq, %verification_depth, %c4 : index
+  %isolated = index.cmp eq, %span_capacity, %c0 : index
+  %isolated_verification = scalar.andi %verifying, %isolated : i1
+  %uses_spans = index.cmp ne, %span_capacity, %c0 : index
+  %narrow_tokens = index.cmp ule, %token_count, %c8 : index
+  %uses_cohort = scalar.ori %isolated_verification, %narrow_tokens : i1
+  %cohort_rows = scf.select %isolated_verification, %c4, %token_count : index
+
+  %attention_norm_weight = command.parameter %parameters, "blk.{}.attn_norm.weight"[%layer] : view<5120xf32>
+  %query_norm_weight = command.parameter %parameters, "blk.{}.attn_q_norm.weight"[%layer] : view<256xf32>
+  %key_norm_weight = command.parameter %parameters, "blk.{}.attn_k_norm.weight"[%layer] : view<256xf32>
+  %post_attention_norm_weight = command.parameter %parameters, "blk.{}.post_attention_norm.weight"[%layer] : view<5120xf32>
+
+  %logical_capacity = config.get @qwen38.attention.cache_capacity : index
+  %pool_capacity = config.get @qwen38.attention.pool_capacity : index
+  %has_pool = index.cmp ne, %pool_capacity, %c0 : index
+  %paged = scalar.andi %uses_spans, %has_pool : i1
+  %cache_capacity = scf.select %paged, %pool_capacity, %logical_capacity : index
+  %cache_token_bytes = index.constant 2048 : offset
+  %cache_bytes = index.scale %cache_capacity, %cache_token_bytes : index, offset -> offset
+  %attention_layer_cache_bytes, %key_cache_offset, %value_cache_offset = buffer.pack [align(256) %cache_bytes, align(256) %cache_bytes] : offset
+  %layer_cache_offset = index.scale %attention_ordinal, %attention_layer_cache_bytes : index, offset -> offset
+  %layer_key_cache_offset = index.add %layer_cache_offset, %key_cache_offset : offset
+  %layer_value_cache_offset = index.add %layer_cache_offset, %value_cache_offset : offset
+  %cache_element_count = index.mul %cache_capacity, %key_value_size : index
+  %key_cache = buffer.view %attention_cache[%layer_key_cache_offset] : buffer -> view<[%cache_element_count]xf16>
+  %value_cache = buffer.view %attention_cache[%layer_value_cache_offset] : buffer -> view<[%cache_element_count]xf16>
+
+  %hidden_bytes = index.constant 10485760 : offset
+  %projection_rows = scf.select %uses_cohort, %cohort_rows, %token_count : index
+  %query_gate_row_bytes = index.constant 49152 : offset
+  %key_value_row_bytes = index.constant 4096 : offset
+  %attention_row_bytes = index.constant 24576 : offset
+  %ffn_row_bytes = index.constant 69632 : offset
+  %query_gate_bytes = index.scale %projection_rows, %query_gate_row_bytes : index, offset -> offset
+  %key_value_bytes = index.scale %projection_rows, %key_value_row_bytes : index, offset -> offset
+  %attention_bytes = index.scale %token_count, %attention_row_bytes : index, offset -> offset
+  %ffn_bytes = index.scale %projection_rows, %ffn_row_bytes : index, offset -> offset
+
+  %normalized = buffer.alloca<global> align(256) %hidden_bytes : buffer
+  kernel.launch @qwen38_rmsnorm_f32_prefill[%token_count](%token_capacity, %epsilon, %residual, %attention_norm_weight, %normalized) : [index](index, f32, buffer, view<5120xf32>, buffer)
+
+  %query_gate_projection = buffer.alloca<global> align(256) %query_gate_bytes : buffer
+  %key_projection = buffer.alloca<global> align(256) %key_value_bytes : buffer
+  %value_projection = buffer.alloca<global> align(256) %key_value_bytes : buffer
+  scf.if %uses_cohort {
+    %q8_row_bytes = index.constant 5760 : offset
+    %q8_bytes = index.scale %cohort_rows, %q8_row_bytes : index, offset -> offset
+    %normalized_q8 = buffer.alloca<global> align(256) %q8_bytes : buffer
+    kernel.launch @ggml_quantize_q8_1_x4_f32[%cohort_rows, %hidden_size](%cohort_rows, %hidden_size, %normalized, %normalized_q8) : [index, index](index, index, buffer, buffer)
+    command.concurrent {
+      command.launch @ud_proj_attn_q_decode[%layer, %cohort_rows, %hidden_size, %query_gate_size](%parameters, %normalized_q8, %query_gate_projection) : [index, index, index, index](buffer, buffer, buffer)
+      command.launch @ud_proj_attn_k_decode[%layer, %cohort_rows, %hidden_size, %key_value_size](%parameters, %normalized_q8, %key_projection) : [index, index, index, index](buffer, buffer, buffer)
+      command.launch @ud_proj_attn_v_decode[%layer, %cohort_rows, %hidden_size, %key_value_size](%parameters, %normalized_q8, %value_projection) : [index, index, index, index](buffer, buffer, buffer)
+    }
+  } else {
+    command.concurrent {
+      command.launch @ud_proj_attn_q_prefill[%layer, %token_count, %hidden_size, %query_gate_size](%parameters, %control, %normalized, %query_gate_projection) : [index, index, index, index](buffer, buffer, buffer, buffer)
+      command.launch @ud_proj_attn_k_prefill[%layer, %token_count, %hidden_size, %key_value_size](%parameters, %control, %normalized, %key_projection) : [index, index, index, index](buffer, buffer, buffer, buffer)
+      command.launch @ud_proj_attn_v_prefill[%layer, %token_count, %hidden_size, %key_value_size](%parameters, %control, %normalized, %value_projection) : [index, index, index, index](buffer, buffer, buffer, buffer)
+    }
+  }
+
+  %query = buffer.alloca<global> align(256) %attention_bytes : buffer
+  %gate = buffer.alloca<global> align(256) %attention_bytes : buffer
+  scf.if %uses_spans {
+    command.concurrent {
+      kernel.launch @qwen38_attention_query_prepare_spans[%live_rows, %live_spans](%mixed_inputs, %control, %epsilon, %query_gate_projection, %query_norm_weight, %query, %gate, %input_tokens) : [index, index](index, buffer, f32, buffer, view<256xf32>, buffer, buffer, buffer)
+      kernel.launch @qwen38_attention_kv_prepare_spans[%live_rows, %live_spans](%mixed_inputs, %control, %rows, %layer_key_cache_offset, %epsilon, %key_projection, %value_projection, %key_norm_weight, %attention_cache, %input_tokens) : [index, index](index, buffer, buffer, offset, f32, buffer, buffer, view<256xf32>, buffer, buffer)
+    }
+    %uses_split_attention = index.cmp ule, %token_count, %c8 : index
+    scf.if %uses_split_attention {
+      %partial_row_bytes = index.constant 123840 : offset
+      %partial_bytes = index.scale %token_count, %partial_row_bytes : index, offset -> offset
+      %partials = buffer.alloca<global> align(256) %partial_bytes : buffer
+      command.launch @qwen38_dispatch_attention_spans_split_partial[%token_count, %live_spans, %token_count, %layer_key_cache_offset](%control, %rows, %query, %attention_cache, %partials) : [index, index, index, offset](buffer, buffer, buffer, buffer, buffer)
+      kernel.launch @qwen38_attention_spans_split_reduce[%token_count, %live_spans](%token_count, %control, %gate, %partials, %attention_output) : [index, index](index, buffer, buffer, buffer, buffer)
+    } else {
+      command.launch @qwen38_dispatch_attention_spans_f16[%token_count, %live_spans, %layer_key_cache_offset](%control, %rows, %query, %gate, %attention_cache, %attention_output) : [index, index, offset](buffer, buffer, buffer, buffer, buffer, buffer)
+    }
+  } else {
+    command.concurrent {
+      kernel.launch @qwen38_attention_query_prepare_prefill[%token_count](%control, %epsilon, %query_gate_projection, %query_norm_weight, %query, %gate) : [index](buffer, f32, buffer, view<256xf32>, buffer, buffer)
+      kernel.launch @qwen38_attention_kv_prepare_prefill[%token_count](%control, %epsilon, %key_projection, %value_projection, %key_norm_weight, %key_cache, %value_cache) : [index](buffer, f32, buffer, buffer, view<256xf32>, view<[%cache_element_count]xf16>, view<[%cache_element_count]xf16>)
+    }
+    scf.if %isolated_verification {
+      %attention_decode_split_count = config.get @qwen38.attention.decode_split_count : index
+      %attention_decode_partial_bytes_per_split = index.constant 24768 : offset
+      %attention_decode_partial_bytes_per_token = index.scale %attention_decode_split_count, %attention_decode_partial_bytes_per_split : index, offset -> offset
+      %attention_decode_partial_bytes = index.scale %verification_depth, %attention_decode_partial_bytes_per_token : index, offset -> offset
+      %attention_decode_partials = buffer.alloca<global> align(256) %attention_decode_partial_bytes : buffer
+      command.concurrent {
+        command.launch @qwen38_dispatch_attention_decode_split_partial[%verification_depth, %c0, %c1](%control, %query, %key_cache, %value_cache, %attention_decode_partials) : [index, index, index](buffer, buffer, view<[%cache_element_count]xf16>, view<[%cache_element_count]xf16>, buffer)
+        command.launch @qwen38_dispatch_attention_decode_split_partial[%verification_depth, %c1, %c1](%control, %query, %key_cache, %value_cache, %attention_decode_partials) : [index, index, index](buffer, buffer, view<[%cache_element_count]xf16>, view<[%cache_element_count]xf16>, buffer)
+        command.launch @qwen38_dispatch_attention_decode_split_partial[%verification_depth, %c2, %c1](%control, %query, %key_cache, %value_cache, %attention_decode_partials) : [index, index, index](buffer, buffer, view<[%cache_element_count]xf16>, view<[%cache_element_count]xf16>, buffer)
+        command.launch @qwen38_dispatch_attention_decode_split_partial[%verification_depth, %c3, %c1](%control, %query, %key_cache, %value_cache, %attention_decode_partials) : [index, index, index](buffer, buffer, view<[%cache_element_count]xf16>, view<[%cache_element_count]xf16>, buffer)
+      }
+      command.concurrent {
+        kernel.launch @qwen38_attention_decode_split_reduce(%verification_depth, %c0, %gate, %attention_decode_partials, %attention_output) : (index, index, buffer, buffer, buffer)
+        kernel.launch @qwen38_attention_decode_split_reduce(%verification_depth, %c1, %gate, %attention_decode_partials, %attention_output) : (index, index, buffer, buffer, buffer)
+        kernel.launch @qwen38_attention_decode_split_reduce(%verification_depth, %c2, %gate, %attention_decode_partials, %attention_output) : (index, index, buffer, buffer, buffer)
+        kernel.launch @qwen38_attention_decode_split_reduce(%verification_depth, %c3, %gate, %attention_decode_partials, %attention_output) : (index, index, buffer, buffer, buffer)
+      }
+    } else {
+      command.launch @qwen38_dispatch_attention_prefill_f16[%token_count](%control, %query, %gate, %key_cache, %value_cache, %attention_output) : [index](buffer, buffer, buffer, view<[%cache_element_count]xf16>, view<[%cache_element_count]xf16>, buffer)
+    }
+  }
+
+  scf.if %uses_cohort {
+    %attention_q8_row_bytes = index.constant 6912 : offset
+    %attention_q8_bytes = index.scale %cohort_rows, %attention_q8_row_bytes : index, offset -> offset
+    %attention_q8 = buffer.alloca<global> align(256) %attention_q8_bytes : buffer
+    %projected_attention = buffer.alloca<global> align(256) %hidden_bytes : buffer
+    kernel.launch @ggml_quantize_q8_1_x4_f32[%cohort_rows, %attention_size](%cohort_rows, %attention_size, %attention_output, %attention_q8) : [index, index](index, index, buffer, buffer)
+    command.launch @ud_proj_attn_output_decode[%layer, %cohort_rows, %attention_size, %hidden_size](%parameters, %attention_q8, %projected_attention) : [index, index, index, index](buffer, buffer, buffer)
+    kernel.launch @qwen38_residual_add_f32_prefill[%token_count](%token_capacity, %residual, %projected_attention, %residual) : [index](index, buffer, buffer, buffer)
+  } else {
+    command.launch @ud_proj_attn_output_prefill_res[%layer, %token_count, %attention_size, %hidden_size](%parameters, %control, %attention_output, %residual) : [index, index, index, index](buffer, buffer, buffer, buffer)
+  }
+
+  %post_normalized = buffer.alloca<global> align(256) %hidden_bytes : buffer
+  kernel.launch @qwen38_rmsnorm_f32_prefill[%token_count](%token_capacity, %epsilon, %residual, %post_attention_norm_weight, %post_normalized) : [index](index, f32, buffer, view<5120xf32>, buffer)
+
+  %ffn_gate = buffer.alloca<global> align(256) %ffn_bytes : buffer
+  %ffn_up = buffer.alloca<global> align(256) %ffn_bytes : buffer
+  %swiglu = buffer.alloca<global> align(256) %ffn_bytes : buffer
+  scf.if %uses_cohort {
+    %post_q8_row_bytes = index.constant 5760 : offset
+    %post_q8_bytes = index.scale %cohort_rows, %post_q8_row_bytes : index, offset -> offset
+    %post_q8 = buffer.alloca<global> align(256) %post_q8_bytes : buffer
+    kernel.launch @ggml_quantize_q8_1_x4_f32[%cohort_rows, %hidden_size](%cohort_rows, %hidden_size, %post_normalized, %post_q8) : [index, index](index, index, buffer, buffer)
+    command.concurrent {
+      command.launch @ud_proj_ffn_gate_decode[%layer, %cohort_rows, %hidden_size, %ffn_size](%parameters, %post_q8, %ffn_gate) : [index, index, index, index](buffer, buffer, buffer)
+      command.launch @ud_proj_ffn_up_decode[%layer, %cohort_rows, %hidden_size, %ffn_size](%parameters, %post_q8, %ffn_up) : [index, index, index, index](buffer, buffer, buffer)
+    }
+    kernel.launch @qwen38_swiglu_f32_prefill[%token_count](%projection_rows, %ffn_gate, %ffn_up, %swiglu) : [index](index, buffer, buffer, buffer)
+    %swiglu_q8_row_bytes = index.constant 19584 : offset
+    %swiglu_q8_bytes = index.scale %cohort_rows, %swiglu_q8_row_bytes : index, offset -> offset
+    %swiglu_q8 = buffer.alloca<global> align(256) %swiglu_q8_bytes : buffer
+    %ffn_output = buffer.alloca<global> align(256) %hidden_bytes : buffer
+    kernel.launch @ggml_quantize_q8_1_x4_f32[%cohort_rows, %ffn_size](%cohort_rows, %ffn_size, %swiglu, %swiglu_q8) : [index, index](index, index, buffer, buffer)
+    command.launch @ud_proj_ffn_down_decode[%layer, %cohort_rows, %ffn_size, %hidden_size](%parameters, %swiglu_q8, %ffn_output) : [index, index, index, index](buffer, buffer, buffer)
+    kernel.launch @qwen38_residual_add_f32_prefill[%token_count](%token_capacity, %residual, %ffn_output, %residual) : [index](index, buffer, buffer, buffer)
+  } else {
+    command.concurrent {
+      command.launch @ud_proj_ffn_gate_prefill[%layer, %token_count, %hidden_size, %ffn_size](%parameters, %control, %post_normalized, %ffn_gate) : [index, index, index, index](buffer, buffer, buffer, buffer)
+      command.launch @ud_proj_ffn_up_prefill[%layer, %token_count, %hidden_size, %ffn_size](%parameters, %control, %post_normalized, %ffn_up) : [index, index, index, index](buffer, buffer, buffer, buffer)
+    }
+    kernel.launch @qwen38_swiglu_f32_prefill[%token_count](%projection_rows, %ffn_gate, %ffn_up, %swiglu) : [index](index, buffer, buffer, buffer)
+    command.launch @ud_proj_ffn_down_prefill_res[%layer, %token_count, %ffn_size, %hidden_size](%parameters, %control, %swiglu, %residual) : [index, index, index, index](buffer, buffer, buffer, buffer)
+  }
+  command.return
+}
+
+command.def public target(@qwen38_execution) @qwen38_attention_layer3_prefill(%token_count: index) launch(%parameters: buffer, %residual: buffer, %attention_cache: buffer, %control: buffer) where [range(%token_count, 1, 512)] {
+  %control_origin = index.constant 0 : offset
+  %control_header = buffer.view %control[%control_origin] : buffer -> view<1xi32>
+  %live_word = view.load %control_header[0] : view<1xi32> -> i32
+  %live_rows = index.cast %live_word : i32 to index
+  %layer = index.constant 3 : index
+  %attention_ordinal = index.constant 0 : index
+  %verification_depth = index.constant 0 : index
+  %span_capacity = index.constant 0 : index
+  %attention_bytes = index.constant 12582912 : offset
+  %attention_output = buffer.alloca<global> align(256) %attention_bytes : buffer
+  command.launch @qwen38_attention_layer_prefill[%live_rows, %span_capacity, %token_count, %token_count, %layer, %attention_ordinal, %verification_depth, %span_capacity, %span_capacity](%parameters, %residual, %attention_cache, %control, %attention_output, %control, %control) : [index, index, index, index, index, index, index, index, index](buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+  command.return
+}

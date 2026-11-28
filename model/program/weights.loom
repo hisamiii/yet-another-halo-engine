@@ -1,0 +1,9 @@
+// Parameter-import policy for Qwen3.8-27B-UD-IQ4_XS.
+//
+// All tensors retain their exact native GGUF representation with zero startup
+// repacking or extra preparation memory.
+
+func.def public @prepare_weight(%key: buffer) -> (i64) {
+  %zero = scalar.constant 0 : i64
+  func.return %zero : i64
+}
