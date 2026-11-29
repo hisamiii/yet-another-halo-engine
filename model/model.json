@@ -260,6 +260,7 @@
         "kernel/npu/gpu_bfp16_carrier.loom",
         "kernel/npu/npu_ffn_swiglu_512.loom",
         "kernel/npu/npu_ffn_down_512.loom",
+        "kernel/npu/npu_proj_512_6144.loom",
         "motif/linear/ggml/ud_q8_1_x4.loom",
         "motif/linear/ggml/ud_f16_wmma.loom",
         "motif/format/ggml/iq_common.loom",

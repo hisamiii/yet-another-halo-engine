@@ -31,7 +31,7 @@ ROLES = [
 ]
 RESIDUAL_ROLES = {"ssm_out", "attn_output", "ffn_down"}
 F32IN_RESIDUAL_ROLES: set[str] = set()
-WIDE_AF512_ROLES = {"attn_qkv", "attn_gate", "attn_q"}
+WIDE_AF512_ROLES = {"attn_qkv", "attn_gate", "attn_q", "attn_k", "attn_v"}
 
 DECODE_KERNEL = {
     "Q4_K":    "ggml_linear_q4_k_q8_1_x4_ud",
@@ -122,10 +122,13 @@ def main() -> None:
     gate_by_layer = {e[0]: e for e in by_role["ffn_gate"]}
     up_by_layer = {e[0]: e for e in by_role["ffn_up"]}
     down_by_layer = {e[0]: e for e in by_role["ffn_down"]}
+    attn_gate_by_layer = {e[0]: e for e in by_role["attn_gate"]}
+    attn_q_by_layer = {e[0]: e for e in by_role["attn_q"]}
     used_pairs = set()
     pair_items = []
     used_pack_gu = set()
     used_pack_dn = set()
+    used_pack_p1 = set()
     used_wmma_kstride = set()
     for layer in sorted(gate_by_layer.keys() & up_by_layer.keys()):
         _, gname, gtype, gbytes, _, _ = gate_by_layer[layer]
@@ -138,6 +141,11 @@ def main() -> None:
     for layer, (_, dname, dtype, dbytes, _, _) in sorted(down_by_layer.items()):
         used_pack_dn.add(f"gpu_pack_w_down_{dtype.lower()}")
         used_wmma_kstride.add(f"ggml_linear_{dtype.lower()}_f16_wmma_residual_kstride")
+    for layer in range(64):
+        if layer in attn_gate_by_layer:
+            used_pack_p1.add(f"gpu_pack_w_p1_{attn_gate_by_layer[layer][2].lower()}")
+        elif layer in attn_q_by_layer:
+            used_pack_p1.add(f"gpu_pack_w_p1_{attn_q_by_layer[layer][2].lower()}")
     lines.append("")
     for pk in sorted(used_pairs):
         lines.append(
@@ -163,6 +171,12 @@ def main() -> None:
         lines.append(
             f"kernel.decl @{pd}(%k_npu: index, %n_out: index) "
             f"launch(%k_total: index, %k_start: index, %k_npu_arg: index, %n_out_arg: index, %w: buffer, %out: buffer)"
+        )
+    lines.append("")
+    for pp1 in sorted(used_pack_p1):
+        lines.append(
+            f"kernel.decl @{pp1}(%k: index, %n_out: index) "
+            f"launch(%k_arg: index, %n_out_arg: index, %row_start: index, %w: buffer, %out: buffer)"
         )
 
     for role in ROLES:
@@ -335,6 +349,39 @@ def main() -> None:
             f"    case {layer} {{",
             f'      %wd = command.parameter %parameters, "{dname}" : view<{dbytes}xi8>',
             f"      kernel.launch @{pd}[%k_npu, %n_out](%k_total, %k_start, %k_npu, %n_out, %wd, %w_bfp16) : [index, index](index, index, index, index, view<{dbytes}xi8>, buffer)",
+            "    }",
+        ]
+    lines += [
+        "    default {}",
+        "  }",
+        "  command.return",
+        "}",
+    ]
+
+    # GPU GGML -> BFP16EBS8 carrier for Phase-1 NPU projection (K=5120, N=6144):
+    # GDN layers pack blk.{L}.attn_gate.weight [0..6144);
+    # Attention layers pack blk.{L}.attn_q.weight [6144..12288).
+    lines += [
+        "",
+        "command.def public target(@qwen38_execution) @ud_pack_p1_bfp16(%layer: index, %k: index, %n_out: index) launch(%parameters: buffer, %w_bfp16: buffer) where [range(%layer, 0, 64)] {",
+        "  %c0 = index.constant 0 : index",
+        "  %c6144 = index.constant 6144 : index",
+        "  scf.switch %layer {",
+    ]
+    for layer in range(64):
+        if layer in attn_gate_by_layer:
+            _, tname, qtype, nbytes, _, _ = attn_gate_by_layer[layer]
+            row_start = "%c0"
+        elif layer in attn_q_by_layer:
+            _, tname, qtype, nbytes, _, _ = attn_q_by_layer[layer]
+            row_start = "%c6144"
+        else:
+            continue
+        pp1 = f"gpu_pack_w_p1_{qtype.lower()}"
+        lines += [
+            f"    case {layer} {{",
+            f'      %wp = command.parameter %parameters, "{tname}" : view<{nbytes}xi8>',
+            f"      kernel.launch @{pp1}[%k, %n_out](%k, %n_out, {row_start}, %wp, %w_bfp16) : [index, index](index, index, index, view<{nbytes}xi8>, buffer)",
             "    }",
         ]
     lines += [

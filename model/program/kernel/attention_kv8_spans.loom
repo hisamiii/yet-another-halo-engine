@@ -10,6 +10,7 @@ func.decl @qwen38_row_kv_origin(%rows: buffer, %row: index, %layer_origin: offse
 func.decl @qwen38_row_kv_map_origin(%rows: buffer, %row: index) -> (offset)
 
 template.decl @qwen38.attention.query_prepare(%head: index, %token0: index, %lane: index, %control: buffer, %epsilon: f32, %query_gate_projection: buffer, %norm_weight: buffer, %query: buffer, %gate: buffer, %source_position_base: i32, %control_origin: offset, %token_begin: index, %mixed_inputs: index, %input_tokens: buffer)
+template.decl @qwen38.attention.query_prepare_half(%local_head: index, %head_base: index, %token0: index, %lane: index, %control: buffer, %epsilon: f32, %half_projection: buffer, %norm_weight: buffer, %query: buffer, %gate: buffer, %source_position_base: i32, %control_origin: offset, %token_begin: index, %mixed_inputs: index, %input_tokens: buffer)
 template.decl @qwen38.attention.kv_prepare(%logical_capacity: index, %head: index, %token0: index, %lane: index, %control: buffer, %epsilon: f32, %key_projection: buffer, %value_projection: buffer, %norm_weight: buffer, %key_cache: buffer, %value_cache: buffer, %source_position_base: i32, %control_origin: offset, %token_begin: index, %key_origin: offset, %value_origin: offset, %map: buffer, %map_origin: offset, %pool_capacity: index, %mixed_inputs: index, %input_tokens: buffer)
 template.decl @qwen38.attention.matrix(%logical_capacity: index, %query_tile: index, %query_head: index, %workitem: index, %subgroup: index, %lane: index, %control: buffer, %query: buffer, %gate: buffer, %key_cache: buffer, %value_cache: buffer, %output: buffer, %control_origin: offset, %token_begin: index, %key_cache_origin: offset, %value_cache_origin: offset, %map: buffer, %map_origin: offset, %pool_capacity: index)
 
@@ -45,6 +46,41 @@ kernel.def export("qwen38_attention_query_prepare_spans") @qwen38_attention_quer
     %token_count = func.call @qwen38_span_token_count(%epoch, %control_origin) : (buffer, offset) -> (index)
     scf.for %token = [%first_token to %token_count step %token_step] {
       template.apply<@qwen38.attention.query_prepare>(%head, %token, %lane, %epoch, %epsilon, %projection, %weight, %query, %gate, %source_position, %control_origin, %token_begin, %mixed_inputs, %input_tokens) : (index, index, index, buffer, f32, buffer, buffer, buffer, buffer, i32, offset, index, index, buffer)
+      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    }
+  }
+  kernel.return
+}
+
+kernel.def export("qwen38_attention_query_prepare_half_spans") @qwen38_attention_query_prepare_half_spans(%token_extent: index, %span_capacity: index) {
+  %tokens = index.assume %token_extent [range(%token_extent, 0, 1024)] : index
+  %spans = index.assume %span_capacity [range(%span_capacity, 0, 2147483647)] : index
+  %heads = index.constant 12 : index
+  %threads = index.constant 256 : index
+  %c1 = index.constant 1 : index
+  %units = target.execution.unit.count : index
+  %unit_limit = index.constant 156 : index
+  %queued_groups_per_unit = index.constant 64 : index
+  %bounded_units = index.min %units, %unit_limit : index
+  %target_limit = index.mul %bounded_units, %queued_groups_per_unit : index
+  %row_workers, %span_workers = func.call pure @qwen38_span_workers(%tokens, %spans, %heads, %target_limit) : (index, index, index, index) -> (index, index)
+  kernel.launch.config workgroups(%heads, %row_workers, %span_workers) workgroup_size(%threads, %c1, %c1) : index
+} launch(%head_base: index, %mixed_inputs: index, %epoch: buffer, %epsilon: f32, %half_projection: buffer, %weight: buffer, %query: buffer, %gate: buffer, %input_tokens: buffer) {
+  %first_span = kernel.workgroup.id<z> : index
+  %span_step = kernel.workgroup.count<z> : index
+  %first_token = kernel.workgroup.id<y> : index
+  %token_step = kernel.workgroup.count<y> : index
+  %span_count = func.call readonly @qwen38_span_count(%epoch) : (buffer) -> (index)
+  scf.for %span = [%first_span to %span_count step %span_step] {
+    %head_value = kernel.workgroup.id<x> : index
+    %local_head = index.assume %head_value [range(%head_value, 0, 11)] : index
+    %lane_value = kernel.workitem.id<x> : index
+    %lane = index.assume %lane_value [range(%lane_value, 0, 255)] : index
+    %control_origin, %token_begin, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
+    %source_position = func.call @qwen38_span_source_position(%epoch, %span) : (buffer, index) -> (i32)
+    %token_count = func.call @qwen38_span_token_count(%epoch, %control_origin) : (buffer, offset) -> (index)
+    scf.for %token = [%first_token to %token_count step %token_step] {
+      template.apply<@qwen38.attention.query_prepare_half>(%local_head, %head_base, %token, %lane, %epoch, %epsilon, %half_projection, %weight, %query, %gate, %source_position, %control_origin, %token_begin, %mixed_inputs, %input_tokens) : (index, index, index, index, buffer, f32, buffer, buffer, buffer, buffer, i32, offset, index, index, buffer)
       kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
     }
   }

@@ -215,7 +215,7 @@ def emit_npu_gemm_module(
     c_byte_offset: int = 0,
 ) -> str:
     """Emit a self-contained 32-core 4-M-group x 8-N-slice AIE2P kernel module."""
-    assert mode in ("swiglu", "down"), f"unsupported mode: {mode}"
+    assert mode in ("swiglu", "down", "proj"), f"unsupported mode: {mode}"
     assert M == 512, f"M must be 512, got {M}"
     assert tk == 256, f"tk must be 256, got {tk}"
     assert c_byte_offset % 64 == 0, f"c_byte_offset must be 64B aligned, got {c_byte_offset}"
@@ -234,6 +234,13 @@ def emit_npu_gemm_module(
         n_kc = K // tk
         out_chunk_bytes = 16 * 32 * 9 // 8  # 576 B
         out_chunk_i32 = out_chunk_bytes // 4  # 144
+    elif mode == "proj":
+        assert K % tk == 0 and N % 512 == 0
+        n_batches = 1
+        n_panels = N // 512
+        n_kc = K // tk
+        out_chunk_bytes = 2048
+        out_chunk_i32 = out_chunk_bytes // 4  # 512
     else:
         assert K % (2 * tk) == 0 and N % 512 == 0
         n_batches = 2
@@ -722,7 +729,7 @@ def emit_npu_gemm_module(
             e(f"  %av_{col}_{r} = buffer.view %ab_{col}_{r}[%orig] : buffer -> view<2x{a_rec_i32}xi32>")
             e(f"  %ac_{col}_{r} = channel.bind<fifo> %av_{col}_{r}, %c2 : view<2x{a_rec_i32}xi32>, index -> channel<{ta}>")
             e(f"  %cb_{col}_{r} = buffer.alloca<workgroup> pool(%cp_{col}_{r}) align(64) %c16k_sz : buffer")
-            if mode == "down" and r in (0, 2):
+            if mode in ("down", "proj") and r in (0, 2):
                 e(f"  %cv_{col}_{r} = buffer.view %cb_{col}_{r}[%orig] : buffer -> view<1x{c_tile_i32}xi32>")
                 e(f"  %cc_{col}_{r} = channel.bind<fifo> %cv_{col}_{r}, %c1 : view<1x{c_tile_i32}xi32>, index -> channel<{tc_own}>")
             e(f"  %wb_{col}_{r} = buffer.alloca<workgroup> pool(%cp_{col}_{r}) align(64) %w2_sz : buffer")
@@ -824,6 +831,7 @@ def main() -> None:
     ap.add_argument("--M", type=int, default=512)
     ap.add_argument("--H", type=int, default=5120)
     ap.add_argument("--I-npu", type=int, default=8704)
+    ap.add_argument("--P1-N", type=int, default=6144)
     ap.add_argument("--down-c-offset", type=int, default=2949120)
     args = ap.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -844,10 +852,21 @@ def main() -> None:
         tk=256,
         c_byte_offset=args.down_c_offset,
     )
+    p1 = emit_npu_gemm_module(
+        symbol=f"npu_proj_{args.M}_{args.P1_N}",
+        mode="proj",
+        M=args.M,
+        K=args.H,
+        N=args.P1_N,
+        tk=256,
+        c_byte_offset=args.down_c_offset,
+    )
     (args.out_dir / f"npu_ffn_swiglu_{args.M}.loom").write_text(sw)
     (args.out_dir / f"npu_ffn_down_{args.M}.loom").write_text(dn)
+    (args.out_dir / f"npu_proj_{args.M}_{args.P1_N}.loom").write_text(p1)
     print(f"Generated {args.out_dir}/npu_ffn_swiglu_{args.M}.loom ({len(sw)} B)")
     print(f"Generated {args.out_dir}/npu_ffn_down_{args.M}.loom ({len(dn)} B)")
+    print(f"Generated {args.out_dir}/npu_proj_{args.M}_{args.P1_N}.loom ({len(p1)} B)")
 
 
 if __name__ == "__main__":

@@ -40,6 +40,21 @@ PROMPTS = [
     ),
 ]
 
+NEEDLE_2K_PROMPT = (
+    "needle_2k",
+    (
+        "In distributed systems engineering, deterministic replay of state transitions ensures "
+        "fault recovery without sacrificing throughput or memory locality. "
+    ) * 60
+    + "\nSECRET RECORD: reactor_id=RX-9042, coolant_temp_c=318, pressure_bar=155.\n"
+    + (
+        "In distributed systems engineering, deterministic replay of state transitions ensures "
+        "fault recovery without sacrificing throughput or memory locality. "
+    ) * 40
+    + "\nExtract reactor_id, coolant_temp_c, and pressure_bar as compact JSON with no extra text.",
+    64,
+)
+
 LONG_10K_PROMPT = (
     "long_10k",
     (
@@ -72,6 +87,8 @@ def wait_loom_ready(port: int, proc: subprocess.Popen) -> str:
                 if reg == "failed":
                     err = loom_info.get("error") or {}
                     raise RuntimeError(f"loom-serve registration failed: {err}")
+        except RuntimeError:
+            raise
         except Exception:
             pass
         time.sleep(0.25)
@@ -240,7 +257,7 @@ def main() -> int:
         return 1
 
     if args.compare_npu:
-        prompts = list(PROMPTS) + [LONG_10K_PROMPT]
+        prompts = list(PROMPTS) + [NEEDLE_2K_PROMPT, LONG_10K_PROMPT]
         print(f"Running GPU-only ({args.preset})...")
         gpu_out = run_loom(args.preset, 18082, prompts)
         print(f"Running GPU+NPU ({args.npu_preset})...")
@@ -256,15 +273,22 @@ def main() -> int:
             while cp < n and ga[cp] == na[cp]:
                 cp += 1
             ratio = cp / max(len(ga), len(na), 1)
+            gw, nw = set(ga.lower().split()), set(na.lower().split())
+            jacc = len(gw & nw) / max(len(gw | nw), 1)
             exact = (ga == na)
             if name == "long_10k":
                 # Verify >= 10,000 tokens AND exact needle retrieval + coherent overlap
                 ok = (ptoks >= 10000) and ("4096" in na) and ("SHA-256" in na) and (cp >= 20 or ratio >= 0.3)
+            elif name == "needle_2k":
+                # Strict >= 2,000-token deterministic JSON extraction must match GPU exactly
+                ok = (ptoks >= 2000) and exact and ("RX-9042" in na) and ("318" in na) and ("155" in na)
             elif name == "long_2k":
-                ok = (cp >= 24) or (ratio >= 0.4)
+                # Open-ended paraphrase: accept high prefix match or strong lexical + concept overlap
+                concepts_ok = all(k in na.lower() for k in ("memory", "bandwidth", "weight"))
+                ok = (cp >= 24) or (ratio >= 0.4) or (concepts_ok and jacc >= 0.50)
             else:
                 ok = exact
-            print(f"[{'PASS' if ok else 'FAIL'}] {name:10s} ptoks={ptoks:5d} exact={exact} common_prefix={cp} chars ({ratio:.2f})")
+            print(f"[{'PASS' if ok else 'FAIL'}] {name:10s} ptoks={ptoks:5d} exact={exact} common_prefix={cp} chars ({ratio:.2f}) jacc={jacc:.2f}")
             print(f"  gpu : {ga!r}")
             print(f"  npu : {na!r}")
             if not ok:

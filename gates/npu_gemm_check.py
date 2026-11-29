@@ -343,7 +343,85 @@ check.case public @unpack_{fmt_name} {{
         raise RuntimeError(
             f"FAIL {fmt_name}: cos={cos:.6f} (min 0.999), rel_l2={rel_l2:.5f} (max 0.05), max_abs={max_abs:.5f}"
         )
-    return cos, rel_l2, max_abs
+    # Step 4: Also verify 1-batch Phase-1 NPU projection (gpu_pack_w_p1 -> npu_p1_gate -> gpu_unpack_c_bf16_f32_512)
+    K_p1 = 512
+    row_start_p1 = 512
+    X_p1_f16 = (rng.standard_normal((live_rows, K_p1)) * 0.4).astype(np.float16)
+    wp1_raw, wp1_f32 = make_weight_matrix(row_start_p1 + N_out, K_p1, gguf_type, block_bytes, d_offsets, seed + 4)
+    ref_p1 = X_p1_f16.astype(np.float64) @ wp1_f32[row_start_p1 : row_start_p1 + N_out, :].astype(np.float64).T
+    np.save(fdir / "x_p1.npy", X_p1_f16.view(np.uint16).reshape(-1).view(np.int32))
+    np.save(fdir / "wp1_raw.npy", wp1_raw.view(np.int32))
+    a_p1_i32 = (M * K_p1 * 9 // 8) // 4
+    wp1_i32 = (N_out * K_p1 * 9 // 8) // 4
+    c_p1_i32 = (M * N_out * 2) // 4
+    io_p1_i32 = a_p1_i32 + c_p1_i32
+    p1_pack_loom = fdir / "gpu_pack_p1.loom"
+    p1_pack_loom.write_text(
+        gpu_src
+        + f"""
+check.case public @pack_p1_{fmt_name} {{
+  %ctrl = check.file.read.npy path("{fdir / 'ctrl.npy'}") : tensor<1xi32>
+  %x = check.file.read.npy path("{fdir / 'x_p1.npy'}") : tensor<{X_p1_f16.size // 2}xi32>
+  %w = check.file.read.npy path("{fdir / 'wp1_raw.npy'}") : tensor<{wp1_raw.size // 4}xi32>
+  %a = check.generate.fill value(0) : tensor<{a_p1_i32}xi32>
+  %wo = check.generate.fill value(0) : tensor<{wp1_i32}xi32>
+  %cK = check.literal value({K_p1}) : index
+  %cN = check.literal value({N_out}) : index
+  %cRS = check.literal value({row_start_p1}) : index
+  kernel.launch @gpu_pack_a_bfp16_512[%cK](%ctrl, %cK, %x, %a) : [index](tensor<1xi32>, index, tensor<{X_p1_f16.size // 2}xi32>, tensor<{a_p1_i32}xi32>)
+  kernel.launch @gpu_pack_w_p1_{fmt_name}[%cK, %cN](%cK, %cN, %cRS, %w, %wo) : [index, index](index, index, index, tensor<{wp1_raw.size // 4}xi32>, tensor<{wp1_i32}xi32>)
+  check.file.write.npy value(%a) path("a_p1.npy") mode(always) : tensor<{a_p1_i32}xi32>
+  check.file.write.npy value(%wo) path("w_p1.npy") mode(always) : tensor<{wp1_i32}xi32>
+  check.return
+}}
+"""
+    )
+    run_loom_test(p1_pack_loom, "rdna://0", fdir / "out_p1_pack")
+    a_p1 = np.load(find_single_npy(fdir / "out_p1_pack", "a_p1.npy"))
+    w_p1_npy = find_single_npy(fdir / "out_p1_pack", "w_p1.npy")
+    np.save(fdir / "io_p1.npy", np.concatenate([a_p1, np.zeros(c_p1_i32, dtype=np.int32)]))
+    p1_npu_loom = fdir / "npu_p1.loom"
+    p1_npu_loom.write_text(
+        npu_src
+        + f"""
+check.case public @npu_p1_{fmt_name} {{
+  %io = check.file.read.npy path("{fdir / 'io_p1.npy'}") : tensor<{io_p1_i32}xi32>
+  %w = check.file.read.npy path("{w_p1_npy}") : tensor<{wp1_i32}xi32>
+  kernel.launch @npu_p1_gate(%io, %w, %io) : (tensor<{io_p1_i32}xi32>, tensor<{wp1_i32}xi32>, tensor<{io_p1_i32}xi32>)
+  check.file.write.npy value(%io) path("io_p1_out.npy") mode(always) : tensor<{io_p1_i32}xi32>
+  check.return
+}}
+"""
+    )
+    run_loom_test(p1_npu_loom, "xdna://0?columns=8", fdir / "out_p1_npu")
+    c_p1 = np.load(find_single_npy(fdir / "out_p1_npu", "io_p1_out.npy"))[a_p1_i32:]
+    np.save(fdir / "c_p1.npy", c_p1)
+    p1_unp_loom = fdir / "gpu_unp_p1.loom"
+    p1_unp_loom.write_text(
+        gpu_src
+        + f"""
+check.case public @unp_p1_{fmt_name} {{
+  %ctrl = check.file.read.npy path("{fdir / 'ctrl.npy'}") : tensor<1xi32>
+  %c = check.file.read.npy path("{fdir / 'c_p1.npy'}") : tensor<{c_p1_i32}xi32>
+  %dst = check.generate.fill value(0) : tensor<{res_i32}xi32>
+  %cN = check.literal value({N_out}) : index
+  kernel.launch @gpu_unpack_c_bf16_f32_512[%cN](%ctrl, %cN, %c, %dst) : [index](tensor<1xi32>, index, tensor<{c_p1_i32}xi32>, tensor<{res_i32}xi32>)
+  check.file.write.npy value(%dst) path("dst_p1.npy") mode(always) : tensor<{res_i32}xi32>
+  check.return
+}}
+"""
+    )
+    run_loom_test(p1_unp_loom, "rdna://0", fdir / "out_p1_unp")
+    got_p1 = np.load(find_single_npy(fdir / "out_p1_unp", "dst_p1.npy")).view(np.float32).reshape(live_rows, N_out).astype(np.float64)
+    if not np.all(np.isfinite(got_p1)):
+        raise RuntimeError(f"FAIL {fmt_name} (p1): non-finite values in Phase-1 NPU output!")
+    cos_p1 = float(np.dot(got_p1.ravel(), ref_p1.ravel()) / (np.linalg.norm(got_p1) * np.linalg.norm(ref_p1) + 1e-30))
+    rel_l2_p1 = float(np.linalg.norm(got_p1 - ref_p1) / (np.linalg.norm(ref_p1) + 1e-30))
+    if cos_p1 < 0.9995 or rel_l2_p1 > 0.03:
+        raise RuntimeError(
+            f"FAIL {fmt_name} (p1): cos={cos_p1:.6f} (min 0.9995), rel_l2={rel_l2_p1:.5f} (max 0.03)"
+        )
+    return min(cos, cos_p1), max(rel_l2, rel_l2_p1), max_abs
 
 
 def main() -> int:
@@ -368,7 +446,10 @@ def main() -> int:
     gpu_src = collect_gpu_carrier_sources()
     npu_sw = gen_npu.emit_npu_gemm_module("npu_sw_gate", "swiglu", M=512, K=256, N=512, tk=256)
     npu_dn = gen_npu.emit_npu_gemm_module("npu_dn_gate", "down", M=512, K=512, N=512, tk=256)
-    npu_src = npu_sw + "\n" + npu_dn
+    npu_p1 = gen_npu.emit_npu_gemm_module(
+        "npu_p1_gate", "proj", M=512, K=512, N=512, tk=256, c_byte_offset=512 * 512 * 9 // 8
+    )
+    npu_src = npu_sw + "\n" + npu_dn + "\n" + npu_p1
 
     t0 = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="yah_npu_gemm_gate_") as td:

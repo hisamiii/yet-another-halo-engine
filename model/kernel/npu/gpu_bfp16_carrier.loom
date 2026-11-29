@@ -531,6 +531,333 @@ template.def<@npu.pack_w_down.body> device @npu_pack_w_down_body(%fmt: index, %b
   template.return
 }
 
+template.decl @npu.pack_w_p1.body(%fmt: index, %block_bytes: offset, %k: index, %n_out: index, %row_start: index, %w_ggml: buffer, %w_bfp16: buffer)
+
+template.def<@npu.pack_w_p1.body> device @npu_pack_w_p1_body(%fmt: index, %block_bytes: offset, %k_arg: index, %n_out_arg: index, %row_start_arg: index, %w_arg: buffer, %out_arg: buffer) {
+  %w, %out = buffer.assume.noalias %w_arg, %out_arg : buffer, buffer
+  %k = index.assume %k_arg [range(%k_arg, 256, 32768), multiple_of(%k_arg, 256)] : index
+  %n_out = index.assume %n_out_arg [range(%n_out_arg, 512, 32768), multiple_of(%n_out_arg, 512)] : index
+  %row_start = index.assume %row_start_arg [range(%row_start_arg, 0, 32768), multiple_of(%row_start_arg, 512)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c9 = index.constant 9 : index
+  %c16 = index.constant 16 : index
+  %c18 = index.constant 18 : index
+  %c32 = index.constant 32 : index
+  %c64 = index.constant 64 : index
+  %c72 = index.constant 72 : index
+  %c144 = index.constant 144 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %c4608 = index.constant 4608 : index
+  %origin = index.constant 0 : offset
+  %lds_bytes = index.constant 18432 : offset
+  %n_kc = index.div %k, %c256 : index
+  %n_panels = index.div %n_out, %c512 : index
+  %row_bytes = index.scale %n_kc, %block_bytes : index, offset -> offset
+  %kc = kernel.workgroup.id<x> : index
+  %panel = kernel.workgroup.id<y> : index
+  %ns = kernel.workgroup.id<z> : index
+  %t0 = kernel.workitem.id<x> : index
+  %t = index.assume %t0 [range(%t0, 0, 255)] : index
+  %row32 = index.div %t, %c8 : index
+  %grp8 = index.rem %t, %c8 : index
+  %group = index.assume %grp8 [range(%grp8, 0, 7)] : index
+  %np_loc = index.div %row32, %c16 : index
+  %row16 = index.rem %row32, %c16 : index
+  %half = index.div %row16, %c8 : index
+  %r0 = index.rem %row16, %c8 : index
+  %p_row = index.madd %panel, %c512, %row_start : index
+  %ns_row = index.madd %ns, %c64, %p_row : index
+  %lds = buffer.alloca<workgroup> align(16) %lds_bytes : buffer
+  %k_step_base = index.mul %grp8, %c4 : index
+  %half_r0 = index.madd %r0, %c9, %c0 : index
+  %hr_off = index.madd %half, %c72, %half_r0 : index
+  %r_off_0 = index.constant 0 : index
+  %row64_0 = index.add %row32, %r_off_0 : index
+  %w_row_0 = index.add %ns_row, %row64_0 : index
+  %w_orig_0 = index.scale %w_row_0, %row_bytes : index, offset -> offset
+  %h0_0, %h1_0 = template.apply<@ggml.ud.load_group32_f16>(%fmt, %w, %w_orig_0, %kc, %group) : (index, buffer, offset, index, index) -> (vector<16xf16>, vector<16xf16>)
+  %np_add_0 = index.constant 0 : index
+  %np_0 = index.add %np_loc, %np_add_0 : index
+  %base_0 = index.madd %np_0, %c4608, %hr_off : index
+  %v0_0 = vector.slice %h0_0[0] : vector<16xf16> -> vector<8xf16>
+  %v1_0 = vector.slice %h0_0[8] : vector<16xf16> -> vector<8xf16>
+  %v2_0 = vector.slice %h1_0[0] : vector<16xf16> -> vector<8xf16>
+  %v3_0 = vector.slice %h1_0[8] : vector<16xf16> -> vector<8xf16>
+  %cs_0_0 = index.constant 0 : index
+  %ks_0_0 = index.add %k_step_base, %cs_0_0 : index
+  %bo_0_0_idx = index.madd %ks_0_0, %c144, %base_0 : index
+  %bo_0_0 = index.cast %bo_0_0_idx : index to offset
+  func.call @bfp16_encode8_store(%v0_0, %lds, %bo_0_0) : (vector<8xf16>, buffer, offset)
+  %cs_0_1 = index.constant 1 : index
+  %ks_0_1 = index.add %k_step_base, %cs_0_1 : index
+  %bo_0_1_idx = index.madd %ks_0_1, %c144, %base_0 : index
+  %bo_0_1 = index.cast %bo_0_1_idx : index to offset
+  func.call @bfp16_encode8_store(%v1_0, %lds, %bo_0_1) : (vector<8xf16>, buffer, offset)
+  %cs_0_2 = index.constant 2 : index
+  %ks_0_2 = index.add %k_step_base, %cs_0_2 : index
+  %bo_0_2_idx = index.madd %ks_0_2, %c144, %base_0 : index
+  %bo_0_2 = index.cast %bo_0_2_idx : index to offset
+  func.call @bfp16_encode8_store(%v2_0, %lds, %bo_0_2) : (vector<8xf16>, buffer, offset)
+  %cs_0_3 = index.constant 3 : index
+  %ks_0_3 = index.add %k_step_base, %cs_0_3 : index
+  %bo_0_3_idx = index.madd %ks_0_3, %c144, %base_0 : index
+  %bo_0_3 = index.cast %bo_0_3_idx : index to offset
+  func.call @bfp16_encode8_store(%v3_0, %lds, %bo_0_3) : (vector<8xf16>, buffer, offset)
+  %r_off_1 = index.constant 32 : index
+  %row64_1 = index.add %row32, %r_off_1 : index
+  %w_row_1 = index.add %ns_row, %row64_1 : index
+  %w_orig_1 = index.scale %w_row_1, %row_bytes : index, offset -> offset
+  %h0_1, %h1_1 = template.apply<@ggml.ud.load_group32_f16>(%fmt, %w, %w_orig_1, %kc, %group) : (index, buffer, offset, index, index) -> (vector<16xf16>, vector<16xf16>)
+  %np_add_1 = index.constant 2 : index
+  %np_1 = index.add %np_loc, %np_add_1 : index
+  %base_1 = index.madd %np_1, %c4608, %hr_off : index
+  %v0_1 = vector.slice %h0_1[0] : vector<16xf16> -> vector<8xf16>
+  %v1_1 = vector.slice %h0_1[8] : vector<16xf16> -> vector<8xf16>
+  %v2_1 = vector.slice %h1_1[0] : vector<16xf16> -> vector<8xf16>
+  %v3_1 = vector.slice %h1_1[8] : vector<16xf16> -> vector<8xf16>
+  %cs_1_0 = index.constant 0 : index
+  %ks_1_0 = index.add %k_step_base, %cs_1_0 : index
+  %bo_1_0_idx = index.madd %ks_1_0, %c144, %base_1 : index
+  %bo_1_0 = index.cast %bo_1_0_idx : index to offset
+  func.call @bfp16_encode8_store(%v0_1, %lds, %bo_1_0) : (vector<8xf16>, buffer, offset)
+  %cs_1_1 = index.constant 1 : index
+  %ks_1_1 = index.add %k_step_base, %cs_1_1 : index
+  %bo_1_1_idx = index.madd %ks_1_1, %c144, %base_1 : index
+  %bo_1_1 = index.cast %bo_1_1_idx : index to offset
+  func.call @bfp16_encode8_store(%v1_1, %lds, %bo_1_1) : (vector<8xf16>, buffer, offset)
+  %cs_1_2 = index.constant 2 : index
+  %ks_1_2 = index.add %k_step_base, %cs_1_2 : index
+  %bo_1_2_idx = index.madd %ks_1_2, %c144, %base_1 : index
+  %bo_1_2 = index.cast %bo_1_2_idx : index to offset
+  func.call @bfp16_encode8_store(%v2_1, %lds, %bo_1_2) : (vector<8xf16>, buffer, offset)
+  %cs_1_3 = index.constant 3 : index
+  %ks_1_3 = index.add %k_step_base, %cs_1_3 : index
+  %bo_1_3_idx = index.madd %ks_1_3, %c144, %base_1 : index
+  %bo_1_3 = index.cast %bo_1_3_idx : index to offset
+  func.call @bfp16_encode8_store(%v3_1, %lds, %bo_1_3) : (vector<8xf16>, buffer, offset)
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  %nsp = index.madd %ns, %n_panels, %panel : index
+  %nspk = index.madd %nsp, %n_kc, %kc : index
+  %out_off = index.scale %nspk, %lds_bytes : index, offset -> offset
+  %lds_local = buffer.assume.memory_space<workgroup> %lds : buffer
+  %lds_i32 = buffer.view %lds_local[%origin] : buffer -> view<4608xi32>
+  %out_i32 = buffer.view %out[%out_off] : buffer -> view<4608xi32>
+  scf.for %j = [%c0 to %c18 step %c1] unroll schedule(linear) {
+    %idx = index.madd %j, %c256, %t : index
+    %word = view.load %lds_i32[%idx] : view<4608xi32> -> i32
+    view.store %word, %out_i32[%idx] : i32, view<4608xi32>
+  }
+  template.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_iq4_xs") @gpu_pack_w_p1_iq4_xs(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 0 : index
+  %bb = index.constant 136 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_q3_k") @gpu_pack_w_p1_q3_k(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 1 : index
+  %bb = index.constant 110 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_iq3_s") @gpu_pack_w_p1_iq3_s(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 2 : index
+  %bb = index.constant 110 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_iq3_xxs") @gpu_pack_w_p1_iq3_xxs(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 3 : index
+  %bb = index.constant 98 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_iq2_s") @gpu_pack_w_p1_iq2_s(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 4 : index
+  %bb = index.constant 82 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_iq2_xs") @gpu_pack_w_p1_iq2_xs(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 5 : index
+  %bb = index.constant 74 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_iq4_nl") @gpu_pack_w_p1_iq4_nl(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 6 : index
+  %bb = index.constant 144 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_q2_k") @gpu_pack_w_p1_q2_k(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 7 : index
+  %bb = index.constant 84 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_q4_k") @gpu_pack_w_p1_q4_k(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 8 : index
+  %bb = index.constant 144 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_q5_k") @gpu_pack_w_p1_q5_k(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 9 : index
+  %bb = index.constant 176 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_q6_k") @gpu_pack_w_p1_q6_k(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 10 : index
+  %bb = index.constant 210 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_q8_0") @gpu_pack_w_p1_q8_0(%k: index, %n_out: index) {
+  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %k_chunks = index.div %bk, %c256 : index
+  %n_panels = index.div %bn, %c512 : index
+  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index
+} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {
+  %fmt = index.constant 11 : index
+  %bb = index.constant 272 : offset
+  template.apply<@npu.pack_w_p1.body>(%fmt, %bb, %k, %n_out, %row_start, %w, %out) : (index, offset, index, index, index, buffer, buffer)
+  kernel.return
+}
+
 kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_gu_half_iq4_xs") @gpu_pack_w_gu_half_iq4_xs(%k: index, %i_npu: index) {
   %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index
   %bi = index.assume %i_npu [range(%i_npu, 256, 32768), multiple_of(%i_npu, 256)] : index
@@ -1107,6 +1434,161 @@ kernel.def target(@npu_carrier_wave32) export("gpu_unpack_c_down_bf16_residual_5
     %prev = vector.load %rv[%btok, %panel, %ns, %np, %hn, 0] : view<[%live_rows]x[%n_panels]x8x4x2x8xf32> -> vector<8xf32>
     %sum = vector.addf %prev, %val : vector<8xf32>
     vector.store %sum, %rv[%btok, %panel, %ns, %np, %hn, 0] : vector<8xf32>, view<[%live_rows]x[%n_panels]x8x4x2x8xf32>
+  }
+  }
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_unpack_c_bf16_f32_512") @gpu_unpack_c_bf16_f32_512(%n_out: index) {
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %n_panels = index.div %bn, %c512 : index
+  %x_wgs = index.mul %n_panels, %c8 : index
+  kernel.launch.config workgroups(%x_wgs, %c4, %c8) workgroup_size(%c128, %c1, %c1) : index
+} launch(%control: buffer, %n_out_arg: index, %c_bf16: buffer, %dst_f32: buffer) {
+  %c_in, %dst = buffer.assume.noalias %c_bf16, %dst_f32 : buffer, buffer
+  %n_out = index.assume %n_out_arg [range(%n_out_arg, 512, 32768), multiple_of(%n_out_arg, 512)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %c1024 = index.constant 1024 : index
+  %origin = index.constant 0 : offset
+  %ctrl_view = buffer.view %control[%origin] : buffer -> view<1xi32>
+  %live_i32 = view.load %ctrl_view[0] : view<1xi32> -> i32
+  %live_rows0 = index.cast %live_i32 : i32 to index
+  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 1024)] : index
+  %n_panels = index.div %n_out, %c512 : index
+  %pm = kernel.workgroup.id<x> : index
+  %r0_wg = kernel.workgroup.id<y> : index
+  %r = index.assume %r0_wg [range(%r0_wg, 0, 3)] : index
+  %col0_wg = kernel.workgroup.id<z> : index
+  %col = index.assume %col0_wg [range(%col0_wg, 0, 7)] : index
+  %g = index.div %col, %c2 : index
+  %col_off = index.rem %col, %c2 : index
+  %ns0 = index.madd %col_off, %c4, %r : index
+  %ns = index.assume %ns0 [range(%ns0, 0, 7)] : index
+  %panel0 = index.div %pm, %c8 : index
+  %panel = index.assume %panel0 [lt(%panel0, %n_panels)] : index
+  %m16 = index.rem %pm, %c8 : index
+  %t0 = kernel.workitem.id<x> : index
+  %t = index.assume %t0 [range(%t0, 0, 127)] : index
+  %np = index.div %t, %c32 : index
+  %rem32 = index.rem %t, %c32 : index
+  %hm = index.div %rem32, %c16 : index
+  %rem16 = index.rem %rem32, %c16 : index
+  %hn = index.div %rem16, %c8 : index
+  %r0 = index.rem %rem16, %c8 : index
+  %tok0 = index.mul %g, %c128 : index
+  %tok1 = index.madd %m16, %c16, %tok0 : index
+  %tok2 = index.madd %hm, %c8, %tok1 : index
+  %tok = index.add %tok2, %r0 : index
+  %tok_live = index.cmp ult, %tok, %live_rows : index
+  scf.if %tok_live {
+    %btok = index.assume %tok [lt(%tok, %live_rows)] : index
+    %cr = index.madd %col, %c4, %r : index
+    %u16_stride = index.constant 2 : offset
+    %sh16 = vector.splati 16 : vector<8xi32>
+    %b0p = index.madd %cr, %n_panels, %panel : index
+    %b0pm = index.madd %b0p, %c8, %m16 : index
+    %b0_tile = index.mul %b0pm, %c1024 : index
+    %b0_u16 = index.madd %t, %c8, %b0_tile : index
+    %b0_off = index.scale %b0_u16, %u16_stride : index, offset -> offset
+    %cv0 = buffer.view %c_in[%b0_off] : buffer -> view<8xi16>
+    %raw0 = vector.load %cv0[0] : view<8xi16> -> vector<8xi16>
+    %u32_0 = vector.extui %raw0 : vector<8xi16> to vector<8xi32>
+    %bits0 = vector.shli %u32_0, %sh16 : vector<8xi32>
+    %val = vector.bitcast %bits0 : vector<8xi32> to vector<8xf32>
+    %dv = buffer.view %dst[%origin] : buffer -> view<[%live_rows]x[%n_panels]x8x4x2x8xf32>
+    vector.store %val, %dv[%btok, %panel, %ns, %np, %hn, 0] : vector<8xf32>, view<[%live_rows]x[%n_panels]x8x4x2x8xf32>
+  }
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_unpack_c_bf16_f32_512_hi") @gpu_unpack_c_bf16_f32_512_hi(%n_out: index) {
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %n_panels = index.div %bn, %c512 : index
+  %x_wgs = index.mul %n_panels, %c8 : index
+  kernel.launch.config workgroups(%x_wgs, %c4, %c8) workgroup_size(%c128, %c1, %c1) : index
+} launch(%control: buffer, %n_out_arg: index, %c_bf16: buffer, %dst_f32: buffer) {
+  %c_in, %dst = buffer.assume.noalias %c_bf16, %dst_f32 : buffer, buffer
+  %n_out = index.assume %n_out_arg [range(%n_out_arg, 512, 32768), multiple_of(%n_out_arg, 512)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %c1024 = index.constant 1024 : index
+  %row_base = index.constant 512 : index
+  %origin = index.constant 0 : offset
+  %ctrl_view = buffer.view %control[%origin] : buffer -> view<1xi32>
+  %live_i32 = view.load %ctrl_view[0] : view<1xi32> -> i32
+  %live_rows0 = index.cast %live_i32 : i32 to index
+  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 1024)] : index
+  %has_hi = index.cmp ugt, %live_rows, %row_base : index
+  scf.if %has_hi {
+  %n_panels = index.div %n_out, %c512 : index
+  %pm = kernel.workgroup.id<x> : index
+  %r0_wg = kernel.workgroup.id<y> : index
+  %r = index.assume %r0_wg [range(%r0_wg, 0, 3)] : index
+  %col0_wg = kernel.workgroup.id<z> : index
+  %col = index.assume %col0_wg [range(%col0_wg, 0, 7)] : index
+  %g = index.div %col, %c2 : index
+  %col_off = index.rem %col, %c2 : index
+  %ns0 = index.madd %col_off, %c4, %r : index
+  %ns = index.assume %ns0 [range(%ns0, 0, 7)] : index
+  %panel0 = index.div %pm, %c8 : index
+  %panel = index.assume %panel0 [lt(%panel0, %n_panels)] : index
+  %m16 = index.rem %pm, %c8 : index
+  %t0 = kernel.workitem.id<x> : index
+  %t = index.assume %t0 [range(%t0, 0, 127)] : index
+  %np = index.div %t, %c32 : index
+  %rem32 = index.rem %t, %c32 : index
+  %hm = index.div %rem32, %c16 : index
+  %rem16 = index.rem %rem32, %c16 : index
+  %hn = index.div %rem16, %c8 : index
+  %r0 = index.rem %rem16, %c8 : index
+  %tok0 = index.mul %g, %c128 : index
+  %tok1 = index.madd %m16, %c16, %tok0 : index
+  %tok2 = index.madd %hm, %c8, %tok1 : index
+  %tok_loc = index.add %tok2, %r0 : index
+  %tok = index.add %row_base, %tok_loc : index
+  %tok_live = index.cmp ult, %tok, %live_rows : index
+  scf.if %tok_live {
+    %btok = index.assume %tok [lt(%tok, %live_rows)] : index
+    %cr = index.madd %col, %c4, %r : index
+    %u16_stride = index.constant 2 : offset
+    %sh16 = vector.splati 16 : vector<8xi32>
+    %b0p = index.madd %cr, %n_panels, %panel : index
+    %b0pm = index.madd %b0p, %c8, %m16 : index
+    %b0_tile = index.mul %b0pm, %c1024 : index
+    %b0_u16 = index.madd %t, %c8, %b0_tile : index
+    %b0_off = index.scale %b0_u16, %u16_stride : index, offset -> offset
+    %cv0 = buffer.view %c_in[%b0_off] : buffer -> view<8xi16>
+    %raw0 = vector.load %cv0[0] : view<8xi16> -> vector<8xi16>
+    %u32_0 = vector.extui %raw0 : vector<8xi16> to vector<8xi32>
+    %bits0 = vector.shli %u32_0, %sh16 : vector<8xi32>
+    %val = vector.bitcast %bits0 : vector<8xi32> to vector<8xf32>
+    %dv = buffer.view %dst[%origin] : buffer -> view<[%live_rows]x[%n_panels]x8x4x2x8xf32>
+    vector.store %val, %dv[%btok, %panel, %ns, %np, %hn, 0] : vector<8xf32>, view<[%live_rows]x[%n_panels]x8x4x2x8xf32>
   }
   }
   kernel.return

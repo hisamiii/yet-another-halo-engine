@@ -13,13 +13,9 @@ func.decl @qwen38_row_gdn_binding(%epoch: buffer, %control_origin: offset, %rows
 func.def pure inline @qwen38_gdn_chunk_workgroups(%capacity: index) -> (index) {
   %spans = index.assume %capacity [range(%capacity, 0, 2147483647)] : index
   %work_per_span = index.constant 96 : index
-  %units = target.execution.unit.count : index
-  %groups_per_unit = index.constant 4 : index
-  %budget = index.mul %units, %groups_per_unit : index
-  %rounding = index.constant 95 : index
-  %rounded_budget = index.add %budget, %rounding : index
-  %budget_spans = index.div %rounded_budget, %work_per_span : index
-  %active_spans = index.min %spans, %budget_spans : index
+  %budget = index.constant 160 : index
+  %max_spans = index.constant 2 : index
+  %active_spans = index.min %spans, %max_spans : index
   %work = index.mul %active_spans, %work_per_span : index
   %groups = index.min %work, %budget : index
   func.return %groups : index
