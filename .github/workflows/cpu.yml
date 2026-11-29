@@ -1,8 +1,4 @@
-# CPU-only checks: the core and serving build, the tokenizer goldens, yah_server_fake over HTTP. No GPU, no HRX.
-# The tests read the tokenizer from the model's metadata: set the repository variable YAH_MODEL_URL to the model file's
-# download URL (a GGUF's Hugging Face resolve link) and engine/tests/make_tokenizer_fixture.py fetches only that part
-# (~11 MB).
-# Without the variable the job only builds.
+# CPU-only checks: Python syntax, JSON manifest integrity, ASCII compliance, and generator check.
 name: cpu
 
 on:
@@ -16,32 +12,25 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: dependencies
+      - name: python syntax and json checks
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build g++-14 libicu-dev
+          python3 -m py_compile serve/yah_serve.py model/gen_*.py gates/*.py
+          python3 -c 'import json; json.load(open("model/model.json")); json.load(open("model/devices-npu.json"))'
 
-      - name: build
+      - name: ascii compliance check
         run: |
-          cmake -S engine -B engine/build -G Ninja -DCMAKE_CXX_COMPILER=g++-14
-          cmake --build engine/build
-
-      - name: tokenizer fixture (cache)
-        if: vars.YAH_MODEL_URL != ''
-        id: fixture
-        uses: actions/cache@v6
-        with:
-          path: fixture.gguf
-          key: fixture-${{ hashFiles('engine/tests/make_tokenizer_fixture.py') }}-${{ vars.YAH_MODEL_URL }}
-
-      - name: tokenizer fixture
-        if: vars.YAH_MODEL_URL != '' && steps.fixture.outputs.cache-hit != 'true'
-        run: python3 engine/tests/make_tokenizer_fixture.py "${{ vars.YAH_MODEL_URL }}" fixture.gguf
-
-      - name: tokenizer goldens
-        if: vars.YAH_MODEL_URL != ''
-        run: python3 engine/tests/verify_tokenizer.py --model fixture.gguf
-
-      - name: serving tests
-        if: vars.YAH_MODEL_URL != ''
-        run: engine/build/yah_serve_test fixture.gguf engine/build/yah_server_fake
+          python3 - <<'EOF'
+          import pathlib, sys
+          bad = []
+          for pat in ("README.md", "AGENTS.md", "docs/*.md", "gates/*.py", "gates/*.md", "serve/*.py", "model/gen_*.py"):
+              for p in pathlib.Path(".").glob(pat):
+                  data = p.read_bytes()
+                  try:
+                      data.decode("ascii")
+                  except UnicodeDecodeError as exc:
+                      bad.append(f"{p}: {exc}")
+          if bad:
+              print("Non-ASCII files found:\n" + "\n".join(bad), file=sys.stderr)
+              sys.exit(1)
+          print("ASCII check PASS")
+          EOF

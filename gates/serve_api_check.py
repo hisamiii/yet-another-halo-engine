@@ -6,13 +6,15 @@ Verifies:
   - GET /v1/models
   - GET /v1/status
   - GET / (--ui HTML page)
-  - POST /v1/chat/completions (sync + streaming SSE)
+  - POST /v1/chat/completions (sync, streaming SSE, prefix cache reuse, tool calling)
   - POST /v1/responses (sync, streaming SSE lifecycle events, multi-turn input array,
     reasoning effort, tool schema pass-through)
+  - Auto GPU DPM enforced before and after
 """
 
 from __future__ import annotations
 
+import argparse
 import http.client
 import json
 import pathlib
@@ -73,10 +75,23 @@ def req_sse(port: int, path: str, body: dict) -> tuple[int, list[tuple[str, str]
         conn.close()
 
 
+def read_dpm() -> str:
+    for p in sorted(pathlib.Path("/sys/class/drm").glob("card*/device/power_dpm_force_performance_level")):
+        return p.read_text().strip()
+    return "unknown"
+
+
 def main() -> int:
+    ap = argparse.ArgumentParser(description="Fail-closed end-to-end API smoke test for serve/yah_serve.py.")
+    ap.add_argument("--preset", default="chat-npu", help="Preset to test (default: chat-npu)")
+    args = ap.parse_args()
+
+    dpm0 = read_dpm()
+    assert dpm0 == "auto", f"Expected DPM=auto before serve_api_check, got {dpm0!r}"
+
     port = free_port()
     proc = subprocess.Popen(
-        [PYTHON, str(SERVE_SCRIPT), "--port", str(port), "--preset", "chat", "--ui"],
+        [PYTHON, str(SERVE_SCRIPT), "--port", str(port), "--preset", args.preset, "--ui"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -170,7 +185,72 @@ def main() -> int:
         assert ("response.output_text.delta" in ev_types or "response.reasoning_text.delta" in ev_types), f"no delta events: {ev_types}"
         print(f"  [PASS] POST /v1/responses stream+reasoning ({len(rev)} events, terminal={ev_types[-1]})")
 
-        print("ALL SERVE API CHECKS PASSED")
+        # 7. Prefix cache reuse across a multi-turn continuation sharing system + turn-1 history
+        shared_prefix = (
+            "System handbook: "
+            + " ".join(f"Rule {i}: preserve invariant {i * 7} across checkpoints." for i in range(40))
+        )
+        turn1_msgs = [
+            {"role": "system", "content": shared_prefix},
+            {"role": "user", "content": "Reply with OK."},
+        ]
+        st, p1 = req_json(port, "POST", "/v1/chat/completions", {
+            "model": model_id,
+            "messages": turn1_msgs,
+            "enable_thinking": False,
+            "temperature": 0,
+            "max_tokens": 8,
+        })
+        assert st == 200, f"prefix turn 1 failed: {st} {p1}"
+        p1_ans = p1["choices"][0]["message"]["content"]
+        st, p2 = req_json(port, "POST", "/v1/chat/completions", {
+            "model": model_id,
+            "messages": turn1_msgs + [
+                {"role": "assistant", "content": p1_ans},
+                {"role": "user", "content": "What is invariant for Rule 10? Reply with just the number."},
+            ],
+            "enable_thinking": False,
+            "temperature": 0,
+            "max_tokens": 16,
+        })
+        assert st == 200, f"prefix turn 2 failed: {st} {p2}"
+        cached = (p2.get("usage", {}).get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+        p2_ans = p2["choices"][0]["message"]["content"].strip()
+        assert cached > 0, f"Expected cached_tokens > 0 on multi-turn continuation, got {p2.get('usage')}"
+        assert "70" in p2_ans, f"Unexpected prefix turn 2 answer: {p2_ans!r}"
+        print(f"  [PASS] Prefix cache reuse (cached_tokens={cached}, ans={p2_ans!r})")
+
+        # 8. Tool calling pass-through on /v1/chat/completions
+        st, tc = req_json(port, "POST", "/v1/chat/completions", {
+            "model": model_id,
+            "messages": [{"role": "user", "content": "Use the get_weather tool to check weather in Paris."}],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "get_weather",
+                        "description": "Get current weather for a city.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"city": {"type": "string"}},
+                            "required": ["city"],
+                        },
+                    },
+                }
+            ],
+            "enable_thinking": False,
+            "temperature": 0,
+            "max_tokens": 64,
+        })
+        assert st == 200, f"tool call failed: {st} {tc}"
+        msg = tc["choices"][0]["message"]
+        tcalls = msg.get("tool_calls") or []
+        assert tcalls and tcalls[0]["function"]["name"] == "get_weather", f"Expected get_weather tool_call, got: {msg}"
+        print(f"  [PASS] Tool calling ({tcalls[0]['function']['name']} {tcalls[0]['function'].get('arguments')})")
+
+        dpm1 = read_dpm()
+        assert dpm1 == "auto", f"Expected DPM=auto after serve_api_check, got {dpm1!r}"
+        print(f"ALL SERVE API CHECKS PASSED (preset={args.preset}, DPM=auto)")
         return 0
     finally:
         proc.terminate()

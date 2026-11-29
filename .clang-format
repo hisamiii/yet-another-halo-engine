@@ -1,9 +1,0 @@
-BasedOnStyle: Google
-ColumnLimit: 120
-DerivePointerAlignment: false
-PointerAlignment: Left
-AllowShortFunctionsOnASingleLine: Inline
-AllowShortIfStatementsOnASingleLine: WithoutElse
-AllowShortLoopsOnASingleLine: true
-ReflowComments: false
-SortIncludes: true
