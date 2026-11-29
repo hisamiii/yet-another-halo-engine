@@ -248,10 +248,10 @@ kernel.def @run_kv_pre() {{
         print("FAIL: KV8 cache quantization accuracy below 0.9999", file=sys.stderr)
         return 1
 
-    # Step 2: Run attention_prefill_f16_matrix on T=73 over the KV8 cache
+    # Step 2: Run attention_prefill_f16_matrix (fa2x32) on T=73 over the KV8 cache
     print("2/4 Testing qwen38_attention_prefill_f16_matrix (T=73) with --sanitizer=all ...")
-    q_tiles = (T + 15) // 16
-    q_pad_rows = q_tiles * 16
+    q_blocks = (T + 31) // 32
+    q_pad_rows = q_blocks * 32
     Q_pad = np.zeros((q_pad_rows, 6144), dtype=np.float32)
     G_pad = np.zeros((q_pad_rows, 6144), dtype=np.float32)
     Q_pad[:T] = Q[:T].reshape(T, 6144)
@@ -263,20 +263,18 @@ global.rodata.def @g_kc  = align(256) bytes("{k_plane.tobytes().hex()}")
 global.rodata.def @g_vc  = align(256) bytes("{v_plane.tobytes().hex()}")
 
 kernel.def target(@t) @run_attn_pre() {{
-  %qt = index.constant {q_tiles} : index
-  %c24 = index.constant 24 : index
+  %qb = index.constant {q_blocks} : index
+  %c12 = index.constant 12 : index
   %c1 = index.constant 1 : index
-  %c4 = index.constant 4 : index
-  %w = target.subgroup.size : index
-  %wg = index.mul %c4, %w : index
-  kernel.launch.config workgroups(%qt, %c24, %c1) workgroup_size(%wg, %c1, %c1) : index
+  %c256 = index.constant 256 : index
+  kernel.launch.config workgroups(%c12, %qb, %c1) workgroup_size(%c256, %c1, %c1) : index
 }} launch(%ctl: buffer, %out: buffer) {{
-  %qtile = kernel.workgroup.id<x> : index
-  %qh0 = kernel.workgroup.id<y> : index
-  %qh = index.assume %qh0 [range(%qh0, 0, 23)] : index
+  %hp0 = kernel.workgroup.id<x> : index
+  %hp = index.assume %hp0 [range(%hp0, 0, 11)] : index
+  %qblk = kernel.workgroup.id<y> : index
   %wi = kernel.workitem.id<x> : index
   %sg0 = kernel.subgroup.id : index
-  %sg = index.assume %sg0 [range(%sg0, 0, 3)] : index
+  %sg = index.assume %sg0 [range(%sg0, 0, 7)] : index
   %lane = kernel.subgroup.lane.id : index
   %origin = index.constant 0 : offset
   %c0 = index.constant 0 : index
@@ -285,7 +283,7 @@ kernel.def target(@t) @run_attn_pre() {{
   %g = global.load @g_g : buffer
   %kc = global.load @g_kc : buffer
   %vc = global.load @g_vc : buffer
-  template.apply<@qwen38.attention.matrix>(%cap, %qtile, %qh, %wi, %sg, %lane, %ctl, %q, %g, %kc, %vc, %out, %origin, %c0, %origin, %origin, %ctl, %origin, %c0) : (index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, offset, index, offset, offset, buffer, offset, index)
+  template.apply<@qwen38.attention.matrix_fa2x32>(%cap, %qblk, %hp, %wi, %sg, %lane, %ctl, %q, %g, %kc, %vc, %out, %origin, %c0, %origin, %origin, %ctl, %origin, %c0) : (index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, offset, index, offset, offset, buffer, offset, index)
   kernel.return
 }}
 """

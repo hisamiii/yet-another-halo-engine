@@ -12,7 +12,7 @@ func.decl @qwen38_row_kv_map_origin(%rows: buffer, %row: index) -> (offset)
 template.decl @qwen38.attention.query_prepare(%head: index, %token0: index, %lane: index, %control: buffer, %epsilon: f32, %query_gate_projection: buffer, %norm_weight: buffer, %query: buffer, %gate: buffer, %source_position_base: i32, %control_origin: offset, %token_begin: index, %mixed_inputs: index, %input_tokens: buffer)
 template.decl @qwen38.attention.query_prepare_half(%local_head: index, %head_base: index, %token0: index, %lane: index, %control: buffer, %epsilon: f32, %half_projection: buffer, %norm_weight: buffer, %query: buffer, %gate: buffer, %source_position_base: i32, %control_origin: offset, %token_begin: index, %mixed_inputs: index, %input_tokens: buffer)
 template.decl @qwen38.attention.kv_prepare(%logical_capacity: index, %head: index, %token0: index, %lane: index, %control: buffer, %epsilon: f32, %key_projection: buffer, %value_projection: buffer, %norm_weight: buffer, %key_cache: buffer, %value_cache: buffer, %source_position_base: i32, %control_origin: offset, %token_begin: index, %key_origin: offset, %value_origin: offset, %map: buffer, %map_origin: offset, %pool_capacity: index, %mixed_inputs: index, %input_tokens: buffer)
-template.decl @qwen38.attention.matrix(%logical_capacity: index, %query_tile: index, %query_head: index, %workitem: index, %subgroup: index, %lane: index, %control: buffer, %query: buffer, %gate: buffer, %key_cache: buffer, %value_cache: buffer, %output: buffer, %control_origin: offset, %token_begin: index, %key_cache_origin: offset, %value_cache_origin: offset, %map: buffer, %map_origin: offset, %pool_capacity: index)
+template.decl @qwen38.attention.matrix_fa2x32(%logical_capacity: index, %q_block: index, %head_pair: index, %workitem: index, %wave: index, %lane: index, %control: buffer, %query: buffer, %gate: buffer, %key_cache: buffer, %value_cache: buffer, %output: buffer, %control_origin: offset, %token_begin: index, %key_cache_origin: offset, %value_cache_origin: offset, %map: buffer, %map_origin: offset, %pool_capacity: index)
 
 config.decl @qwen38.attention.cache_capacity : %value: index where [range(%value, 1, 262144)]
 config.decl @qwen38.attention.pool_capacity : %value: index where [range(%value, 0, 2147483584), multiple_of(%value, 64)]
@@ -142,8 +142,8 @@ template.def<@qwen38.attention.spans> device @qwen38_attention_spans(%logical_ca
     %control = buffer.view %epoch_noalias[%control_origin] : buffer -> view<1xi32>
     %count_word = view.load %control[0] : view<1xi32> -> i32
     %count = index.cast %count_word : i32 to index
-    %c16 = index.constant 16 : index
-    %tile_begin = index.mul %query_tile, %c16 : index
+    %c32 = index.constant 32 : index
+    %tile_begin = index.mul %query_tile, %c32 : index
     %tile_active = index.cmp ult, %tile_begin, %count : index
     scf.if %tile_active {
       %key_origin = func.call @qwen38_row_kv_origin(%rows_noalias, %row, %layer_origin) : (buffer, index, offset) -> (offset)
@@ -154,36 +154,40 @@ template.def<@qwen38.attention.spans> device @qwen38_attention_spans(%logical_ca
       %cache_row_bytes = index.constant 1088 : offset
       %cache_bytes = index.scale %cache_capacity, %cache_row_bytes : index, offset -> offset
       %value_origin = index.add %key_origin, %cache_bytes : offset
-      template.apply<@qwen38.attention.matrix>(%logical_capacity, %query_tile, %head, %workitem, %subgroup, %lane, %epoch_noalias, %query_noalias, %gate_noalias, %state_noalias, %state_noalias, %output_noalias, %control_origin, %token_begin, %key_origin, %value_origin, %rows_noalias, %map_origin, %pool_capacity) : (index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, offset, index, offset, offset, buffer, offset, index)
+      template.apply<@qwen38.attention.matrix_fa2x32>(%logical_capacity, %query_tile, %head, %workitem, %subgroup, %lane, %epoch_noalias, %query_noalias, %gate_noalias, %state_noalias, %state_noalias, %output_noalias, %control_origin, %token_begin, %key_origin, %value_origin, %rows_noalias, %map_origin, %pool_capacity) : (index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, offset, index, offset, offset, buffer, offset, index)
     }
   }
   template.return
 }
 
-kernel.def export("qwen38_attention_spans_f16_matrix") @qwen38_attention_spans_f16_matrix(%token_capacity: index, %span_capacity: index) {
+amdgpu.target<gfx11-generic> @qwen38_attn_spans_wave32 {subgroup_size = 32}
+
+kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_spans_f16_matrix") @qwen38_attention_spans_f16_matrix(%token_capacity: index, %span_capacity: index) {
   %tokens = index.assume %token_capacity [range(%token_capacity, 1, 1024)] : index
   %spans = index.assume %span_capacity [range(%span_capacity, 0, 2147483647)] : index
-  %c15 = index.constant 15 : index
-  %c16 = index.constant 16 : index
-  %padded_tokens = index.add %tokens, %c15 : index
-  %tiles = index.div %padded_tokens, %c16 : index
-  %heads = index.constant 24 : index
-  %waves = index.constant 4 : index
-  %width = target.subgroup.size : index
-  %threads = index.mul %waves, %width : index
+  %c31 = index.constant 31 : index
+  %c32 = index.constant 32 : index
+  %padded_tokens = index.add %tokens, %c31 : index
+  %q_blocks = index.div %padded_tokens, %c32 : index
+  %head_pairs = index.constant 12 : index
+  %threads = index.constant 256 : index
   %c1 = index.constant 1 : index
-  kernel.launch.config workgroups(%tiles, %heads, %spans) workgroup_size(%threads, %c1, %c1) : index
+  kernel.launch.config workgroups(%head_pairs, %q_blocks, %spans) workgroup_size(%threads, %c1, %c1) : index
 } launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %query: buffer, %gate: buffer, %state: buffer, %output: buffer) {
+  %c1 = index.constant 1 : index
   %span = kernel.workgroup.id<z> : index
-  %query_tile = kernel.workgroup.id<x> : index
-  %head_value = kernel.workgroup.id<y> : index
-  %head = index.assume %head_value [range(%head_value, 0, 23)] : index
+  %head_pair0 = kernel.workgroup.id<x> : index
+  %head_pair = index.assume %head_pair0 [range(%head_pair0, 0, 11)] : index
+  %yb = kernel.workgroup.id<y> : index
+  %ycnt = kernel.workgroup.count<y> : index
+  %ym1 = index.sub %ycnt, %c1 : index
+  %q_block = index.sub %ym1, %yb : index
   %workitem = kernel.workitem.id<x> : index
   %subgroup_value = kernel.subgroup.id : index
-  %subgroup = index.assume %subgroup_value [range(%subgroup_value, 0, 3)] : index
+  %subgroup = index.assume %subgroup_value [range(%subgroup_value, 0, 7)] : index
   %lane = kernel.subgroup.lane.id : index
   %logical_capacity = config.get @qwen38.attention.cache_capacity : index
   %pool_capacity = config.get @qwen38.attention.pool_capacity : index
-  template.apply<@qwen38.attention.spans>(%logical_capacity, %pool_capacity, %span, %query_tile, %head, %workitem, %subgroup, %lane, %epoch, %rows, %layer_origin, %query, %gate, %state, %output) : (index, index, index, index, index, index, index, index, buffer, buffer, offset, buffer, buffer, buffer, buffer)
+  template.apply<@qwen38.attention.spans>(%logical_capacity, %pool_capacity, %span, %q_block, %head_pair, %workitem, %subgroup, %lane, %epoch, %rows, %layer_origin, %query, %gate, %state, %output) : (index, index, index, index, index, index, index, index, buffer, buffer, offset, buffer, buffer, buffer, buffer)
   kernel.return
 }
