@@ -43,7 +43,7 @@ command.def target(@qwen38_execution) @qwen38_project_packed_head(%token_count: 
   command.return
 }
 
-command.def public target(@qwen38_execution) @qwen38_output_projection_logits(%token_count: index, %normalized_origin: offset, %output_origin: offset) launch(%parameters: buffer, %normalized: buffer, %logits: buffer) where [range(%token_count, 1, 512)] {
+command.def public target(@qwen38_execution) @qwen38_output_projection_logits(%token_count: index, %normalized_origin: offset, %output_origin: offset) launch(%parameters: buffer, %normalized: buffer, %logits: buffer) where [range(%token_count, 1, 1024)] {
   %budget = func.call pure @qwen38_output_workgroup_budget() : () -> (index)
   %stride = index.constant 5760 : offset
   %length = index.scale %token_count, %stride : index, offset -> offset
@@ -132,7 +132,7 @@ command.def public target(@qwen38_execution) @qwen38_select_projection(%rows: in
   command.return
 }
 
-command.def public target(@qwen38_execution) @qwen38_output_projection_greedy(%token_count: index, %normalized_origin: offset, %output_origin: offset) launch(%parameters: buffer, %normalized: buffer, %token_id: buffer) where [range(%token_count, 1, 512)] {
+command.def public target(@qwen38_execution) @qwen38_output_projection_greedy(%token_count: index, %normalized_origin: offset, %output_origin: offset) launch(%parameters: buffer, %normalized: buffer, %token_id: buffer) where [range(%token_count, 1, 1024)] {
   %request_policy = scalar.constant false : i1
   %epoch = buffer.null : buffer
   command.launch @qwen38_select_projection[%token_count, %token_count, %normalized_origin, %output_origin, %request_policy](%parameters, %normalized, %epoch, %token_id) : [index, index, offset, offset, i1](buffer, buffer, buffer, buffer)

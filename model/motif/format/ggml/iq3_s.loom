@@ -68,22 +68,21 @@ func.def public inline @ggml_iq3_s_load_chunk16(%weight: buffer, %row_byte_base:
   %qh_shift = index.cast %qh_shift_idx : index to i32
   %qh4 = scalar.shrui %qh_raw, %qh_shift : i32
 
-  // Load 4 qs bytes at qs[4*c .. 4*c+3].
+  // Load 4 qs bytes at qs[4*c .. 4*c+3] in one 32-bit load and decode 2x8 to minimize VGPRs.
   %qs_delta = index.scale %c, %c_four_bytes : index, offset -> offset
   %qs_off0 = index.add %block_origin, %c_qs_base : offset
   %qs_origin = index.add %qs_off0, %qs_delta : offset
   %qs_view = buffer.view %weight[%qs_origin] : buffer -> view<4xi8>
-  %q0_i8 = view.load %qs_view[0] : view<4xi8> -> i8
-  %q1_i8 = view.load %qs_view[1] : view<4xi8> -> i8
-  %q2_i8 = view.load %qs_view[2] : view<4xi8> -> i8
-  %q3_i8 = view.load %qs_view[3] : view<4xi8> -> i8
-  %q0 = scalar.extui %q0_i8 : i8 to i32
-  %q1 = scalar.extui %q1_i8 : i8 to i32
-  %q2 = scalar.extui %q2_i8 : i8 to i32
-  %q3 = scalar.extui %q3_i8 : i8 to i32
-
+  %qs4 = vector.load %qs_view[0] : view<4xi8> -> vector<4xi8>
   %c3_i32 = scalar.constant 3 : i32
   %c8_i32 = scalar.constant 8 : i32
+  %grid_buf = global.load @ggml_iq3_s_grid : buffer
+  %grid_view = buffer.view %grid_buf[%c_zero_off] : buffer -> view<512xi32>
+
+  %q0_i8 = vector.extract %qs4[0] : vector<4xi8> -> i8
+  %q1_i8 = vector.extract %qs4[1] : vector<4xi8> -> i8
+  %q0 = scalar.extui %q0_i8 : i8 to i32
+  %q1 = scalar.extui %q1_i8 : i8 to i32
   %h0_b = scalar.andi %qh4, %c1_i32 : i32
   %h0 = scalar.shli %h0_b, %c8_i32 : i32
   %idx0_i32 = scalar.ori %q0, %h0 : i32
@@ -91,6 +90,15 @@ func.def public inline @ggml_iq3_s_load_chunk16(%weight: buffer, %row_byte_base:
   %h1_b = scalar.andi %h1_s, %c1_i32 : i32
   %h1 = scalar.shli %h1_b, %c8_i32 : i32
   %idx1_i32 = scalar.ori %q1, %h1 : i32
+  %idx0 = index.cast %idx0_i32 : i32 to index
+  %idx1 = index.cast %idx1_i32 : i32 to index
+  %g0_w = view.load %grid_view[%idx0] : view<512xi32> -> i32
+  %g1_w = view.load %grid_view[%idx1] : view<512xi32> -> i32
+
+  %q2_i8 = vector.extract %qs4[2] : vector<4xi8> -> i8
+  %q3_i8 = vector.extract %qs4[3] : vector<4xi8> -> i8
+  %q2 = scalar.extui %q2_i8 : i8 to i32
+  %q3 = scalar.extui %q3_i8 : i8 to i32
   %h2_s = scalar.shrui %qh4, %c2_i32 : i32
   %h2_b = scalar.andi %h2_s, %c1_i32 : i32
   %h2 = scalar.shli %h2_b, %c8_i32 : i32
@@ -99,18 +107,11 @@ func.def public inline @ggml_iq3_s_load_chunk16(%weight: buffer, %row_byte_base:
   %h3_b = scalar.andi %h3_s, %c1_i32 : i32
   %h3 = scalar.shli %h3_b, %c8_i32 : i32
   %idx3_i32 = scalar.ori %q3, %h3 : i32
-
-  %idx0 = index.cast %idx0_i32 : i32 to index
-  %idx1 = index.cast %idx1_i32 : i32 to index
   %idx2 = index.cast %idx2_i32 : i32 to index
   %idx3 = index.cast %idx3_i32 : i32 to index
-
-  %grid_buf = global.load @ggml_iq3_s_grid : buffer
-  %grid_view = buffer.view %grid_buf[%c_zero_off] : buffer -> view<512xi32>
-  %g0_w = view.load %grid_view[%idx0] : view<512xi32> -> i32
-  %g1_w = view.load %grid_view[%idx1] : view<512xi32> -> i32
   %g2_w = view.load %grid_view[%idx2] : view<512xi32> -> i32
   %g3_w = view.load %grid_view[%idx3] : view<512xi32> -> i32
+
   %g_vec = vector.from_elements %g0_w, %g1_w, %g2_w, %g3_w : vector<4xi32>
   %mags = vector.bitcast %g_vec : vector<4xi32> to vector<16xi8>
 
@@ -126,4 +127,156 @@ func.def public inline @ggml_iq3_s_load_chunk16(%weight: buffer, %row_byte_base:
 
   %codes = func.call @ggml_iq_apply_signs16(%mags, %s0, %s1) : (vector<16xi8>, i32, i32) -> (vector<16xi8>)
   func.return %codes, %scale : vector<16xi8>, f32
+}
+
+// Single-pass 32-value group loader for IQ3_S: 1 d load, 1 scale, 1 qh, 1 8B qs load, 1 4B signs load.
+func.def public inline @ggml_iq3_s_load_group32(%weight: buffer, %row_byte_base: offset, %block: index, %group_arg: index) -> (vector<16xi8>, vector<16xi8>, f32) {
+  %c_block_bytes = index.constant 110 : offset
+  %c_qs_base = index.constant 2 : offset
+  %c_qh_base = index.constant 66 : offset
+  %c_signs_base = index.constant 74 : offset
+  %c_sc_base = index.constant 106 : offset
+  %c_zero_off = index.constant 0 : offset
+  %c_eight_bytes = index.constant 8 : offset
+  %c_four_bytes = index.constant 4 : offset
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+
+  %g = index.assume %group_arg [range(%group_arg, 0, 7)] : index
+  %block_delta = index.scale %block, %c_block_bytes : index, offset -> offset
+  %block_origin = index.add %row_byte_base, %block_delta : offset
+
+  %d_view = buffer.view %weight[%block_origin] : buffer -> view<1xf16>
+  %d_f16 = view.load %d_view[0] : view<1xf16> -> f16
+  %d = scalar.extf %d_f16 : f16 to f32
+
+  %sc_origin = index.add %block_origin, %c_sc_base : offset
+  %sc_view = buffer.view %weight[%sc_origin] : buffer -> view<4xi8>
+  %sc_byte_idx0 = index.div %g, %c2 : index
+  %sc_byte_idx = index.assume %sc_byte_idx0 [range(%sc_byte_idx0, 0, 3)] : index
+  %sc_nib_idx = index.rem %g, %c2 : index
+  %sc_byte_i8 = view.load %sc_view[%sc_byte_idx] : view<4xi8> -> i8
+  %sc_byte = scalar.extui %sc_byte_i8 : i8 to i32
+  %sc_shift_idx = index.mul %sc_nib_idx, %c4 : index
+  %sc_shift = index.cast %sc_shift_idx : index to i32
+  %c15_i32 = scalar.constant 15 : i32
+  %c1_i32 = scalar.constant 1 : i32
+  %c2_i32 = scalar.constant 2 : i32
+  %c3_i32 = scalar.constant 3 : i32
+  %c4_i32 = scalar.constant 4 : i32
+  %c5_i32 = scalar.constant 5 : i32
+  %c6_i32 = scalar.constant 6 : i32
+  %c7_i32 = scalar.constant 7 : i32
+  %c8_i32 = scalar.constant 8 : i32
+  %sc4_sh = scalar.shrui %sc_byte, %sc_shift : i32
+  %sc4 = scalar.andi %sc4_sh, %c15_i32 : i32
+  %sc_odd0 = scalar.muli %sc4, %c2_i32 : i32
+  %sc_odd = scalar.addi %sc_odd0, %c1_i32 : i32
+  %sc_f32 = scalar.uitofp %sc_odd : i32 to f32
+  %scale = scalar.mulf %d, %sc_f32 : f32
+
+  %qh_origin = index.add %block_origin, %c_qh_base : offset
+  %qh_view = buffer.view %weight[%qh_origin] : buffer -> view<8xi8>
+  %qh_i8 = view.load %qh_view[%g] : view<8xi8> -> i8
+  %qh = scalar.extui %qh_i8 : i8 to i32
+
+  %qs_delta = index.scale %g, %c_eight_bytes : index, offset -> offset
+  %qs_off0 = index.add %block_origin, %c_qs_base : offset
+  %qs_origin = index.add %qs_off0, %qs_delta : offset
+  %qs_view0 = buffer.view %weight[%qs_origin] : buffer -> view<4xi8>
+  %qs0 = vector.load %qs_view0[0] : view<4xi8> -> vector<4xi8>
+
+  %q0_b = vector.extract %qs0[0] : vector<4xi8> -> i8
+  %q1_b = vector.extract %qs0[1] : vector<4xi8> -> i8
+  %q2_b = vector.extract %qs0[2] : vector<4xi8> -> i8
+  %q3_b = vector.extract %qs0[3] : vector<4xi8> -> i8
+  %q0 = scalar.extui %q0_b : i8 to i32
+  %q1 = scalar.extui %q1_b : i8 to i32
+  %q2 = scalar.extui %q2_b : i8 to i32
+  %q3 = scalar.extui %q3_b : i8 to i32
+
+  %h0_b = scalar.andi %qh, %c1_i32 : i32
+  %h0 = scalar.shli %h0_b, %c8_i32 : i32
+  %idx0_i = scalar.ori %q0, %h0 : i32
+  %h1_s = scalar.shrui %qh, %c1_i32 : i32
+  %h1_b = scalar.andi %h1_s, %c1_i32 : i32
+  %h1 = scalar.shli %h1_b, %c8_i32 : i32
+  %idx1_i = scalar.ori %q1, %h1 : i32
+  %h2_s = scalar.shrui %qh, %c2_i32 : i32
+  %h2_b = scalar.andi %h2_s, %c1_i32 : i32
+  %h2 = scalar.shli %h2_b, %c8_i32 : i32
+  %idx2_i = scalar.ori %q2, %h2 : i32
+  %h3_s = scalar.shrui %qh, %c3_i32 : i32
+  %h3_b = scalar.andi %h3_s, %c1_i32 : i32
+  %h3 = scalar.shli %h3_b, %c8_i32 : i32
+  %idx3_i = scalar.ori %q3, %h3 : i32
+
+  %idx0 = index.cast %idx0_i : i32 to index
+  %idx1 = index.cast %idx1_i : i32 to index
+  %idx2 = index.cast %idx2_i : i32 to index
+  %idx3 = index.cast %idx3_i : i32 to index
+
+  %grid_buf = global.load @ggml_iq3_s_grid : buffer
+  %grid_view = buffer.view %grid_buf[%c_zero_off] : buffer -> view<512xi32>
+  %g0_w = view.load %grid_view[%idx0] : view<512xi32> -> i32
+  %g1_w = view.load %grid_view[%idx1] : view<512xi32> -> i32
+  %g2_w = view.load %grid_view[%idx2] : view<512xi32> -> i32
+  %g3_w = view.load %grid_view[%idx3] : view<512xi32> -> i32
+  %gv0 = vector.from_elements %g0_w, %g1_w, %g2_w, %g3_w : vector<4xi32>
+  %mags0 = vector.bitcast %gv0 : vector<4xi32> to vector<16xi8>
+
+  %signs_delta = index.scale %g, %c_four_bytes : index, offset -> offset
+  %signs_off0 = index.add %block_origin, %c_signs_base : offset
+  %signs_origin = index.add %signs_off0, %signs_delta : offset
+  %signs_view = buffer.view %weight[%signs_origin] : buffer -> view<4xi8>
+  %s0_b = view.load %signs_view[0] : view<4xi8> -> i8
+  %s1_b = view.load %signs_view[1] : view<4xi8> -> i8
+  %s0 = scalar.extui %s0_b : i8 to i32
+  %s1 = scalar.extui %s1_b : i8 to i32
+  %codes0 = func.call @ggml_iq_apply_signs16(%mags0, %s0, %s1) : (vector<16xi8>, i32, i32) -> (vector<16xi8>)
+
+  %qs_origin1 = index.add %qs_origin, %c_four_bytes : offset
+  %qs_view1 = buffer.view %weight[%qs_origin1] : buffer -> view<4xi8>
+  %qs1 = vector.load %qs_view1[0] : view<4xi8> -> vector<4xi8>
+  %q4_b = vector.extract %qs1[0] : vector<4xi8> -> i8
+  %q5_b = vector.extract %qs1[1] : vector<4xi8> -> i8
+  %q6_b = vector.extract %qs1[2] : vector<4xi8> -> i8
+  %q7_b = vector.extract %qs1[3] : vector<4xi8> -> i8
+  %q4 = scalar.extui %q4_b : i8 to i32
+  %q5 = scalar.extui %q5_b : i8 to i32
+  %q6 = scalar.extui %q6_b : i8 to i32
+  %q7 = scalar.extui %q7_b : i8 to i32
+  %h4_s = scalar.shrui %qh, %c4_i32 : i32
+  %h4_b = scalar.andi %h4_s, %c1_i32 : i32
+  %h4 = scalar.shli %h4_b, %c8_i32 : i32
+  %idx4_i = scalar.ori %q4, %h4 : i32
+  %h5_s = scalar.shrui %qh, %c5_i32 : i32
+  %h5_b = scalar.andi %h5_s, %c1_i32 : i32
+  %h5 = scalar.shli %h5_b, %c8_i32 : i32
+  %idx5_i = scalar.ori %q5, %h5 : i32
+  %h6_s = scalar.shrui %qh, %c6_i32 : i32
+  %h6_b = scalar.andi %h6_s, %c1_i32 : i32
+  %h6 = scalar.shli %h6_b, %c8_i32 : i32
+  %idx6_i = scalar.ori %q6, %h6 : i32
+  %h7_s = scalar.shrui %qh, %c7_i32 : i32
+  %h7_b = scalar.andi %h7_s, %c1_i32 : i32
+  %h7 = scalar.shli %h7_b, %c8_i32 : i32
+  %idx7_i = scalar.ori %q7, %h7 : i32
+  %idx4 = index.cast %idx4_i : i32 to index
+  %idx5 = index.cast %idx5_i : i32 to index
+  %idx6 = index.cast %idx6_i : i32 to index
+  %idx7 = index.cast %idx7_i : i32 to index
+
+  %g4_w = view.load %grid_view[%idx4] : view<512xi32> -> i32
+  %g5_w = view.load %grid_view[%idx5] : view<512xi32> -> i32
+  %g6_w = view.load %grid_view[%idx6] : view<512xi32> -> i32
+  %g7_w = view.load %grid_view[%idx7] : view<512xi32> -> i32
+  %gv1 = vector.from_elements %g4_w, %g5_w, %g6_w, %g7_w : vector<4xi32>
+  %mags1 = vector.bitcast %gv1 : vector<4xi32> to vector<16xi8>
+  %s2_b = view.load %signs_view[2] : view<4xi8> -> i8
+  %s3_b = view.load %signs_view[3] : view<4xi8> -> i8
+  %s2 = scalar.extui %s2_b : i8 to i32
+  %s3 = scalar.extui %s3_b : i8 to i32
+  %codes1 = func.call @ggml_iq_apply_signs16(%mags1, %s2, %s3) : (vector<16xi8>, i32, i32) -> (vector<16xi8>)
+  func.return %codes0, %codes1, %scale : vector<16xi8>, vector<16xi8>, f32
 }

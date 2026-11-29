@@ -64,8 +64,14 @@ def wait_loom_ready(port: int, proc: subprocess.Popen) -> str:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/status", timeout=2) as r:
                 st = json.loads(r.read().decode())
             data = st.get("data") or []
-            if data and (data[0].get("loom") or {}).get("registration") == "ready":
-                return data[0]["id"]
+            if data:
+                loom_info = data[0].get("loom") or {}
+                reg = loom_info.get("registration")
+                if reg == "ready":
+                    return data[0]["id"]
+                if reg == "failed":
+                    err = loom_info.get("error") or {}
+                    raise RuntimeError(f"loom-serve registration failed: {err}")
         except Exception:
             pass
         time.sleep(0.25)

@@ -1,0 +1,827 @@
+// Q6_K and Q8_0 prefill projections with shared scaled-weight contraction.
+// Channel panels are reused across 64- or 128-token schedules without a
+// persistent weight repack. Explicit forms distinguish activation storage,
+// output geometry, and residual publication.
+
+func.decl @ggml_q8_0_word(%input: buffer, %row_byte_base: offset, %block: index, %word_in_block: index) -> (vector<4xi8>, f32)
+
+template.decl @tensor.matrix.f16_16x16x16.operand_elements() -> (index)
+
+func.decl @ggml_q6_k_load_values4_f16(%weight: buffer, %weight_row_byte_base: offset, %q6_block: index, %q6_group: index, %packet: index) -> (vector<4xf16>)
+
+template.decl @qwen38.dense.signed_weight_f16_vector4(%format: index, %weight: buffer, %row_byte_base: offset, %quant_block: index, %quant_group: index, %packet: index) -> (vector<4xf16>)
+
+template.decl @qwen38.dense.signed_f16.body(%weight_format: index, %weight_macro_block_byte_count: index, %token_count: index, %input_size0: index, %output_size0: index, %channel_tile: index, %token_tile: index, %channel_tile_width: index, %token_tile_width: index, %channel_group_count: index, %workgroup_size: index, %subgroup_count: index, %workitem: index, %subgroup: index, %lane: index, %input: buffer, %weight: buffer, %output: buffer)
+
+template.decl @qwen38.dense.q6k_f16.c64t32.body(%subgroup_size: index, %epilogue: index, %token_count_data: buffer, %input_size0: index, %output_size0: index, %input: buffer, %weight: buffer, %output: buffer)
+
+template.decl @qwen38.dense.q6k_f16.c64t32.epilogue(%accumulator_size: index, %epilogue: index, %token_count: index, %output_size: index, %token_origin0: index, %token_origin1: index, %channel_origin: index, %subgroup: index, %lane: index, %metadata_stage: buffer, %output: buffer, %result0: vector<[%accumulator_size]xf32>, %result1: vector<[%accumulator_size]xf32>)
+
+func.def inline @qwen38_q6k_c64_scale_pair(%weight: buffer, %row_byte_base: offset, %q6_block: index, %q6_group: index) -> (vector<2xf32>) {
+  %c2 = index.constant 2 : index
+  %block_bytes = index.constant 210 : offset
+  %scale_byte_add = index.constant 192 : offset
+  %d_byte_add = index.constant 208 : offset
+  %block_byte_add = index.scale %q6_block, %block_bytes : index, offset -> offset
+  %block_byte_base = index.add %row_byte_base, %block_byte_add : offset
+  %scale_byte_base = index.add %block_byte_base, %scale_byte_add : offset
+  %d_byte_base = index.add %block_byte_base, %d_byte_add : offset
+  %scale_pair_add = index.mul %q6_group, %c2 : index
+  %scale_view = buffer.view %weight[%scale_byte_base] : buffer -> view<16xi8>
+  %d_view = buffer.view %weight[%d_byte_base] : buffer -> view<1xf16>
+  %scale_i8 = vector.load %scale_view[%scale_pair_add] : view<16xi8> -> vector<2xi8>
+  %d_f16 = view.load %d_view[0] : view<1xf16> -> f16
+  %scale = vector.sitofp %scale_i8 : vector<2xi8> to vector<2xf32>
+  %d = scalar.extf %d_f16 : f16 to f32
+  %d_pair = vector.splat %d : vector<2xf32>
+  %combined = vector.mulf %scale, %d_pair : vector<2xf32>
+  func.return %combined : vector<2xf32>
+}
+
+func.def inline @qwen38_q6k_c64_f16_vector8_prescaled(%weight: buffer, %row_byte_base: offset, %q6_block: index, %q6_group: index, %packet: index, %combined_scale: f32) -> (vector<8xf16>) {
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %block_bytes = index.constant 210 : offset
+  %qh_byte_add = index.constant 128 : offset
+  %c4_i32v = vector.splati 4 : vector<2xi32>
+  %nibble_mask = vector.splati 252645135 : vector<2xi32>
+  %high_mask = vector.splati 50529027 : vector<2xi32>
+  %c32_f32v = vector.splatf 32.0 : vector<8xf32>
+  %bounded_group = index.assume %q6_group [range(%q6_group, 0, 7)] : index
+  %bounded_packet = index.assume %packet [range(%packet, 0, 3)] : index
+  %block_byte_add = index.scale %q6_block, %block_bytes : index, offset -> offset
+  %block_byte_base = index.add %row_byte_base, %block_byte_add : offset
+  %qh_byte_base = index.add %block_byte_base, %qh_byte_add : offset
+  %ql_view = buffer.view %weight[%block_byte_base] : buffer -> view<32xi32>
+  %qh_view = buffer.view %weight[%qh_byte_base] : buffer -> view<16xi32>
+  %group_in_half = index.rem %bounded_group, %c4 : index
+  %half = index.div %bounded_group, %c4 : index
+  %ql_side = index.rem %group_in_half, %c2 : index
+  %ql_half_word_base = index.mul %half, %c16 : index
+  %ql_side_word_add = index.mul %ql_side, %c8 : index
+  %ql_word_base = index.add %ql_half_word_base, %ql_side_word_add : index
+  %packet_word = index.mul %bounded_packet, %c2 : index
+  %ql_word_index = index.add %ql_word_base, %packet_word : index
+  %qh_half_word_base = index.mul %half, %c8 : index
+  %qh_word_index = index.add %qh_half_word_base, %packet_word : index
+  %nibble = index.div %group_in_half, %c2 : index
+  %nibble_shift_index = index.mul %nibble, %c4 : index
+  %nibble_shift_i32 = index.cast %nibble_shift_index : index to i32
+  %nibble_shift = vector.splat %nibble_shift_i32 : vector<2xi32>
+  %qh_shift_index = index.mul %group_in_half, %c2 : index
+  %qh_shift_i32 = index.cast %qh_shift_index : index to i32
+  %qh_shift = vector.splat %qh_shift_i32 : vector<2xi32>
+  %ql_word = vector.load %ql_view[%ql_word_index] : view<32xi32> -> vector<2xi32>
+  %qh_word = vector.load %qh_view[%qh_word_index] : view<16xi32> -> vector<2xi32>
+  %ql_shifted = vector.shrui %ql_word, %nibble_shift : vector<2xi32>
+  %ql = vector.andi %ql_shifted, %nibble_mask : vector<2xi32>
+  %qh_shifted = vector.shrui %qh_word, %qh_shift : vector<2xi32>
+  %qh_low = vector.andi %qh_shifted, %high_mask : vector<2xi32>
+  %qh = vector.shli %qh_low, %c4_i32v : vector<2xi32>
+  %code = vector.ori %ql, %qh : vector<2xi32>
+  %code_i8 = vector.bitcast %code : vector<2xi32> to vector<8xi8>
+  %code_f32 = vector.uitofp %code_i8 : vector<8xi8> to vector<8xf32>
+  %centered = vector.subf %code_f32, %c32_f32v : vector<8xf32>
+  %combined_scale_vector = vector.splat %combined_scale : vector<8xf32>
+  %values_f32 = vector.mulf %centered, %combined_scale_vector : vector<8xf32>
+  %values = vector.fptrunc %values_f32 : vector<8xf32> to vector<8xf16>
+  func.return %values : vector<8xf16>
+}
+
+template.def<@qwen38.dense.signed_weight_f16_vector4> @qwen38_dense_q6k_f16_vector4(%format: index, %weight: buffer, %row_byte_base: offset, %quant_block: index, %quant_group: index, %packet: index) -> (vector<4xf16>) where [eq(%format, 6)] {
+  %values = func.call @ggml_q6_k_load_values4_f16(%weight, %row_byte_base, %quant_block, %quant_group, %packet) : (buffer, offset, index, index, index) -> (vector<4xf16>)
+  template.return %values : vector<4xf16>
+}
+
+template.def<@qwen38.dense.signed_weight_f16_vector4> @qwen38_dense_q8_0_f16_vector4(%format: index, %weight: buffer, %row_byte_base: offset, %quant_block: index, %quant_group: index, %packet: index) -> (vector<4xf16>) where [eq(%format, 8)] {
+  %blocks_per_macro = index.constant 8 : index
+  %block_base = index.mul %quant_block, %blocks_per_macro : index
+  %block = index.add %block_base, %quant_group : index
+  %codes, %scale = func.call @ggml_q8_0_word(%weight, %row_byte_base, %block, %packet) : (buffer, offset, index, index) -> (vector<4xi8>, f32)
+  %scale_vector = vector.splat %scale : vector<4xf32>
+  %codes_f32 = vector.sitofp %codes : vector<4xi8> to vector<4xf32>
+  %scaled = vector.mulf %codes_f32, %scale_vector : vector<4xf32>
+  %values = vector.fptrunc %scaled : vector<4xf32> to vector<4xf16>
+  template.return %values : vector<4xf16>
+}
+
+template.def<@qwen38.dense.signed_f16.body> device @qwen38_dense_signed_f16_body(%weight_format: index, %weight_macro_block_byte_count: index, %token_count: index, %input_size0: index, %output_size0: index, %channel_tile: index, %token_tile: index, %channel_tile_width: index, %token_tile_width: index, %channel_group_count: index, %workgroup_size: index, %subgroup_count: index, %workitem: index, %subgroup: index, %lane: index, %input: buffer, %weight: buffer, %output: buffer) {
+  %begin = index.constant 0 : index
+  %block_width = index.constant 256 : index
+  %bounded_inputs = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %end = index.div %bounded_inputs, %block_width : index
+  %origin = index.constant 0 : offset
+  template.apply<@qwen38.dense.signed_f16.range>(%weight_format, %weight_macro_block_byte_count, %token_count, %input_size0, %output_size0, %channel_tile, %token_tile, %channel_tile_width, %token_tile_width, %channel_group_count, %workgroup_size, %subgroup_count, %workitem, %subgroup, %lane, %begin, %end, %origin, %input, %weight, %output) : (index, index, index, index, index, index, index, index, index, index, index, index, index, index, index, index, index, offset, buffer, buffer, buffer)
+  template.return
+}
+
+template.decl @qwen38.dense.signed_f16.range(%weight_format: index, %weight_macro_block_byte_count: index, %token_count: index, %input_size0: index, %output_size0: index, %channel_tile: index, %token_tile: index, %channel_tile_width: index, %token_tile_width: index, %channel_group_count: index, %workgroup_size: index, %subgroup_count: index, %workitem: index, %subgroup: index, %lane: index, %block_begin: index, %block_end: index, %output_origin: offset, %input: buffer, %weight: buffer, %output: buffer)
+
+// A contiguous range of quantization blocks retains the same weight and token
+// panels as the full contraction. The output origin selects its partial plane.
+template.def<@qwen38.dense.signed_f16.range> device @qwen38_dense_signed_f16_body_range(%weight_format: index, %weight_macro_block_byte_count: index, %token_count: index, %input_size0: index, %output_size0: index, %channel_tile: index, %token_tile: index, %channel_tile_width: index, %token_tile_width: index, %channel_group_count: index, %workgroup_size: index, %subgroup_count: index, %workitem: index, %subgroup: index, %lane: index, %block_begin: index, %block_end: index, %output_origin: offset, %input: buffer, %weight: buffer, %output: buffer) {
+  %operand_elements = template.apply<@tensor.matrix.f16_16x16x16.operand_elements>() : () -> (index)
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %bounded_output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c15 = index.constant 15 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c40 = index.constant 40 : index
+  %c48 = index.constant 48 : index
+  %c64 = index.constant 64 : index
+  %c128 = index.constant 128 : index
+  %c256 = index.constant 256 : index
+  %subgroup_size = target.subgroup.size : index
+  %accumulator_size = index.div %c256, %subgroup_size : index
+  %staging_rows = index.div %workgroup_size, %c8 : index
+  %c0_offset = index.constant 0 : offset
+  %f16_byte_count = index.constant 2 : offset
+  %subgroup_result_stage_bytes = index.constant 1024 : offset
+  %weight_stage_elements = index.mul %channel_tile_width, %c40 : index
+  %weight_stage_bytes = index.scale %weight_stage_elements, %f16_byte_count : index, offset -> offset
+  %activation_stage_elements = index.mul %token_tile_width, %c40 : index
+  %activation_stage_bytes = index.scale %activation_stage_elements, %f16_byte_count : index, offset -> offset
+  %result_stage_bytes = index.scale %subgroup_count, %subgroup_result_stage_bytes : index, offset -> offset
+  %c0_f16x4 = vector.splatf 0.0 : vector<4xf16>
+  %c0_f32x4 = vector.splatf 0.0 : vector<4xf32>
+  %zero_accumulator = vector.splatf 0.0 : vector<[%accumulator_size]xf32>
+  %m = index.constant 16 : index
+  %n = index.constant 16 : index
+  %k = index.constant 16 : index
+  %quant_block_count = index.div %bounded_input_size, %c256 : index
+  %weight_row_bytes = index.mul %quant_block_count, %weight_macro_block_byte_count : index
+  %input_noalias, %weight_noalias, %output_noalias = buffer.assume.noalias %input, %weight, %output : buffer, buffer, buffer
+  %input_view = buffer.view %input_noalias[%c0_offset] : buffer -> view<[%bounded_token_count]x[%bounded_input_size]xf32>
+  %output_view = buffer.view %output_noalias[%output_origin] : buffer -> view<[%bounded_token_count]x[%bounded_output_size]xf32>
+  %weight_stage = buffer.alloca<workgroup> align(16) %weight_stage_bytes : buffer
+  %activation_stage = buffer.alloca<workgroup> align(16) %activation_stage_bytes : buffer
+  %result_stage = buffer.alloca<workgroup> align(16) %result_stage_bytes : buffer
+  %weight_stage_view = buffer.view %weight_stage[%c0_offset] : buffer -> view<[%channel_tile_width]x40xf16>
+  %activation_stage_physical_view = buffer.view %activation_stage[%c0_offset] : buffer -> view<[%token_tile_width]x40xf16>
+  %activation_fragment_layout = encoding.layout.strided [1, %c40] : encoding<layout>
+  %activation_fragment_view = buffer.view %activation_stage[%c0_offset] : buffer -> view<32x[%token_tile_width]xf16, %activation_fragment_layout>
+  %subgroup_result_stage_offset = index.scale %subgroup, %subgroup_result_stage_bytes : index, offset -> offset
+  %result_fragment_layout = encoding.layout.strided [1, %c16] : encoding<layout>
+  %result_fragment_view = buffer.view %result_stage[%subgroup_result_stage_offset] : buffer -> view<16x16xf32, %result_fragment_layout>
+  %result_physical_view = buffer.view %result_stage[%subgroup_result_stage_offset] : buffer -> view<16x16xf32>
+  %channel_tile_base = index.mul %channel_tile, %channel_tile_width : index
+  %token_tile_base = index.mul %token_tile, %token_tile_width : index
+  %channel_group0 = index.rem %subgroup, %channel_group_count : index
+  %channel_group = index.assume %channel_group0 [lt(%channel_group0, %channel_group_count)] : index
+  %subgroup_channel_add = index.mul %channel_group, %c16 : index
+  %token_group0 = index.div %subgroup, %channel_group_count : index
+  %token_group = index.assume %token_group0 [range(%token_group0, 0, 1)] : index
+  %subgroup_token_add = index.mul %token_group, %c64 : index
+  %weight_load_count = index.mul %channel_tile_width, %c8 : index
+  %activation_load_count = index.mul %token_tile_width, %c8 : index
+  %uses_x64 = index.cmp eq, %token_tile_width, %c64 : index
+  %init00 = vector.fragment<init> %zero_accumulator shape [%m, %n] : vector<[%accumulator_size]xf32>
+  %init01 = vector.fragment<init> %zero_accumulator shape [%m, %n] : vector<[%accumulator_size]xf32>
+  %init10 = vector.fragment<init> %zero_accumulator shape [%m, %n] : vector<[%accumulator_size]xf32>
+  %init11 = vector.fragment<init> %zero_accumulator shape [%m, %n] : vector<[%accumulator_size]xf32>
+  %result00, %result01, %result10, %result11 = scf.for %quant_block = [%block_begin to %block_end step %c1](%block_acc00 = %init00 : vector<[%accumulator_size]xf32>, %block_acc01 = %init01 : vector<[%accumulator_size]xf32>, %block_acc10 = %init10 : vector<[%accumulator_size]xf32>, %block_acc11 = %init11 : vector<[%accumulator_size]xf32>) -> (vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>) {
+    %block_result00, %block_result01, %block_result10, %block_result11 = scf.for %quant_group = [%c0 to %c8 step %c1](%acc00 = %block_acc00 : vector<[%accumulator_size]xf32>, %acc01 = %block_acc01 : vector<[%accumulator_size]xf32>, %acc10 = %block_acc10 : vector<[%accumulator_size]xf32>, %acc11 = %block_acc11 : vector<[%accumulator_size]xf32>) -> (vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>) {
+      %block_k_base = index.mul %quant_block, %c256 : index
+      %group_k_add = index.mul %quant_group, %c32 : index
+      %k_origin = index.add %block_k_base, %group_k_add : index
+      scf.if %uses_x64 {
+        %load_packet0 = index.rem %workitem, %c8 : index
+        %load_packet = index.assume %load_packet0 [range(%load_packet0, 0, 7)] : index
+        %load_k = index.mul %load_packet, %c4 : index
+        %load_row0 = index.div %workitem, %c8 : index
+        %load_row = index.assume %load_row0 [lt(%load_row0, %staging_rows)] : index
+        scf.for %row_offset = [%c0 to %c64 step %staging_rows] unroll {
+          %local_row0 = index.add %load_row, %row_offset : index
+          %local_row = index.assume %local_row0 [range(%local_row0, 0, 63)] : index
+          %channel = index.add %channel_tile_base, %local_row : index
+          %valid_channel = index.cmp ult, %channel, %bounded_output_size : index
+          %weight_values = scf.if %valid_channel -> (vector<4xf16>) {
+            %channel_byte_index = index.mul %channel, %weight_row_bytes : index
+            %row_byte_base = index.cast %channel_byte_index : index to offset
+            %decoded = template.apply<@qwen38.dense.signed_weight_f16_vector4>(%weight_format, %weight_noalias, %row_byte_base, %quant_block, %quant_group, %load_packet) : (index, buffer, offset, index, index, index) -> (vector<4xf16>)
+            scf.yield %decoded : vector<4xf16>
+          } else {
+            scf.yield %c0_f16x4 : vector<4xf16>
+          }
+          vector.store %weight_values, %weight_stage_view[%local_row, %load_k] : vector<4xf16>, view<[%channel_tile_width]x40xf16>
+          %token = index.add %token_tile_base, %local_row : index
+          %valid_token = index.cmp ult, %token, %bounded_token_count : index
+          %activation_values = scf.if %valid_token -> (vector<4xf16>) {
+            %bounded_token, %input_token_count = index.assume %token, %bounded_token_count [lt(%token, %bounded_token_count)] : index, index
+            %input_k = index.add %k_origin, %load_k : index
+            %input_mask = vector.mask.range [%input_k to %bounded_input_size step %c1] : index -> vector<4xi1>
+            %loaded = vector.load.mask %input_view[%bounded_token, %input_k], %input_mask, %c0_f32x4 : view<[%bounded_token_count]x[%bounded_input_size]xf32>, vector<4xi1>, vector<4xf32>
+            %converted = vector.fptrunc %loaded : vector<4xf32> to vector<4xf16>
+            scf.yield %converted : vector<4xf16>
+          } else {
+            scf.yield %c0_f16x4 : vector<4xf16>
+          }
+          vector.store %activation_values, %activation_stage_physical_view[%local_row, %load_k] : vector<4xf16>, view<[%token_tile_width]x40xf16>
+        }
+      } else {
+        scf.for %weight_task = [%workitem to %weight_load_count step %workgroup_size] unroll {
+          %load_packet0 = index.rem %weight_task, %c8 : index
+          %load_packet = index.assume %load_packet0 [range(%load_packet0, 0, 7)] : index
+          %load_k = index.mul %load_packet, %c4 : index
+          %load_row0 = index.div %weight_task, %c8 : index
+          %load_row = index.assume %load_row0 [lt(%load_row0, %channel_tile_width)] : index
+          %channel = index.add %channel_tile_base, %load_row : index
+          %valid_channel = index.cmp ult, %channel, %bounded_output_size : index
+          %weight_values = scf.if %valid_channel -> (vector<4xf16>) {
+            %channel_byte_index = index.mul %channel, %weight_row_bytes : index
+            %row_byte_base = index.cast %channel_byte_index : index to offset
+            %decoded = template.apply<@qwen38.dense.signed_weight_f16_vector4>(%weight_format, %weight_noalias, %row_byte_base, %quant_block, %quant_group, %load_packet) : (index, buffer, offset, index, index, index) -> (vector<4xf16>)
+            scf.yield %decoded : vector<4xf16>
+          } else {
+            scf.yield %c0_f16x4 : vector<4xf16>
+          }
+          vector.store %weight_values, %weight_stage_view[%load_row, %load_k] : vector<4xf16>, view<[%channel_tile_width]x40xf16>
+        }
+        scf.for %activation_task = [%workitem to %activation_load_count step %workgroup_size] unroll {
+          %load_packet0 = index.rem %activation_task, %c8 : index
+          %load_packet = index.assume %load_packet0 [range(%load_packet0, 0, 7)] : index
+          %load_k = index.mul %load_packet, %c4 : index
+          %activation_row0 = index.div %activation_task, %c8 : index
+          %activation_row = index.assume %activation_row0 [range(%activation_row0, 0, 127)] : index
+          %token = index.add %token_tile_base, %activation_row : index
+          %valid_token = index.cmp ult, %token, %bounded_token_count : index
+          %activation_values = scf.if %valid_token -> (vector<4xf16>) {
+            %bounded_token, %input_token_count = index.assume %token, %bounded_token_count [lt(%token, %bounded_token_count)] : index, index
+            %input_k = index.add %k_origin, %load_k : index
+            %input_mask = vector.mask.range [%input_k to %bounded_input_size step %c1] : index -> vector<4xi1>
+            %loaded = vector.load.mask %input_view[%bounded_token, %input_k], %input_mask, %c0_f32x4 : view<[%bounded_token_count]x[%bounded_input_size]xf32>, vector<4xi1>, vector<4xf32>
+            %converted = vector.fptrunc %loaded : vector<4xf32> to vector<4xf16>
+            scf.yield %converted : vector<4xf16>
+          } else {
+            scf.yield %c0_f16x4 : vector<4xf16>
+          }
+          vector.store %activation_values, %activation_stage_physical_view[%activation_row, %load_k] : vector<4xf16>, view<[%token_tile_width]x40xf16>
+        }
+      }
+      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+      %next00, %next01, %next10, %next11 = scf.for %k_half = [%c0 to %c32 step %c16](%half_acc00 = %acc00 : vector<[%accumulator_size]xf32>, %half_acc01 = %acc01 : vector<[%accumulator_size]xf32>, %half_acc10 = %acc10 : vector<[%accumulator_size]xf32>, %half_acc11 = %acc11 : vector<[%accumulator_size]xf32>) -> (vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>) unroll {
+        %lhs0 = vector.fragment.load<lhs> %weight_stage_view[%subgroup_channel_add, %k_half] shape [%m, %k] : view<[%channel_tile_width]x40xf16> -> vector<[%operand_elements]xf16>
+        %rhs_token0 = index.add %subgroup_token_add, %c0 : index
+        %rhs_token1 = index.add %subgroup_token_add, %c16 : index
+        %rhs_token2 = index.add %subgroup_token_add, %c32 : index
+        %rhs_token3 = index.add %subgroup_token_add, %c48 : index
+        %rhs0 = vector.fragment.load<rhs> %activation_fragment_view[%k_half, %rhs_token0] shape [%k, %n] : view<32x[%token_tile_width]xf16, %activation_fragment_layout> -> vector<[%operand_elements]xf16>
+        %rhs1 = vector.fragment.load<rhs> %activation_fragment_view[%k_half, %rhs_token1] shape [%k, %n] : view<32x[%token_tile_width]xf16, %activation_fragment_layout> -> vector<[%operand_elements]xf16>
+        %rhs2 = vector.fragment.load<rhs> %activation_fragment_view[%k_half, %rhs_token2] shape [%k, %n] : view<32x[%token_tile_width]xf16, %activation_fragment_layout> -> vector<[%operand_elements]xf16>
+        %rhs3 = vector.fragment.load<rhs> %activation_fragment_view[%k_half, %rhs_token3] shape [%k, %n] : view<32x[%token_tile_width]xf16, %activation_fragment_layout> -> vector<[%operand_elements]xf16>
+        %half_next00 = vector.mma %lhs0, %rhs0, %half_acc00 : vector<[%operand_elements]xf16>, vector<[%operand_elements]xf16>, vector<[%accumulator_size]xf32>
+        %half_next01 = vector.mma %lhs0, %rhs1, %half_acc01 : vector<[%operand_elements]xf16>, vector<[%operand_elements]xf16>, vector<[%accumulator_size]xf32>
+        %half_next10 = vector.mma %lhs0, %rhs2, %half_acc10 : vector<[%operand_elements]xf16>, vector<[%operand_elements]xf16>, vector<[%accumulator_size]xf32>
+        %half_next11 = vector.mma %lhs0, %rhs3, %half_acc11 : vector<[%operand_elements]xf16>, vector<[%operand_elements]xf16>, vector<[%accumulator_size]xf32>
+        scf.yield %half_next00, %half_next01, %half_next10, %half_next11 : vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>
+      }
+      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+      scf.yield %next00, %next01, %next10, %next11 : vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>
+    }
+    scf.yield %block_result00, %block_result01, %block_result10, %block_result11 : vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>
+  }
+  // Transpose each [channel][token] fragment through its subgroup's slice.
+  // Lanes stripe the 64 vector4 output packets at the target's subgroup width.
+  %subgroup_token_base = index.add %token_tile_base, %subgroup_token_add : index
+  %subgroup_channel_base = index.add %channel_tile_base, %subgroup_channel_add : index
+  vector.fragment.store<result> %result00, %result_fragment_view[%c0, %c0] shape [%m, %n] : vector<[%accumulator_size]xf32>, view<16x16xf32, %result_fragment_layout>
+  kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)
+  scf.for %publish = [%lane to %c64 step %subgroup_size] unroll {
+    %publish_token0 = index.div %publish, %c4 : index
+    %publish_token = index.assume %publish_token0 [range(%publish_token0, 0, 15)] : index
+    %publish_packet = index.rem %publish, %c4 : index
+    %publish_channel_add = index.mul %publish_packet, %c4 : index
+    %local_token = index.add %publish_token, %c0 : index
+    %token = index.add %subgroup_token_base, %local_token : index
+    %channel = index.add %subgroup_channel_base, %publish_channel_add : index
+    %valid_token = index.cmp ult, %token, %bounded_token_count : index
+    %valid_channel = index.cmp ult, %channel, %bounded_output_size : index
+    %writes = scalar.andi %valid_token, %valid_channel : i1
+    scf.if %writes {
+      %bounded_token, %output_token_count = index.assume %token, %bounded_token_count [lt(%token, %bounded_token_count)] : index, index
+      %values = vector.load %result_physical_view[%publish_token, %publish_channel_add] : view<16x16xf32> -> vector<4xf32>
+      %mask = vector.mask.range [%channel to %bounded_output_size step %c1] : index -> vector<4xi1>
+      vector.store.mask %values, %output_view[%bounded_token, %channel], %mask : vector<4xf32>, view<[%bounded_token_count]x[%bounded_output_size]xf32>, vector<4xi1>
+    }
+  }
+  kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)
+  vector.fragment.store<result> %result01, %result_fragment_view[%c0, %c0] shape [%m, %n] : vector<[%accumulator_size]xf32>, view<16x16xf32, %result_fragment_layout>
+  kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)
+  scf.for %publish = [%lane to %c64 step %subgroup_size] unroll {
+    %publish_token0 = index.div %publish, %c4 : index
+    %publish_token = index.assume %publish_token0 [range(%publish_token0, 0, 15)] : index
+    %publish_packet = index.rem %publish, %c4 : index
+    %publish_channel_add = index.mul %publish_packet, %c4 : index
+    %local_token = index.add %publish_token, %c16 : index
+    %token = index.add %subgroup_token_base, %local_token : index
+    %channel = index.add %subgroup_channel_base, %publish_channel_add : index
+    %valid_token = index.cmp ult, %token, %bounded_token_count : index
+    %valid_channel = index.cmp ult, %channel, %bounded_output_size : index
+    %writes = scalar.andi %valid_token, %valid_channel : i1
+    scf.if %writes {
+      %bounded_token, %output_token_count = index.assume %token, %bounded_token_count [lt(%token, %bounded_token_count)] : index, index
+      %values = vector.load %result_physical_view[%publish_token, %publish_channel_add] : view<16x16xf32> -> vector<4xf32>
+      %mask = vector.mask.range [%channel to %bounded_output_size step %c1] : index -> vector<4xi1>
+      vector.store.mask %values, %output_view[%bounded_token, %channel], %mask : vector<4xf32>, view<[%bounded_token_count]x[%bounded_output_size]xf32>, vector<4xi1>
+    }
+  }
+  kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)
+  vector.fragment.store<result> %result10, %result_fragment_view[%c0, %c0] shape [%m, %n] : vector<[%accumulator_size]xf32>, view<16x16xf32, %result_fragment_layout>
+  kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)
+  scf.for %publish = [%lane to %c64 step %subgroup_size] unroll {
+    %publish_token0 = index.div %publish, %c4 : index
+    %publish_token = index.assume %publish_token0 [range(%publish_token0, 0, 15)] : index
+    %publish_packet = index.rem %publish, %c4 : index
+    %publish_channel_add = index.mul %publish_packet, %c4 : index
+    %local_token = index.add %publish_token, %c32 : index
+    %token = index.add %subgroup_token_base, %local_token : index
+    %channel = index.add %subgroup_channel_base, %publish_channel_add : index
+    %valid_token = index.cmp ult, %token, %bounded_token_count : index
+    %valid_channel = index.cmp ult, %channel, %bounded_output_size : index
+    %writes = scalar.andi %valid_token, %valid_channel : i1
+    scf.if %writes {
+      %bounded_token, %output_token_count = index.assume %token, %bounded_token_count [lt(%token, %bounded_token_count)] : index, index
+      %values = vector.load %result_physical_view[%publish_token, %publish_channel_add] : view<16x16xf32> -> vector<4xf32>
+      %mask = vector.mask.range [%channel to %bounded_output_size step %c1] : index -> vector<4xi1>
+      vector.store.mask %values, %output_view[%bounded_token, %channel], %mask : vector<4xf32>, view<[%bounded_token_count]x[%bounded_output_size]xf32>, vector<4xi1>
+    }
+  }
+  kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)
+  vector.fragment.store<result> %result11, %result_fragment_view[%c0, %c0] shape [%m, %n] : vector<[%accumulator_size]xf32>, view<16x16xf32, %result_fragment_layout>
+  kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)
+  scf.for %publish = [%lane to %c64 step %subgroup_size] unroll {
+    %publish_token0 = index.div %publish, %c4 : index
+    %publish_token = index.assume %publish_token0 [range(%publish_token0, 0, 15)] : index
+    %publish_packet = index.rem %publish, %c4 : index
+    %publish_channel_add = index.mul %publish_packet, %c4 : index
+    %local_token = index.add %publish_token, %c48 : index
+    %token = index.add %subgroup_token_base, %local_token : index
+    %channel = index.add %subgroup_channel_base, %publish_channel_add : index
+    %valid_token = index.cmp ult, %token, %bounded_token_count : index
+    %valid_channel = index.cmp ult, %channel, %bounded_output_size : index
+    %writes = scalar.andi %valid_token, %valid_channel : i1
+    scf.if %writes {
+      %bounded_token, %output_token_count = index.assume %token, %bounded_token_count [lt(%token, %bounded_token_count)] : index, index
+      %values = vector.load %result_physical_view[%publish_token, %publish_channel_add] : view<16x16xf32> -> vector<4xf32>
+      %mask = vector.mask.range [%channel to %bounded_output_size step %c1] : index -> vector<4xi1>
+      vector.store.mask %values, %output_view[%bounded_token, %channel], %mask : vector<4xf32>, view<[%bounded_token_count]x[%bounded_output_size]xf32>, vector<4xi1>
+    }
+  }
+  template.return
+}
+
+// Workload token counts may be zero so a command program can select exactly one
+// schedule without rerecording. token_count_data always carries the nonzero
+// logical token count used for body bounds.
+kernel.def export("qwen38_linear_q6k_f16_c64t64") @qwen38_linear_q6k_f16_c64t64(%token_count0: index, %input_size0: index, %output_size0: index) {
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c63 = index.constant 63 : index
+  %c64 = index.constant 64 : index
+  %subgroup_count = index.constant 4 : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.mul %subgroup_count, %subgroup_size : index
+  %padded_output_size = index.add %output_size, %c63 : index
+  %output_tiles = index.div %padded_output_size, %c64 : index
+  %padded_token_count = index.add %token_count, %c63 : index
+  %token_tiles = index.div %padded_token_count, %c64 : index
+  kernel.launch.config workgroups(%output_tiles, %token_tiles, %c1) workgroup_size(%workgroup_size, %c1, %c1) : index
+} launch(%token_count_data: buffer, %input_size0: index, %output_size0: index, %input: buffer, %weight: buffer, %output: buffer) {
+  %c0_offset = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c4 = index.constant 4 : index
+  %c6 = index.constant 6 : index
+  %c64 = index.constant 64 : index
+  %c210 = index.constant 210 : index
+  %subgroup_count = index.constant 4 : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.mul %subgroup_count, %subgroup_size : index
+  %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
+  %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
+  %token_count0 = index.cast %token_count_i32 : i32 to index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
+  %channel_tile = kernel.workgroup.id<x> : index
+  %token_tile = kernel.workgroup.id<y> : index
+  %workitem0 = kernel.workitem.id<x> : index
+  %workitem = index.assume %workitem0 [lt(%workitem0, %workgroup_size)] : index
+  %subgroup0 = kernel.subgroup.id : index
+  %subgroup = index.assume %subgroup0 [range(%subgroup0, 0, 3)] : index
+  %lane = kernel.subgroup.lane.id : index
+  template.apply<@qwen38.dense.signed_f16.body>(%c6, %c210, %token_count, %input_size, %output_size, %channel_tile, %token_tile, %c64, %c64, %c4, %workgroup_size, %c4, %workitem, %subgroup, %lane, %input, %weight, %output) : (index, index, index, index, index, index, index, index, index, index, index, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+kernel.def export("qwen38_linear_q6k_f16_c64t128") @qwen38_linear_q6k_f16_c64t128(%token_count0: index, %input_size0: index, %output_size0: index) {
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c63 = index.constant 63 : index
+  %c64 = index.constant 64 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %subgroup_count = index.constant 8 : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.mul %subgroup_count, %subgroup_size : index
+  %padded_output_size = index.add %output_size, %c63 : index
+  %output_tiles = index.div %padded_output_size, %c64 : index
+  %padded_token_count = index.add %token_count, %c127 : index
+  %token_tiles = index.div %padded_token_count, %c128 : index
+  kernel.launch.config workgroups(%output_tiles, %token_tiles, %c1) workgroup_size(%workgroup_size, %c1, %c1) : index
+} launch(%token_count_data: buffer, %input_size0: index, %output_size0: index, %input: buffer, %weight: buffer, %output: buffer) {
+  %c0_offset = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c6 = index.constant 6 : index
+  %c8 = index.constant 8 : index
+  %c128 = index.constant 128 : index
+  %c210 = index.constant 210 : index
+  %subgroup_count = index.constant 8 : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.mul %subgroup_count, %subgroup_size : index
+  %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
+  %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
+  %token_count0 = index.cast %token_count_i32 : i32 to index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
+  %channel_tile = kernel.workgroup.id<x> : index
+  %token_tile = kernel.workgroup.id<y> : index
+  %workitem0 = kernel.workitem.id<x> : index
+  %workitem = index.assume %workitem0 [lt(%workitem0, %workgroup_size)] : index
+  %subgroup0 = kernel.subgroup.id : index
+  %subgroup = index.assume %subgroup0 [range(%subgroup0, 0, 7)] : index
+  %lane = kernel.subgroup.lane.id : index
+  %c64 = index.constant 64 : index
+  %c4 = index.constant 4 : index
+  template.apply<@qwen38.dense.signed_f16.body>(%c6, %c210, %token_count, %input_size, %output_size, %channel_tile, %token_tile, %c64, %c128, %c4, %workgroup_size, %c8, %workitem, %subgroup, %lane, %input, %weight, %output) : (index, index, index, index, index, index, index, index, index, index, index, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+// Uses the same balanced token/channel ownership for canonical Q8_0 weights.
+// The F32 activation is rounded only when forming the F16 matrix operand and all
+// matrix accumulation remains F32.
+kernel.def export("qwen38_linear_q8_0_f16_c64t128") @qwen38_linear_q8_0_f16_c64t128(%token_count0: index, %input_size0: index, %output_size0: index) {
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c63 = index.constant 63 : index
+  %c64 = index.constant 64 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %subgroup_count = index.constant 8 : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.mul %subgroup_count, %subgroup_size : index
+  %padded_output_size = index.add %output_size, %c63 : index
+  %output_tiles = index.div %padded_output_size, %c64 : index
+  %padded_token_count = index.add %token_count, %c127 : index
+  %token_tiles = index.div %padded_token_count, %c128 : index
+  kernel.launch.config workgroups(%output_tiles, %token_tiles, %c1) workgroup_size(%workgroup_size, %c1, %c1) : index
+} launch(%token_count_data: buffer, %input_size0: index, %output_size0: index, %input: buffer, %weight: buffer, %output: buffer) {
+  %c0_offset = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c64 = index.constant 64 : index
+  %c128 = index.constant 128 : index
+  %c272 = index.constant 272 : index
+  %subgroup_count = index.constant 8 : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.mul %subgroup_count, %subgroup_size : index
+  %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
+  %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
+  %token_count0 = index.cast %token_count_i32 : i32 to index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
+  %channel_tile = kernel.workgroup.id<x> : index
+  %token_tile = kernel.workgroup.id<y> : index
+  %workitem0 = kernel.workitem.id<x> : index
+  %workitem = index.assume %workitem0 [lt(%workitem0, %workgroup_size)] : index
+  %subgroup0 = kernel.subgroup.id : index
+  %subgroup = index.assume %subgroup0 [range(%subgroup0, 0, 7)] : index
+  %lane = kernel.subgroup.lane.id : index
+  template.apply<@qwen38.dense.signed_f16.body>(%c8, %c272, %token_count, %input_size, %output_size, %channel_tile, %token_tile, %c64, %c128, %c4, %workgroup_size, %c8, %workitem, %subgroup, %lane, %input, %weight, %output) : (index, index, index, index, index, index, index, index, index, index, index, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+// Sixteen subgroups share a C128/T128 panel using the same contraction.
+// The wider panel changes reuse and subgroup ownership, not the operand or
+// accumulation precision.
+kernel.def export("qwen38_linear_q6k_f16_c128t128") @qwen38_linear_q6k_f16_c128t128(%token_count0: index, %input_size0: index, %output_size0: index) {
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %subgroup_count = index.constant 16 : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.mul %subgroup_count, %subgroup_size : index
+  %padded_output_size = index.add %output_size, %c127 : index
+  %output_tiles = index.div %padded_output_size, %c128 : index
+  %padded_token_count = index.add %token_count, %c127 : index
+  %token_tiles = index.div %padded_token_count, %c128 : index
+  kernel.launch.config workgroups(%output_tiles, %token_tiles, %c1) workgroup_size(%workgroup_size, %c1, %c1) : index
+} launch(%token_count_data: buffer, %input_size0: index, %output_size0: index, %input: buffer, %weight: buffer, %output: buffer) {
+  %c0_offset = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c6 = index.constant 6 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c128 = index.constant 128 : index
+  %c210 = index.constant 210 : index
+  %subgroup_count = index.constant 16 : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.mul %subgroup_count, %subgroup_size : index
+  %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
+  %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
+  %token_count0 = index.cast %token_count_i32 : i32 to index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
+  %channel_tile = kernel.workgroup.id<x> : index
+  %token_tile = kernel.workgroup.id<y> : index
+  %workitem0 = kernel.workitem.id<x> : index
+  %workitem = index.assume %workitem0 [lt(%workitem0, %workgroup_size)] : index
+  %subgroup0 = kernel.subgroup.id : index
+  %subgroup = index.assume %subgroup0 [range(%subgroup0, 0, 15)] : index
+  %lane = kernel.subgroup.lane.id : index
+  template.apply<@qwen38.dense.signed_f16.body>(%c6, %c210, %token_count, %input_size, %output_size, %channel_tile, %token_tile, %c128, %c128, %c8, %workgroup_size, %c16, %workitem, %subgroup, %lane, %input, %weight, %output) : (index, index, index, index, index, index, index, index, index, index, index, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+template.def<@qwen38.dense.q6k_f16.c64t32.epilogue> device @qwen38_dense_q6k_f16_c64t32_store(%accumulator_size: index, %epilogue: index, %token_count: index, %output_size: index, %token_origin0: index, %token_origin1: index, %channel_origin: index, %subgroup: index, %lane: index, %metadata_stage: buffer, %output: buffer, %result0: vector<[%accumulator_size]xf32>, %result1: vector<[%accumulator_size]xf32>) where [eq(%epilogue, 0)] {
+  %c0 = index.constant 0 : index
+  %c0_offset = index.constant 0 : offset
+  %m = index.constant 16 : index
+  %n = index.constant 16 : index
+  // Projection outputs come from 256-byte-aligned command allocations.
+  %output_aligned = buffer.assume.alignment %output {minimum_alignment = 16} : buffer
+  %output_view = buffer.view %output_aligned[%c0_offset] : buffer -> view<[%token_count]x[%output_size]xf32>
+  vector.fragment.store<result> %result0, %output_view[%token_origin0, %channel_origin] shape [%m, %n] : vector<[%accumulator_size]xf32>, view<[%token_count]x[%output_size]xf32>
+  vector.fragment.store<result> %result1, %output_view[%token_origin1, %channel_origin] shape [%m, %n] : vector<[%accumulator_size]xf32>, view<[%token_count]x[%output_size]xf32>
+  template.return
+}
+
+template.def<@qwen38.dense.q6k_f16.c64t32.epilogue> device @qwen38_dense_q6k_f16_c64t32_add_residual(%accumulator_size: index, %epilogue: index, %token_count: index, %output_size: index, %token_origin0: index, %token_origin1: index, %channel_origin: index, %subgroup: index, %lane: index, %metadata_stage: buffer, %output: buffer, %result0: vector<[%accumulator_size]xf32>, %result1: vector<[%accumulator_size]xf32>) where [eq(%epilogue, 1)] {
+  %c0 = index.constant 0 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c16 = index.constant 16 : index
+  %c64 = index.constant 64 : index
+  %subgroup_size = target.subgroup.size : index
+  %c0_offset = index.constant 0 : offset
+  %subgroup_result_stage_bytes = index.constant 1024 : offset
+  %m = index.constant 16 : index
+  %n = index.constant 16 : index
+  %output_view = buffer.view %output[%c0_offset] : buffer -> view<[%token_count]x[%output_size]xf32>
+  // The contraction no longer needs its metadata slab. Reuse one private
+  // 16x16 F32 slice per subgroup to expose the fragment's logical rows and
+  // distribute four-channel packets across the selected subgroup width.
+  %result_stage_offset = index.scale %subgroup, %subgroup_result_stage_bytes : index, offset -> offset
+  %result_fragment_layout = encoding.layout.strided [%c16, 1] : encoding<layout>
+  %result_fragment_view = buffer.view %metadata_stage[%result_stage_offset] : buffer -> view<16x16xf32, %result_fragment_layout>
+  %result_physical_view = buffer.view %metadata_stage[%result_stage_offset] : buffer -> view<16x16xf32>
+
+  vector.fragment.store<result> %result0, %result_fragment_view[%c0, %c0] shape [%m, %n] : vector<[%accumulator_size]xf32>, view<16x16xf32, %result_fragment_layout>
+  kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)
+  scf.for %publish_task = [%lane to %c64 step %subgroup_size] unroll {
+    %publish_token_lane0 = index.div %publish_task, %c4 : index
+    %publish_token = index.assume %publish_token_lane0 [range(%publish_token_lane0, 0, 15)] : index
+    %publish_packet0 = index.rem %publish_task, %c4 : index
+    %publish_packet = index.assume %publish_packet0 [range(%publish_packet0, 0, 3)] : index
+    %publish_channel_add = index.mul %publish_packet, %c4 : index
+    %publish_channel0 = index.add %channel_origin, %publish_channel_add : index
+    %last_channel_packet_start = index.sub %output_size, %c3 : index
+    %publish_channel = index.assume %publish_channel0 [ge(%publish_channel0, 0), lt(%publish_channel0, %last_channel_packet_start)] : index
+    %publish_token00 = index.add %token_origin0, %publish_token : index
+    %publish_token0 = index.assume %publish_token00 [ge(%publish_token00, 0), lt(%publish_token00, %token_count)] : index
+    %values0 = vector.load %result_physical_view[%publish_token, %publish_channel_add] : view<16x16xf32> -> vector<4xf32>
+    %residual0 = vector.load %output_view[%publish_token0, %publish_channel] : view<[%token_count]x[%output_size]xf32> -> vector<4xf32>
+    %sum0 = vector.addf<nnan|ninf|nsz> %residual0, %values0 : vector<4xf32>
+    vector.store %sum0, %output_view[%publish_token0, %publish_channel] : vector<4xf32>, view<[%token_count]x[%output_size]xf32>
+  }
+  kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)
+
+  vector.fragment.store<result> %result1, %result_fragment_view[%c0, %c0] shape [%m, %n] : vector<[%accumulator_size]xf32>, view<16x16xf32, %result_fragment_layout>
+  kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)
+  scf.for %publish_task = [%lane to %c64 step %subgroup_size] unroll {
+    %publish_token_lane0 = index.div %publish_task, %c4 : index
+    %publish_token = index.assume %publish_token_lane0 [range(%publish_token_lane0, 0, 15)] : index
+    %publish_packet0 = index.rem %publish_task, %c4 : index
+    %publish_packet = index.assume %publish_packet0 [range(%publish_packet0, 0, 3)] : index
+    %publish_channel_add = index.mul %publish_packet, %c4 : index
+    %publish_channel0 = index.add %channel_origin, %publish_channel_add : index
+    %last_channel_packet_start = index.sub %output_size, %c3 : index
+    %publish_channel = index.assume %publish_channel0 [ge(%publish_channel0, 0), lt(%publish_channel0, %last_channel_packet_start)] : index
+    %publish_token10 = index.add %token_origin1, %publish_token : index
+    %publish_token1 = index.assume %publish_token10 [ge(%publish_token10, 0), lt(%publish_token10, %token_count)] : index
+    %values1 = vector.load %result_physical_view[%publish_token, %publish_channel_add] : view<16x16xf32> -> vector<4xf32>
+    %residual1 = vector.load %output_view[%publish_token1, %publish_channel] : view<[%token_count]x[%output_size]xf32> -> vector<4xf32>
+    %sum1 = vector.addf<nnan|ninf|nsz> %residual1, %values1 : vector<4xf32>
+    vector.store %sum1, %output_view[%publish_token1, %publish_channel] : vector<4xf32>, view<[%token_count]x[%output_size]xf32>
+  }
+  template.return
+}
+
+// Assigns one 16-channel by 32-token tile to each of four subgroups. They
+// share the activation tile while retaining independent F32 accumulators.
+template.def<@qwen38.dense.q6k_f16.c64t32.body> device @qwen38_dense_q6k_f16_c64t32_body(%subgroup_size: index, %epilogue: index, %token_count_data: buffer, %input_size0: index, %output_size0: index, %input: buffer, %weight: buffer, %output: buffer) where [range(%subgroup_size, 32, 64), multiple_of(%subgroup_size, 32)] {
+  %operand_elements = template.apply<@tensor.matrix.f16_16x16x16.operand_elements>() : () -> (index)
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c15 = index.constant 15 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c40 = index.constant 40 : index
+  %c64 = index.constant 64 : index
+  %c128 = index.constant 128 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %workgroup_size = index.mul %c4, %subgroup_size : index
+  %c0_offset = index.constant 0 : offset
+  %weight_block_byte_count = index.constant 210 : index
+  %weight_stage_bytes = index.constant 5120 : offset
+  %activation_stage_bytes = index.constant 2560 : offset
+  %metadata_stage_bytes = index.constant 4096 : offset
+  %accumulator_size = index.div %c256, %subgroup_size : index
+  %zero_accumulator = vector.splatf 0.0 : vector<[%accumulator_size]xf32>
+  %m = index.constant 16 : index
+  %n = index.constant 16 : index
+  %k = index.constant 16 : index
+  // The shared matrix body operates on the padded dispatch, not active spans.
+  %token_count = index.constant 32 : index
+  %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %output_size = index.assume %output_size0 [range(%output_size0, 64, 32768), multiple_of(%output_size0, 64)] : index
+  %last_input_pair_start = index.sub %input_size, %c1 : index
+  %quant_block_count = index.div %input_size, %c256 : index
+  %weight_row_bytes = index.mul %quant_block_count, %weight_block_byte_count : index
+  %channel_tile = kernel.workgroup.id<x> : index
+  %token_tile = kernel.workgroup.id<y> : index
+  %workitem0 = kernel.workitem.id<x> : index
+  %workitem = index.assume %workitem0 [range(%workitem0, 0, 255)] : index
+  %subgroup0 = kernel.subgroup.id : index
+  %subgroup = index.assume %subgroup0 [range(%subgroup0, 0, 3)] : index
+  %lane = kernel.subgroup.lane.id : index
+  %channel_tile_base = index.mul %channel_tile, %c64 : index
+  %subgroup_channel_add = index.mul %subgroup, %c16 : index
+  %subgroup_channel_base = index.add %channel_tile_base, %subgroup_channel_add : index
+  %token_tile_base = index.mul %token_tile, %c32 : index
+  %input_noalias, %weight_noalias, %output_noalias = buffer.assume.noalias %input, %weight, %output : buffer, buffer, buffer
+  %input_view = buffer.view %input_noalias[%c0_offset] : buffer -> view<[%token_count]x[%input_size]xf32>
+  %weight_stage = buffer.alloca<workgroup> align(16) %weight_stage_bytes : buffer
+  %activation_stage = buffer.alloca<workgroup> align(16) %activation_stage_bytes : buffer
+  %metadata_stage = buffer.alloca<workgroup> align(16) %metadata_stage_bytes : buffer
+  %weight_stage_view = buffer.view %weight_stage[%c0_offset] : buffer -> view<64x40xf16>
+  %activation_stage_physical_view = buffer.view %activation_stage[%c0_offset] : buffer -> view<32x40xf16>
+  %metadata_stage_view = buffer.view %metadata_stage[%c0_offset] : buffer -> view<64x8x2xf32>
+  %weight_fragment_layout = encoding.layout.strided [1, %c40] : encoding<layout>
+  %weight_fragment_view = buffer.view %weight_stage[%c0_offset] : buffer -> view<32x64xf16, %weight_fragment_layout>
+  %activation_fragment_layout = encoding.layout.strided [%c40, 1] : encoding<layout>
+  %activation_fragment_view = buffer.view %activation_stage[%c0_offset] : buffer -> view<32x32xf16, %activation_fragment_layout>
+  %init0 = vector.fragment<init> %zero_accumulator shape [%m, %n] : vector<[%accumulator_size]xf32>
+  %init1 = vector.fragment<init> %zero_accumulator shape [%m, %n] : vector<[%accumulator_size]xf32>
+  %result0, %result1 = scf.for %quant_block = [%c0 to %quant_block_count step %c1](%block_acc0 = %init0 : vector<[%accumulator_size]xf32>, %block_acc1 = %init1 : vector<[%accumulator_size]xf32>) -> (vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>) {
+    scf.for %metadata_task = [%workitem to %c512 step %workgroup_size] unroll {
+      %metadata_group0 = index.rem %metadata_task, %c8 : index
+      %metadata_group = index.assume %metadata_group0 [range(%metadata_group0, 0, 7)] : index
+      %metadata_row0 = index.div %metadata_task, %c8 : index
+      %metadata_row = index.assume %metadata_row0 [range(%metadata_row0, 0, 63)] : index
+      %metadata_channel = index.add %channel_tile_base, %metadata_row : index
+      %metadata_channel_byte_index = index.mul %metadata_channel, %weight_row_bytes : index
+      %metadata_row_byte_base = index.cast %metadata_channel_byte_index : index to offset
+      %metadata_pair = func.call @qwen38_q6k_c64_scale_pair(%weight_noalias, %metadata_row_byte_base, %quant_block, %metadata_group) : (buffer, offset, index, index) -> (vector<2xf32>)
+      vector.store %metadata_pair, %metadata_stage_view[%metadata_row, %metadata_group, %c0] : vector<2xf32>, view<64x8x2xf32>
+    }
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    %block_result0, %block_result1 = scf.for %quant_group = [%c0 to %c8 step %c1](%acc0 = %block_acc0 : vector<[%accumulator_size]xf32>, %acc1 = %block_acc1 : vector<[%accumulator_size]xf32>) -> (vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>) {
+      %block_k_base = index.mul %quant_block, %c256 : index
+      %group_k_add = index.mul %quant_group, %c32 : index
+      %k_origin = index.add %block_k_base, %group_k_add : index
+      scf.for %weight_task = [%lane to %c64 step %subgroup_size] unroll {
+        %load_packet0 = index.rem %weight_task, %c4 : index
+        %load_packet = index.assume %load_packet0 [range(%load_packet0, 0, 3)] : index
+        %load_k = index.mul %load_packet, %c8 : index
+        %load_row0 = index.div %weight_task, %c4 : index
+        %load_row = index.assume %load_row0 [range(%load_row0, 0, 15)] : index
+        %channel = index.add %subgroup_channel_base, %load_row : index
+        %channel_byte_index = index.mul %channel, %weight_row_bytes : index
+        %row_byte_base = index.cast %channel_byte_index : index to offset
+        %stage_row = index.add %subgroup_channel_add, %load_row : index
+        %packet_half = index.div %load_packet, %c2 : index
+        %combined_scale = view.load %metadata_stage_view[%stage_row, %quant_group, %packet_half] : view<64x8x2xf32> -> f32
+        %weight_values = func.call @qwen38_q6k_c64_f16_vector8_prescaled(%weight_noalias, %row_byte_base, %quant_block, %quant_group, %load_packet, %combined_scale) : (buffer, offset, index, index, index, f32) -> (vector<8xf16>)
+        vector.store %weight_values, %weight_stage_view[%stage_row, %load_k] : vector<8xf16>, view<64x40xf16>
+      }
+      scf.for %activation_task = [%workitem to %c512 step %workgroup_size] unroll {
+        %activation_pair0 = index.rem %activation_task, %c16 : index
+        %activation_pair = index.assume %activation_pair0 [range(%activation_pair0, 0, 15)] : index
+        %activation_k = index.mul %activation_pair, %c2 : index
+        %activation_row0 = index.div %activation_task, %c16 : index
+        %activation_row = index.assume %activation_row0 [range(%activation_row0, 0, 31)] : index
+        %token0 = index.add %token_tile_base, %activation_row : index
+        %token, %input_token_count = index.assume %token0, %token_count [range(%token0, 0, 31), lt(%token0, %token_count)] : index, index
+        %input_k0 = index.add %k_origin, %activation_k : index
+        %input_k = index.assume %input_k0 [range(%input_k0, 0, 32766), multiple_of(%input_k0, 2), lt(%input_k0, %last_input_pair_start)] : index
+        %loaded = vector.load %input_view[%token, %input_k] : view<[%token_count]x[%input_size]xf32> -> vector<2xf32>
+        %activation_values = vector.fptrunc %loaded : vector<2xf32> to vector<2xf16>
+        vector.store %activation_values, %activation_stage_physical_view[%activation_row, %activation_k] : vector<2xf16>, view<32x40xf16>
+      }
+      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+      %next0, %next1 = scf.for %k_half = [%c0 to %c32 step %c16](%half_acc0 = %acc0 : vector<[%accumulator_size]xf32>, %half_acc1 = %acc1 : vector<[%accumulator_size]xf32>) -> (vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>) unroll {
+        %lhs0 = vector.fragment.load<lhs> %activation_fragment_view[%c0, %k_half] shape [%m, %k] : view<32x32xf16, %activation_fragment_layout> -> vector<[%operand_elements]xf16>
+        %lhs1 = vector.fragment.load<lhs> %activation_fragment_view[%c16, %k_half] shape [%m, %k] : view<32x32xf16, %activation_fragment_layout> -> vector<[%operand_elements]xf16>
+        %rhs = vector.fragment.load<rhs> %weight_fragment_view[%k_half, %subgroup_channel_add] shape [%k, %n] : view<32x64xf16, %weight_fragment_layout> -> vector<[%operand_elements]xf16>
+        %half_next0 = vector.mma %lhs0, %rhs, %half_acc0 : vector<[%operand_elements]xf16>, vector<[%operand_elements]xf16>, vector<[%accumulator_size]xf32>
+        %half_next1 = vector.mma %lhs1, %rhs, %half_acc1 : vector<[%operand_elements]xf16>, vector<[%operand_elements]xf16>, vector<[%accumulator_size]xf32>
+        scf.yield %half_next0, %half_next1 : vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>
+      }
+      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+      scf.yield %next0, %next1 : vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>
+    }
+    scf.yield %block_result0, %block_result1 : vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>
+  }
+  %last_token_start = index.sub %token_count, %c15 : index
+  %token_origin00 = index.add %token_tile_base, %c0 : index
+  %token_origin0 = index.assume %token_origin00 [ge(%token_origin00, 0), lt(%token_origin00, %last_token_start)] : index
+  %token_origin10 = index.add %token_tile_base, %c16 : index
+  %token_origin1 = index.assume %token_origin10 [ge(%token_origin10, 0), lt(%token_origin10, %last_token_start)] : index
+  %last_channel_start = index.sub %output_size, %c15 : index
+  %channel_origin0 = index.add %subgroup_channel_base, %c0 : index
+  %channel_origin = index.assume %channel_origin0 [ge(%channel_origin0, 0), lt(%channel_origin0, %last_channel_start)] : index
+  template.apply<@qwen38.dense.q6k_f16.c64t32.epilogue>(%accumulator_size, %epilogue, %token_count, %output_size, %token_origin0, %token_origin1, %channel_origin, %subgroup, %lane, %metadata_stage, %output_noalias, %result0, %result1) : (index, index, index, index, index, index, index, index, index, buffer, buffer, vector<[%accumulator_size]xf32>, vector<[%accumulator_size]xf32>)
+  template.return
+}
+
+kernel.def export("qwen38_linear_q6k_f16_c64t32_f32acc") @qwen38_linear_q6k_f16_c64t32_f32acc(%token_count0: index, %input_size0: index, %output_size0: index) {
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 32), multiple_of(%token_count0, 32)] : index
+  %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %output_size = index.assume %output_size0 [range(%output_size0, 64, 32768), multiple_of(%output_size0, 64)] : index
+  %c1 = index.constant 1 : index
+  %c32 = index.constant 32 : index
+  %c64 = index.constant 64 : index
+  %c4 = index.constant 4 : index
+  %width = target.subgroup.size : index
+  %threads = index.mul %c4, %width : index
+  %output_tiles = index.div %output_size, %c64 : index
+  %token_tiles = index.div %token_count, %c32 : index
+  kernel.launch.config workgroups(%output_tiles, %token_tiles, %c1) workgroup_size(%threads, %c1, %c1) : index
+} launch(%token_count_data: buffer, %input_size: index, %output_size: index, %input: buffer, %weight: buffer, %output: buffer) {
+  %epilogue = index.constant 0 : index
+  %subgroup_size = target.subgroup.size : index
+  template.apply<@qwen38.dense.q6k_f16.c64t32.body>(%subgroup_size, %epilogue, %token_count_data, %input_size, %output_size, %input, %weight, %output) : (index, index, buffer, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+// Exact PP32 attention-query specialization used to inspect the production
+// command-program kernel after its workload scalars have been folded away.
+kernel.def export("qwen38_linear_q6k_f16_c64t32_f32acc_query_pp32_report") @qwen38_linear_q6k_f16_c64t32_f32acc_query_pp32_report() {
+  %c1 = index.constant 1 : index
+  %c192 = index.constant 192 : index
+  %c4 = index.constant 4 : index
+  %width = target.subgroup.size : index
+  %threads = index.mul %c4, %width : index
+  kernel.launch.config workgroups(%c192, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
+} launch(%token_count_data: buffer, %input: buffer, %weight: buffer, %output: buffer) {
+  %epilogue = index.constant 0 : index
+  %input_size = index.constant 5120 : index
+  %output_size = index.constant 12288 : index
+  %subgroup_size = target.subgroup.size : index
+  template.apply<@qwen38.dense.q6k_f16.c64t32.body>(%subgroup_size, %epilogue, %token_count_data, %input_size, %output_size, %input, %weight, %output) : (index, index, buffer, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+kernel.def export("qwen38_linear_q6k_f16_c64t32_f32acc_residual") @qwen38_linear_q6k_f16_c64t32_f32acc_residual(%token_count0: index, %input_size0: index, %output_size0: index) {
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 32), multiple_of(%token_count0, 32)] : index
+  %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
+  %output_size = index.assume %output_size0 [range(%output_size0, 5120, 5120)] : index
+  %c1 = index.constant 1 : index
+  %c32 = index.constant 32 : index
+  %c64 = index.constant 64 : index
+  %c4 = index.constant 4 : index
+  %width = target.subgroup.size : index
+  %threads = index.mul %c4, %width : index
+  %output_tiles = index.div %output_size, %c64 : index
+  %token_tiles = index.div %token_count, %c32 : index
+  kernel.launch.config workgroups(%output_tiles, %token_tiles, %c1) workgroup_size(%threads, %c1, %c1) : index
+} launch(%token_count_data: buffer, %input_size: index, %output_size: index, %input: buffer, %weight: buffer, %residual: buffer) {
+  %epilogue = index.constant 1 : index
+  %subgroup_size = target.subgroup.size : index
+  template.apply<@qwen38.dense.q6k_f16.c64t32.body>(%subgroup_size, %epilogue, %token_count_data, %input_size, %output_size, %input, %weight, %residual) : (index, index, buffer, index, index, buffer, buffer, buffer)
+  kernel.return
+}

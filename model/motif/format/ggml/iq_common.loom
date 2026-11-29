@@ -21,19 +21,25 @@ func.def public inline @ggml_iq_ksigns(%s7_in: i32) -> (i32) {
   func.return %s8 : i32
 }
 
+func.def public inline @ggml_iq_apply_signs8(%vals: vector<8xi8>, %s_i32: i32) -> (vector<8xi8>) {
+  %s_i8 = scalar.trunci %s_i32 : i32 to i8
+  %sb = vector.splat %s_i8 : vector<8xi8>
+  %lshifts = vector.constanti [7, 6, 5, 4, 3, 2, 1, 0] : vector<8xi8>
+  %c7 = vector.splati 7 : vector<8xi8>
+  %top = vector.shli %sb, %lshifts : vector<8xi8>
+  %mask = vector.shrsi %top, %c7 : vector<8xi8>
+  %xored = vector.xori %vals, %mask : vector<8xi8>
+  %signed = vector.subi %xored, %mask : vector<8xi8>
+  func.return %signed : vector<8xi8>
+}
+
 // Apply two 8-bit sign masks (bit j == 1 => negate lane j) to 16 unsigned I8
 // grid magnitudes (max magnitude 62, so negation never overflows signed I8).
 func.def public inline @ggml_iq_apply_signs16(%vals: vector<16xi8>, %s0_i32: i32, %s1_i32: i32) -> (vector<16xi8>) {
-  %s0_i8 = scalar.trunci %s0_i32 : i32 to i8
-  %s1_i8 = scalar.trunci %s1_i32 : i32 to i8
-  %s0_v = vector.splat %s0_i8 : vector<8xi8>
-  %s1_v = vector.splat %s1_i8 : vector<8xi8>
-  %sb = vector.concat<0> %s0_v, %s1_v : vector<8xi8>, vector<8xi8> -> vector<16xi8>
-  %bit_masks = vector.constanti [1, 2, 4, 8, 16, 32, 64, -128, 1, 2, 4, 8, 16, 32, 64, -128] : vector<16xi8>
-  %zero = vector.splati 0 : vector<16xi8>
-  %masked = vector.andi %sb, %bit_masks : vector<16xi8>
-  %is_neg = vector.cmpi ne, %masked, %zero : vector<16xi8> -> vector<16xi1>
-  %neg_vals = vector.subi %zero, %vals : vector<16xi8>
-  %signed = vector.select %is_neg, %neg_vals, %vals : vector<16xi8>
+  %v0 = vector.slice %vals[0] : vector<16xi8> -> vector<8xi8>
+  %v1 = vector.slice %vals[8] : vector<16xi8> -> vector<8xi8>
+  %r0 = func.call @ggml_iq_apply_signs8(%v0, %s0_i32) : (vector<8xi8>, i32) -> (vector<8xi8>)
+  %r1 = func.call @ggml_iq_apply_signs8(%v1, %s1_i32) : (vector<8xi8>, i32) -> (vector<8xi8>)
+  %signed = vector.concat<0> %r0, %r1 : vector<8xi8>, vector<8xi8> -> vector<16xi8>
   func.return %signed : vector<16xi8>
 }

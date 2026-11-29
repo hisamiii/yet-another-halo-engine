@@ -301,7 +301,7 @@ def emit_npu_gemm_module(
         e("")
 
         e(
-            f"func.def inline @{pfx}_emit_swiglu_strip("
+            f"func.def @{pfx}_emit_swiglu_strip("
             f"%c_bf16: view<{c_total_bf16}xbf16>, %m_base: index, %dst_i32: view<{out_chunk_i32}xi32>) {{"
         )
         e("  %half_b = vector.splatf 0.5 : vector<64xbf16>")
@@ -474,16 +474,22 @@ def emit_npu_gemm_module(
 
     def emit_worker(fn_name: str, is_owner: bool) -> None:
         if mode == "swiglu":
-            out_ch_ty = f"channel<{to}>"
-            extra = f", %o_nbr_ch: channel<{to}>, %o_dram: buffer, %h_even_base: offset" if is_owner else ""
+            out_sig = f"%out_ch0: channel<{to}>, %out_ch1: channel<{to}>"
+            extra = (
+                f", %o_nbr_ch0: channel<{to}>, %o_nbr_ch1: channel<{to}>, "
+                f"%o_dram: buffer, %h_even_base: offset"
+                if is_owner
+                else ""
+            )
         else:
             out_ch_ty = f"channel<{tc_own}>" if is_owner else f"channel<{to}>"
+            out_sig = f"%out_ch: {out_ch_ty}"
             extra = f", %o_nbr_ch: channel<{to}>, %o_dram: buffer, %o_own_base: offset, %o_nbr_base: offset" if is_owner else ""
 
         e(
             f"func.def inline @{fn_name}(%a_own_ch: channel<{ta}>, %a_own_buf: buffer, %a_nbr_buf: buffer, "
             f"%w_ch: channel<{tw}>, %w_buf: buffer, %ns_tx: channel<tile<1xi32>>, %ns_rx: channel<tile<1xi32>>, "
-            f"%ns_par: index, %c_buf: buffer, %out_ch: {out_ch_ty}{extra}) {{"
+            f"%ns_par: index, %c_buf: buffer, {out_sig}{extra}) {{"
         )
         e("  %orig = index.constant 0 : offset")
         e("  %c0 = index.constant 0 : index")
@@ -497,12 +503,9 @@ def emit_npu_gemm_module(
         if n_kc > 1:
             e(f"  %n_kc = index.constant {n_kc} : index")
         if mode == "swiglu":
-            e(f"  %n_mp_c = index.constant {n_mp} : index")
-            e(f"  %c_st_bf = index.constant {c_strip_bf16} : index")
             if is_owner:
                 e(f"  %h_pan_b = index.constant {32 * out_chunk_bytes} : offset")
                 e(f"  %h_odd_d = index.constant {n_panels * 32 * out_chunk_bytes} : offset")
-                e(f"  %h_as_b = index.constant {8 * out_chunk_bytes} : offset")
                 e(f"  %h_nbr_d = index.constant {out_chunk_bytes} : offset")
             e(f"  %c_bf16 = buffer.view %c_buf[%orig] : buffer -> view<{c_total_bf16}xbf16>")
         else:
@@ -586,38 +589,51 @@ def emit_npu_gemm_module(
                 e("    %po = index.scale %pan, %h_pan_b : index, offset -> offset")
                 e("    %p_even = index.add %h_even_base, %po : offset")
                 e("    %p_odd = index.add %p_even, %h_odd_d : offset")
-            e("    scf.for %mp = [%c0 to %n_mp_c step %c1] {")
-            e("      %mb = index.mul %mp, %c_st_bf : index")
-            e(f"      %ow, %ov = channel.reserve %out_ch : channel<{to}> -> (write<{to}>, view<{out_chunk_i32}xi32>)")
-            e(f"      func.call @{pfx}_emit_swiglu_strip(%c_bf16, %mb, %ov) : (view<{c_total_bf16}xbf16>, index, view<{out_chunk_i32}xi32>)")
-            e(f"      channel.publish %ow : write<{to}>")
-            if is_owner:
-                e("      %as_o = index.div %mp, %c2 : index")
-                e("      %par_o = index.rem %mp, %c2 : index")
-                e("      %is_odd = index.cmp eq, %par_o, %c1 : index")
-                e("      %p_par = scf.select %is_odd, %p_odd, %p_even : offset")
-                e("      %ao = index.scale %as_o, %h_as_b : index, offset -> offset")
-                e("      %oo = index.add %p_par, %ao : offset")
-                e("      %no = index.add %oo, %h_nbr_d : offset")
-                e(f"      %rd0, %s0 = channel.acquire %out_ch : channel<{to}> -> (read<{to}>, view<{out_chunk_i32}xi32>)")
-                e(f"      %rd1, %s1 = channel.acquire %o_nbr_ch : channel<{to}> -> (read<{to}>, view<{out_chunk_i32}xi32>)")
-                e(f"      %d0 = buffer.view %o_dram[%oo] : buffer -> view<{out_chunk_i32}xi32>")
-                e(f"      %d1 = buffer.view %o_dram[%no] : buffer -> view<{out_chunk_i32}xi32>")
-                e(
-                    f"      %cp0 = kernel.async.copy %s0 to %d0 {{cache_scope = workgroup, "
-                    f"cache_temporal = regular, direction = workgroup_to_global}} : "
-                    f"view<{out_chunk_i32}xi32> to view<{out_chunk_i32}xi32> -> kernel.async.token"
-                )
-                e(
-                    f"      %cp1 = kernel.async.copy %s1 to %d1 {{cache_scope = workgroup, "
-                    f"cache_temporal = regular, direction = workgroup_to_global}} : "
-                    f"view<{out_chunk_i32}xi32> to view<{out_chunk_i32}xi32> -> kernel.async.token"
-                )
-                e("      %g0 = kernel.async.group %cp0, %cp1 : kernel.async.token, kernel.async.token -> kernel.async.group")
-                e("      kernel.async.wait %g0 {newer_groups = 0} : kernel.async.group")
-                e(f"      channel.release %rd0 : read<{to}>")
-                e(f"      channel.release %rd1 : read<{to}>")
-            e("    }")
+                # Unrolled 8-strip ping-pong egress over two disjoint 576 B channels
+                # (oc0 for even strips, oc1 for odd strips) so compute(mp+1) overlaps DMA(mp).
+                for mp in range(n_mp):
+                    ch_o = "%out_ch0" if (mp % 2 == 0) else "%out_ch1"
+                    ch_n = "%o_nbr_ch0" if (mp % 2 == 0) else "%o_nbr_ch1"
+                    e(f"    %mb_{mp} = index.constant {mp * c_strip_bf16} : index")
+                    e(f"    %ow_{mp}, %ov_{mp} = channel.reserve {ch_o} : channel<{to}> -> (write<{to}>, view<{out_chunk_i32}xi32>)")
+                    e(f"    func.call @{pfx}_emit_swiglu_strip(%c_bf16, %mb_{mp}, %ov_{mp}) : (view<{c_total_bf16}xbf16>, index, view<{out_chunk_i32}xi32>)")
+                    e(f"    channel.publish %ow_{mp} : write<{to}>")
+                    if mp > 0:
+                        pm = mp - 1
+                        e(f"    kernel.async.wait %g_{pm} {{newer_groups = 0}} : kernel.async.group")
+                        e(f"    channel.release %rd0_{pm} : read<{to}>")
+                        e(f"    channel.release %rd1_{pm} : read<{to}>")
+                    as_o = mp // 2
+                    p_par = "%p_odd" if (mp % 2 == 1) else "%p_even"
+                    e(f"    %ao_{mp} = index.constant {as_o * 8 * out_chunk_bytes} : offset")
+                    e(f"    %oo_{mp} = index.add {p_par}, %ao_{mp} : offset")
+                    e(f"    %no_{mp} = index.add %oo_{mp}, %h_nbr_d : offset")
+                    e(f"    %rd0_{mp}, %s0_{mp} = channel.acquire {ch_o} : channel<{to}> -> (read<{to}>, view<{out_chunk_i32}xi32>)")
+                    e(f"    %rd1_{mp}, %s1_{mp} = channel.acquire {ch_n} : channel<{to}> -> (read<{to}>, view<{out_chunk_i32}xi32>)")
+                    e(f"    %d0_{mp} = buffer.view %o_dram[%oo_{mp}] : buffer -> view<{out_chunk_i32}xi32>")
+                    e(f"    %d1_{mp} = buffer.view %o_dram[%no_{mp}] : buffer -> view<{out_chunk_i32}xi32>")
+                    e(
+                        f"    %cp0_{mp} = kernel.async.copy %s0_{mp} to %d0_{mp} {{cache_scope = workgroup, "
+                        f"cache_temporal = regular, direction = workgroup_to_global}} : "
+                        f"view<{out_chunk_i32}xi32> to view<{out_chunk_i32}xi32> -> kernel.async.token"
+                    )
+                    e(
+                        f"    %cp1_{mp} = kernel.async.copy %s1_{mp} to %d1_{mp} {{cache_scope = workgroup, "
+                        f"cache_temporal = regular, direction = workgroup_to_global}} : "
+                        f"view<{out_chunk_i32}xi32> to view<{out_chunk_i32}xi32> -> kernel.async.token"
+                    )
+                    e(f"    %g_{mp} = kernel.async.group %cp0_{mp}, %cp1_{mp} : kernel.async.token, kernel.async.token -> kernel.async.group")
+                last_mp = n_mp - 1
+                e(f"    kernel.async.wait %g_{last_mp} {{newer_groups = 0}} : kernel.async.group")
+                e(f"    channel.release %rd0_{last_mp} : read<{to}>")
+                e(f"    channel.release %rd1_{last_mp} : read<{to}>")
+            else:
+                for mp in range(n_mp):
+                    ch_o = "%out_ch0" if (mp % 2 == 0) else "%out_ch1"
+                    e(f"    %mb_{mp} = index.constant {mp * c_strip_bf16} : index")
+                    e(f"    %ow_{mp}, %ov_{mp} = channel.reserve {ch_o} : channel<{to}> -> (write<{to}>, view<{out_chunk_i32}xi32>)")
+                    e(f"    func.call @{pfx}_emit_swiglu_strip(%c_bf16, %mb_{mp}, %ov_{mp}) : (view<{c_total_bf16}xbf16>, index, view<{out_chunk_i32}xi32>)")
+                    e(f"    channel.publish %ow_{mp} : write<{to}>")
         else:
             if is_owner:
                 e("    %po = index.scale %pan, %cp_b : index, offset -> offset")
@@ -712,7 +728,13 @@ def emit_npu_gemm_module(
             e(f"  %wb_{col}_{r} = buffer.alloca<workgroup> pool(%cp_{col}_{r}) align(64) %w2_sz : buffer")
             e(f"  %wv_{col}_{r} = buffer.view %wb_{col}_{r}[%orig] : buffer -> view<2x{w_rec_i32}xi32>")
             e(f"  %wc_{col}_{r} = channel.bind<fifo> %wv_{col}_{r}, %c2 : view<2x{w_rec_i32}xi32>, index -> channel<{tw}>")
-            if mode == "swiglu" or r in (1, 3):
+            if mode == "swiglu":
+                own_p = f"%cp_{col}_{(r // 2) * 2}"
+                for k in (0, 1):
+                    e(f"  %ob{k}_{col}_{r} = buffer.alloca<workgroup> pool({own_p}) align(64) %o1_sz : buffer")
+                    e(f"  %ov{k}_{col}_{r} = buffer.view %ob{k}_{col}_{r}[%orig] : buffer -> view<1x{out_chunk_i32}xi32>")
+                    e(f"  %oc{k}_{col}_{r} = channel.bind<fifo> %ov{k}_{col}_{r}, %c1 : view<1x{out_chunk_i32}xi32>, index -> channel<{to}>")
+            elif r in (1, 3):
                 e(f"  %ob_{col}_{r} = buffer.alloca<workgroup> pool(%cp_{col}_{(r // 2) * 2}) align(64) %o1_sz : buffer")
                 e(f"  %ov_{col}_{r} = buffer.view %ob_{col}_{r}[%orig] : buffer -> view<1x{out_chunk_i32}xi32>")
                 e(f"  %oc_{col}_{r} = channel.bind<fifo> %ov_{col}_{r}, %c1 : view<1x{out_chunk_i32}xi32>, index -> channel<{to}>")
@@ -751,10 +773,11 @@ def emit_npu_gemm_module(
                         f"  pipeline.strand workers([{col}, {r + 2}], [1, 1], [1, 1]) {{ "
                         f"func.call @{pfx}_worker_owner(%ac_{col}_{r}, %ab_{col}_{r}, %ab_{col}_{nbr}, "
                         f"%wc_{col}_{r}, %wb_{col}_{r}, %sc_{col}_{r}, %sc_{col}_{nbr}, {par}, "
-                        f"%cb_{col}_{r}, %oc_{col}_{r}, %oc_{col}_{nbr}, %o_d, %ho_{col}_{r}) : "
+                        f"%cb_{col}_{r}, %oc0_{col}_{r}, %oc1_{col}_{r}, %oc0_{col}_{nbr}, %oc1_{col}_{nbr}, "
+                        f"%o_d, %ho_{col}_{r}) : "
                         f"(channel<{ta}>, buffer, buffer, channel<{tw}>, buffer, "
                         f"channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, "
-                        f"channel<{to}>, channel<{to}>, buffer, offset) }}"
+                        f"channel<{to}>, channel<{to}>, channel<{to}>, channel<{to}>, buffer, offset) }}"
                     )
                 else:
                     o0 = c_byte_offset + (col * 4 + r) * n_batches * n_panels * c_tile_bytes
@@ -771,14 +794,25 @@ def emit_npu_gemm_module(
                         f"channel<{tc_own}>, channel<{to}>, buffer, offset, offset) }}"
                     )
             else:
-                e(
-                    f"  pipeline.strand workers([{col}, {r + 2}], [1, 1], [1, 1]) {{ "
-                    f"func.call @{pfx}_worker_peer(%ac_{col}_{r}, %ab_{col}_{r}, %ab_{col}_{nbr}, "
-                    f"%wc_{col}_{r}, %wb_{col}_{r}, %sc_{col}_{r}, %sc_{col}_{nbr}, {par}, "
-                    f"%cb_{col}_{r}, %oc_{col}_{r}) : "
-                    f"(channel<{ta}>, buffer, buffer, channel<{tw}>, buffer, "
-                    f"channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<{to}>) }}"
-                )
+                if mode == "swiglu":
+                    e(
+                        f"  pipeline.strand workers([{col}, {r + 2}], [1, 1], [1, 1]) {{ "
+                        f"func.call @{pfx}_worker_peer(%ac_{col}_{r}, %ab_{col}_{r}, %ab_{col}_{nbr}, "
+                        f"%wc_{col}_{r}, %wb_{col}_{r}, %sc_{col}_{r}, %sc_{col}_{nbr}, {par}, "
+                        f"%cb_{col}_{r}, %oc0_{col}_{r}, %oc1_{col}_{r}) : "
+                        f"(channel<{ta}>, buffer, buffer, channel<{tw}>, buffer, "
+                        f"channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, "
+                        f"channel<{to}>, channel<{to}>) }}"
+                    )
+                else:
+                    e(
+                        f"  pipeline.strand workers([{col}, {r + 2}], [1, 1], [1, 1]) {{ "
+                        f"func.call @{pfx}_worker_peer(%ac_{col}_{r}, %ab_{col}_{r}, %ab_{col}_{nbr}, "
+                        f"%wc_{col}_{r}, %wb_{col}_{r}, %sc_{col}_{r}, %sc_{col}_{nbr}, {par}, "
+                        f"%cb_{col}_{r}, %oc_{col}_{r}) : "
+                        f"(channel<{ta}>, buffer, buffer, channel<{tw}>, buffer, "
+                        f"channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<{to}>) }}"
+                    )
 
     e("}")
     return "\n".join(L) + "\n"

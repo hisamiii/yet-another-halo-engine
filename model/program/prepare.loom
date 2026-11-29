@@ -201,14 +201,14 @@ func.def @qwen38.storage(%packet_capacity_arg: i64, %feedback_capacity: i64, %co
   %vocabulary_stride = scalar.constant 22784 : i64
   %draft_carry_stride = scf.select %dflash, %vocabulary_stride, %hidden_stride : i64
   %carry_stride = scf.select %enabled, %draft_carry_stride, %zero64 : i64
-  %target_residual_bytes = scalar.constant 10485760 : i64
-  %feature_residual_bytes = scalar.constant 62914560 : i64
+  %target_residual_bytes = scalar.constant 20971520 : i64
+  %feature_residual_bytes = scalar.constant 125829120 : i64
   %residual_bytes = scf.select %dflash, %feature_residual_bytes, %target_residual_bytes : i64
   %control_bytes = scalar.constant 12 : i64
   %gdn_bytes = scalar.constant 156893184 : i64
   %gdn_offset = scalar.constant 256 : i64
   %attention_offset = scalar.addi %gdn_offset, %gdn_bytes : i64
-  %token_bytes = scalar.constant 2048 : i64
+  %token_bytes = scalar.constant 4096 : i64
   %two_plane_stride = scalar.constant 8 : i64
   %cohort_token_bytes = scalar.muli %packet_capacity, %two_plane_stride : i64
   %progress_bytes = scalar.constant 32 : i64
@@ -562,23 +562,26 @@ func.def @declare_cohort_stages(%state: buffer, %ceiling: i64, %proposal_capacit
 }
 
 // Declares the 64-layer 2-stage ping-pong GPU+NPU FFN prefill stages (50/50 split)
-// and 6 shared transient buffers (333.4 MB total, zero persistent host RAM weight copies).
-func.def @declare_npu_ffn_stages(%state: buffer, %tokens: i64, %spans: i64, %context: i64, %pool: i64, %model_source: i32, %packet_capacity: i64) {
+// and 7 shared transient buffers (zero persistent host RAM weight copies).
+func.def @declare_npu_ffn_stages(%state: buffer, %tokens: i64, %spans: i64, %context: i64, %pool: i64, %model_source: i32, %enabled: i1, %width: i64, %packet_capacity: i64) {
   %pkt_cap, %provider_origin = func.call @qwen38.control_context(%state) : (buffer) -> (i64, offset)
   %npu_rel = index.constant 112 : offset
   %npu_origin = index.add %provider_origin, %npu_rel : offset
   %npu_blk = buffer.view %state[%npu_origin] : buffer -> view<200xi32>
 
   %zero64 = scalar.constant 0 : i64
+  %zero32 = scalar.constant 0 : i32
   %one32 = scalar.constant 1 : i32
   %two32 = scalar.constant 2 : i32
   %align = scalar.constant 4096 : i64
-  %io_bytes = scalar.constant 27590656 : i64
+  %io_bytes = scalar.constant 41746432 : i64
+  %io1_bytes = scalar.constant 13434880 : i64
   %wgu_bytes = scalar.constant 100270080 : i64
   %h_bytes = scalar.constant 5013504 : i64
   %wdn_bytes = scalar.constant 50135040 : i64
 
   %s_io = func.call @storage(%io_bytes, %align) : (i64, i64) -> (i32)
+  %s_io1 = func.call @storage(%io1_bytes, %align) : (i64, i64) -> (i32)
   %s_wgu0 = func.call @storage(%wgu_bytes, %align) : (i64, i64) -> (i32)
   %s_h = func.call @storage(%h_bytes, %align) : (i64, i64) -> (i32)
   %s_wdn0 = func.call @storage(%wdn_bytes, %align) : (i64, i64) -> (i32)
@@ -587,6 +590,7 @@ func.def @declare_npu_ffn_stages(%state: buffer, %tokens: i64, %spans: i64, %con
 
   %r_init = buffer.constant utf8("qwen38_npu_ffn_init") : buffer
   %r_finish = buffer.constant utf8("qwen38_npu_ffn_finish") : buffer
+  %r_finish_verify = buffer.constant utf8("qwen38_npu_ffn_finish_verify") : buffer
   %r_pre = buffer.constant utf8("qwen38_npu_layer_pre") : buffer
   %r_mid = buffer.constant utf8("qwen38_npu_layer_mid") : buffer
   %r_mid_last = buffer.constant utf8("qwen38_npu_layer_mid_last") : buffer
@@ -594,9 +598,17 @@ func.def @declare_npu_ffn_stages(%state: buffer, %tokens: i64, %spans: i64, %con
   %r_npu_dn = buffer.constant utf8("npu_ffn_down_512") : buffer
   %npu_dev = buffer.constant utf8("npu") : buffer
   %layer_key = buffer.constant utf8("runner.qwen38.npu_layer") : buffer
+  %width_key = global.load @width_key : buffer
 
   %st_init = func.call @declare_stage(%r_init, %tokens, %spans, %context, %pool, %two32, %zero64, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
   %st_finish = func.call @declare_stage(%r_finish, %tokens, %spans, %context, %pool, %one32, %zero64, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
+  %st_finish_verify = scf.if %enabled -> (i32) {
+    %sv = func.call @declare_stage(%r_finish_verify, %tokens, %spans, %context, %pool, %one32, %zero64, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64, i32, i64) -> (i32)
+    func.call @config_i64(%sv, %width_key, %width) : (i32, buffer, i64)
+    scf.yield %sv : i32
+  } else {
+    scf.yield %zero32 : i32
+  }
 
   %st_npu_sw = func.call @dispatch(%r_npu_sw, %zero64) : (buffer, i64) -> (i32)
   func.call @stage_device(%st_npu_sw, %npu_dev) : (i32, buffer)
@@ -613,6 +625,10 @@ func.def @declare_npu_ffn_stages(%state: buffer, %tokens: i64, %spans: i64, %con
   view.store %s_wdn0, %npu_blk[7] : i32, view<200xi32>
   view.store %s_wgu1, %npu_blk[136] : i32, view<200xi32>
   view.store %s_wdn1, %npu_blk[137] : i32, view<200xi32>
+  view.store %s_io1, %npu_blk[138] : i32, view<200xi32>
+  view.store %zero32, %npu_blk[139] : i32, view<200xi32>
+  view.store %st_finish_verify, %npu_blk[140] : i32, view<200xi32>
+  view.store %zero32, %npu_blk[141] : i32, view<200xi32>
 
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -686,8 +702,14 @@ template.def<@qwen38.epoch.stages> @qwen38_dense_phase_stages(%state: buffer, %m
       %pkt_cap, %prov = func.call @qwen38.control_context(%state) : (buffer) -> (i64, offset)
       %npu_rel = index.constant 112 : offset
       %npu_orig = index.add %prov, %npu_rel : offset
-      %npu_hdr = buffer.view %state[%npu_orig] : buffer -> view<1xi32>
-      %st_init = view.load %npu_hdr[0] : view<1xi32> -> i32
+      %npu_hdr = buffer.view %state[%npu_orig] : buffer -> view<200xi32>
+      %c512_i32 = scalar.constant 512 : i32
+      %gt512 = scalar.cmpi ugt, %token_count, %c512_i32 : i32
+      %has_hi = scalar.extui %gt512 : i1 to i32
+      view.store %has_hi, %npu_hdr[139] : i32, view<200xi32>
+      %allow_verify = scalar.extui %one_owner : i1 to i32
+      view.store %allow_verify, %npu_hdr[141] : i32, view<200xi32>
+      %st_init = view.load %npu_hdr[0] : view<200xi32> -> i32
       scf.yield %st_init : i32
     } else {
       scf.yield %target_gpu : i32
@@ -726,7 +748,7 @@ func.def public @text_prepare_v2(%prefill: i64, %context: i64, %pool: i64, %rows
   %one64 = scalar.constant 1 : i64
   %depth64 = scalar.extui %draft_depth : i32 to i64
   %width = scalar.addi %depth64, %one64 : i64
-  %capacity = scalar.constant 512 : i64
+  %capacity = scalar.constant 1024 : i64
   %prefill_fits = scalar.cmpi ule, %prefill, %capacity : i64
   %prefill_fits32 = scalar.extui %prefill_fits : i1 to i32
   %capacity_error = global.load @token_capacity_error : buffer
@@ -759,7 +781,7 @@ func.def public @text_prepare_v2(%prefill: i64, %context: i64, %pool: i64, %rows
     func.call @declare_packed_layout(%state, %ordinary, %prefill, %span_budget, %proposal_capacity, %context, %pool, %model_source, %draft_source, %enabled, %dflash, %width, %packet_capacity) : (buffer, i1, i64, i64, i64, i64, i64, i32, i32, i1, i1, i64, i64)
     func.call @declare_packed_layout(%state, %mixed, %prefill, %span_budget, %proposal_capacity, %context, %pool, %model_source, %draft_source, %enabled, %dflash, %width, %packet_capacity) : (buffer, i1, i64, i64, i64, i64, i64, i32, i32, i1, i1, i64, i64)
     scf.if %npu_enabled {
-      func.call @declare_npu_ffn_stages(%state, %prefill, %span_budget, %context, %pool, %model_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i64)
+      func.call @declare_npu_ffn_stages(%state, %prefill, %span_budget, %context, %pool, %model_source, %enabled, %width, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i1, i64, i64)
     }
     scf.if %dflash {
       func.call @declare_cohort_stages(%state, %width, %proposal_capacity, %context, %pool, %model_source, %draft_source, %packet_capacity) : (buffer, i64, i64, i64, i64, i32, i32, i64)

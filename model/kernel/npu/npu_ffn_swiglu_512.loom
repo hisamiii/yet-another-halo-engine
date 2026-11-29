@@ -2464,7 +2464,7 @@ low.func.def inline target<amd.xdna.aie2p.core>(@npu_ffn_swiglu_512_core) @npu_f
   return %r
 }
 
-func.def inline @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16: view<8192xbf16>, %m_base: index, %dst_i32: view<144xi32>) {
+func.def @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16: view<8192xbf16>, %m_base: index, %dst_i32: view<144xi32>) {
   %half_b = vector.splatf 0.5 : vector<64xbf16>
   %one_v = vector.splatf 1.0 : vector<64xf32>
   %schema = encoding.define #encoding.operand<element_format=bfp16ebs8, payload_elements=64, payload_packing=target_fragment, payload_registers=18, rounding=flush_subnormal> : encoding<schema>
@@ -2831,7 +2831,7 @@ func.def inline @npu_ffn_swiglu_512_w_dist4(%src: channel<tile<4608xi32>>, %d0: 
   func.return
 }
 
-func.def inline @npu_ffn_swiglu_512_worker_owner(%a_own_ch: channel<tile<1152xi32>>, %a_own_buf: buffer, %a_nbr_buf: buffer, %w_ch: channel<tile<4608xi32>>, %w_buf: buffer, %ns_tx: channel<tile<1xi32>>, %ns_rx: channel<tile<1xi32>>, %ns_par: index, %c_buf: buffer, %out_ch: channel<tile<144xi32>>, %o_nbr_ch: channel<tile<144xi32>>, %o_dram: buffer, %h_even_base: offset) {
+func.def inline @npu_ffn_swiglu_512_worker_owner(%a_own_ch: channel<tile<1152xi32>>, %a_own_buf: buffer, %a_nbr_buf: buffer, %w_ch: channel<tile<4608xi32>>, %w_buf: buffer, %ns_tx: channel<tile<1xi32>>, %ns_rx: channel<tile<1xi32>>, %ns_par: index, %c_buf: buffer, %out_ch0: channel<tile<144xi32>>, %out_ch1: channel<tile<144xi32>>, %o_nbr_ch0: channel<tile<144xi32>>, %o_nbr_ch1: channel<tile<144xi32>>, %o_dram: buffer, %h_even_base: offset) {
   %orig = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -2842,11 +2842,8 @@ func.def inline @npu_ffn_swiglu_512_worker_owner(%a_own_ch: channel<tile<1152xi3
   %w_rec_b = index.constant 18432 : index
   %c_st_b = index.constant 2048 : index
   %n_kc = index.constant 20 : index
-  %n_mp_c = index.constant 8 : index
-  %c_st_bf = index.constant 1024 : index
   %h_pan_b = index.constant 18432 : offset
   %h_odd_d = index.constant 626688 : offset
-  %h_as_b = index.constant 4608 : offset
   %h_nbr_d = index.constant 576 : offset
   %c_bf16 = buffer.view %c_buf[%orig] : buffer -> view<8192xbf16>
   %ns_other = index.sub %c1, %ns_par : index
@@ -2909,35 +2906,148 @@ func.def inline @npu_ffn_swiglu_512_worker_owner(%a_own_ch: channel<tile<1152xi3
     %po = index.scale %pan, %h_pan_b : index, offset -> offset
     %p_even = index.add %h_even_base, %po : offset
     %p_odd = index.add %p_even, %h_odd_d : offset
-    scf.for %mp = [%c0 to %n_mp_c step %c1] {
-      %mb = index.mul %mp, %c_st_bf : index
-      %ow, %ov = channel.reserve %out_ch : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
-      func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb, %ov) : (view<8192xbf16>, index, view<144xi32>)
-      channel.publish %ow : write<tile<144xi32>>
-      %as_o = index.div %mp, %c2 : index
-      %par_o = index.rem %mp, %c2 : index
-      %is_odd = index.cmp eq, %par_o, %c1 : index
-      %p_par = scf.select %is_odd, %p_odd, %p_even : offset
-      %ao = index.scale %as_o, %h_as_b : index, offset -> offset
-      %oo = index.add %p_par, %ao : offset
-      %no = index.add %oo, %h_nbr_d : offset
-      %rd0, %s0 = channel.acquire %out_ch : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
-      %rd1, %s1 = channel.acquire %o_nbr_ch : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
-      %d0 = buffer.view %o_dram[%oo] : buffer -> view<144xi32>
-      %d1 = buffer.view %o_dram[%no] : buffer -> view<144xi32>
-      %cp0 = kernel.async.copy %s0 to %d0 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
-      %cp1 = kernel.async.copy %s1 to %d1 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
-      %g0 = kernel.async.group %cp0, %cp1 : kernel.async.token, kernel.async.token -> kernel.async.group
-      kernel.async.wait %g0 {newer_groups = 0} : kernel.async.group
-      channel.release %rd0 : read<tile<144xi32>>
-      channel.release %rd1 : read<tile<144xi32>>
-    }
+    %mb_0 = index.constant 0 : index
+    %ow_0, %ov_0 = channel.reserve %out_ch0 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_0, %ov_0) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_0 : write<tile<144xi32>>
+    %ao_0 = index.constant 0 : offset
+    %oo_0 = index.add %p_even, %ao_0 : offset
+    %no_0 = index.add %oo_0, %h_nbr_d : offset
+    %rd0_0, %s0_0 = channel.acquire %out_ch0 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %rd1_0, %s1_0 = channel.acquire %o_nbr_ch0 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %d0_0 = buffer.view %o_dram[%oo_0] : buffer -> view<144xi32>
+    %d1_0 = buffer.view %o_dram[%no_0] : buffer -> view<144xi32>
+    %cp0_0 = kernel.async.copy %s0_0 to %d0_0 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %cp1_0 = kernel.async.copy %s1_0 to %d1_0 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %g_0 = kernel.async.group %cp0_0, %cp1_0 : kernel.async.token, kernel.async.token -> kernel.async.group
+    %mb_1 = index.constant 1024 : index
+    %ow_1, %ov_1 = channel.reserve %out_ch1 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_1, %ov_1) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_1 : write<tile<144xi32>>
+    kernel.async.wait %g_0 {newer_groups = 0} : kernel.async.group
+    channel.release %rd0_0 : read<tile<144xi32>>
+    channel.release %rd1_0 : read<tile<144xi32>>
+    %ao_1 = index.constant 0 : offset
+    %oo_1 = index.add %p_odd, %ao_1 : offset
+    %no_1 = index.add %oo_1, %h_nbr_d : offset
+    %rd0_1, %s0_1 = channel.acquire %out_ch1 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %rd1_1, %s1_1 = channel.acquire %o_nbr_ch1 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %d0_1 = buffer.view %o_dram[%oo_1] : buffer -> view<144xi32>
+    %d1_1 = buffer.view %o_dram[%no_1] : buffer -> view<144xi32>
+    %cp0_1 = kernel.async.copy %s0_1 to %d0_1 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %cp1_1 = kernel.async.copy %s1_1 to %d1_1 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %g_1 = kernel.async.group %cp0_1, %cp1_1 : kernel.async.token, kernel.async.token -> kernel.async.group
+    %mb_2 = index.constant 2048 : index
+    %ow_2, %ov_2 = channel.reserve %out_ch0 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_2, %ov_2) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_2 : write<tile<144xi32>>
+    kernel.async.wait %g_1 {newer_groups = 0} : kernel.async.group
+    channel.release %rd0_1 : read<tile<144xi32>>
+    channel.release %rd1_1 : read<tile<144xi32>>
+    %ao_2 = index.constant 4608 : offset
+    %oo_2 = index.add %p_even, %ao_2 : offset
+    %no_2 = index.add %oo_2, %h_nbr_d : offset
+    %rd0_2, %s0_2 = channel.acquire %out_ch0 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %rd1_2, %s1_2 = channel.acquire %o_nbr_ch0 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %d0_2 = buffer.view %o_dram[%oo_2] : buffer -> view<144xi32>
+    %d1_2 = buffer.view %o_dram[%no_2] : buffer -> view<144xi32>
+    %cp0_2 = kernel.async.copy %s0_2 to %d0_2 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %cp1_2 = kernel.async.copy %s1_2 to %d1_2 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %g_2 = kernel.async.group %cp0_2, %cp1_2 : kernel.async.token, kernel.async.token -> kernel.async.group
+    %mb_3 = index.constant 3072 : index
+    %ow_3, %ov_3 = channel.reserve %out_ch1 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_3, %ov_3) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_3 : write<tile<144xi32>>
+    kernel.async.wait %g_2 {newer_groups = 0} : kernel.async.group
+    channel.release %rd0_2 : read<tile<144xi32>>
+    channel.release %rd1_2 : read<tile<144xi32>>
+    %ao_3 = index.constant 4608 : offset
+    %oo_3 = index.add %p_odd, %ao_3 : offset
+    %no_3 = index.add %oo_3, %h_nbr_d : offset
+    %rd0_3, %s0_3 = channel.acquire %out_ch1 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %rd1_3, %s1_3 = channel.acquire %o_nbr_ch1 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %d0_3 = buffer.view %o_dram[%oo_3] : buffer -> view<144xi32>
+    %d1_3 = buffer.view %o_dram[%no_3] : buffer -> view<144xi32>
+    %cp0_3 = kernel.async.copy %s0_3 to %d0_3 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %cp1_3 = kernel.async.copy %s1_3 to %d1_3 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %g_3 = kernel.async.group %cp0_3, %cp1_3 : kernel.async.token, kernel.async.token -> kernel.async.group
+    %mb_4 = index.constant 4096 : index
+    %ow_4, %ov_4 = channel.reserve %out_ch0 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_4, %ov_4) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_4 : write<tile<144xi32>>
+    kernel.async.wait %g_3 {newer_groups = 0} : kernel.async.group
+    channel.release %rd0_3 : read<tile<144xi32>>
+    channel.release %rd1_3 : read<tile<144xi32>>
+    %ao_4 = index.constant 9216 : offset
+    %oo_4 = index.add %p_even, %ao_4 : offset
+    %no_4 = index.add %oo_4, %h_nbr_d : offset
+    %rd0_4, %s0_4 = channel.acquire %out_ch0 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %rd1_4, %s1_4 = channel.acquire %o_nbr_ch0 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %d0_4 = buffer.view %o_dram[%oo_4] : buffer -> view<144xi32>
+    %d1_4 = buffer.view %o_dram[%no_4] : buffer -> view<144xi32>
+    %cp0_4 = kernel.async.copy %s0_4 to %d0_4 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %cp1_4 = kernel.async.copy %s1_4 to %d1_4 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %g_4 = kernel.async.group %cp0_4, %cp1_4 : kernel.async.token, kernel.async.token -> kernel.async.group
+    %mb_5 = index.constant 5120 : index
+    %ow_5, %ov_5 = channel.reserve %out_ch1 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_5, %ov_5) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_5 : write<tile<144xi32>>
+    kernel.async.wait %g_4 {newer_groups = 0} : kernel.async.group
+    channel.release %rd0_4 : read<tile<144xi32>>
+    channel.release %rd1_4 : read<tile<144xi32>>
+    %ao_5 = index.constant 9216 : offset
+    %oo_5 = index.add %p_odd, %ao_5 : offset
+    %no_5 = index.add %oo_5, %h_nbr_d : offset
+    %rd0_5, %s0_5 = channel.acquire %out_ch1 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %rd1_5, %s1_5 = channel.acquire %o_nbr_ch1 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %d0_5 = buffer.view %o_dram[%oo_5] : buffer -> view<144xi32>
+    %d1_5 = buffer.view %o_dram[%no_5] : buffer -> view<144xi32>
+    %cp0_5 = kernel.async.copy %s0_5 to %d0_5 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %cp1_5 = kernel.async.copy %s1_5 to %d1_5 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %g_5 = kernel.async.group %cp0_5, %cp1_5 : kernel.async.token, kernel.async.token -> kernel.async.group
+    %mb_6 = index.constant 6144 : index
+    %ow_6, %ov_6 = channel.reserve %out_ch0 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_6, %ov_6) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_6 : write<tile<144xi32>>
+    kernel.async.wait %g_5 {newer_groups = 0} : kernel.async.group
+    channel.release %rd0_5 : read<tile<144xi32>>
+    channel.release %rd1_5 : read<tile<144xi32>>
+    %ao_6 = index.constant 13824 : offset
+    %oo_6 = index.add %p_even, %ao_6 : offset
+    %no_6 = index.add %oo_6, %h_nbr_d : offset
+    %rd0_6, %s0_6 = channel.acquire %out_ch0 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %rd1_6, %s1_6 = channel.acquire %o_nbr_ch0 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %d0_6 = buffer.view %o_dram[%oo_6] : buffer -> view<144xi32>
+    %d1_6 = buffer.view %o_dram[%no_6] : buffer -> view<144xi32>
+    %cp0_6 = kernel.async.copy %s0_6 to %d0_6 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %cp1_6 = kernel.async.copy %s1_6 to %d1_6 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %g_6 = kernel.async.group %cp0_6, %cp1_6 : kernel.async.token, kernel.async.token -> kernel.async.group
+    %mb_7 = index.constant 7168 : index
+    %ow_7, %ov_7 = channel.reserve %out_ch1 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_7, %ov_7) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_7 : write<tile<144xi32>>
+    kernel.async.wait %g_6 {newer_groups = 0} : kernel.async.group
+    channel.release %rd0_6 : read<tile<144xi32>>
+    channel.release %rd1_6 : read<tile<144xi32>>
+    %ao_7 = index.constant 13824 : offset
+    %oo_7 = index.add %p_odd, %ao_7 : offset
+    %no_7 = index.add %oo_7, %h_nbr_d : offset
+    %rd0_7, %s0_7 = channel.acquire %out_ch1 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %rd1_7, %s1_7 = channel.acquire %o_nbr_ch1 : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+    %d0_7 = buffer.view %o_dram[%oo_7] : buffer -> view<144xi32>
+    %d1_7 = buffer.view %o_dram[%no_7] : buffer -> view<144xi32>
+    %cp0_7 = kernel.async.copy %s0_7 to %d0_7 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %cp1_7 = kernel.async.copy %s1_7 to %d1_7 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+    %g_7 = kernel.async.group %cp0_7, %cp1_7 : kernel.async.token, kernel.async.token -> kernel.async.group
+    kernel.async.wait %g_7 {newer_groups = 0} : kernel.async.group
+    channel.release %rd0_7 : read<tile<144xi32>>
+    channel.release %rd1_7 : read<tile<144xi32>>
     scf.yield %ws_end, %as_end : index, index
   }
   func.return
 }
 
-func.def inline @npu_ffn_swiglu_512_worker_peer(%a_own_ch: channel<tile<1152xi32>>, %a_own_buf: buffer, %a_nbr_buf: buffer, %w_ch: channel<tile<4608xi32>>, %w_buf: buffer, %ns_tx: channel<tile<1xi32>>, %ns_rx: channel<tile<1xi32>>, %ns_par: index, %c_buf: buffer, %out_ch: channel<tile<144xi32>>) {
+func.def inline @npu_ffn_swiglu_512_worker_peer(%a_own_ch: channel<tile<1152xi32>>, %a_own_buf: buffer, %a_nbr_buf: buffer, %w_ch: channel<tile<4608xi32>>, %w_buf: buffer, %ns_tx: channel<tile<1xi32>>, %ns_rx: channel<tile<1xi32>>, %ns_par: index, %c_buf: buffer, %out_ch0: channel<tile<144xi32>>, %out_ch1: channel<tile<144xi32>>) {
   %orig = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -2948,8 +3058,6 @@ func.def inline @npu_ffn_swiglu_512_worker_peer(%a_own_ch: channel<tile<1152xi32
   %w_rec_b = index.constant 18432 : index
   %c_st_b = index.constant 2048 : index
   %n_kc = index.constant 20 : index
-  %n_mp_c = index.constant 8 : index
-  %c_st_bf = index.constant 1024 : index
   %c_bf16 = buffer.view %c_buf[%orig] : buffer -> view<8192xbf16>
   %ns_other = index.sub %c1, %ns_par : index
   %fw, %fa = scf.for %pan = [%c0 to %n_pan step %c1](%ws_p = %c0 : index, %as_p = %c0 : index) -> (index, index) {
@@ -3008,12 +3116,38 @@ func.def inline @npu_ffn_swiglu_512_worker_peer(%a_own_ch: channel<tile<1152xi32
       %wnm = index.rem %wn1, %c2 : index
       scf.yield %wnm, %as_next : index, index
     }
-    scf.for %mp = [%c0 to %n_mp_c step %c1] {
-      %mb = index.mul %mp, %c_st_bf : index
-      %ow, %ov = channel.reserve %out_ch : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
-      func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb, %ov) : (view<8192xbf16>, index, view<144xi32>)
-      channel.publish %ow : write<tile<144xi32>>
-    }
+    %mb_0 = index.constant 0 : index
+    %ow_0, %ov_0 = channel.reserve %out_ch0 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_0, %ov_0) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_0 : write<tile<144xi32>>
+    %mb_1 = index.constant 1024 : index
+    %ow_1, %ov_1 = channel.reserve %out_ch1 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_1, %ov_1) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_1 : write<tile<144xi32>>
+    %mb_2 = index.constant 2048 : index
+    %ow_2, %ov_2 = channel.reserve %out_ch0 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_2, %ov_2) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_2 : write<tile<144xi32>>
+    %mb_3 = index.constant 3072 : index
+    %ow_3, %ov_3 = channel.reserve %out_ch1 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_3, %ov_3) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_3 : write<tile<144xi32>>
+    %mb_4 = index.constant 4096 : index
+    %ow_4, %ov_4 = channel.reserve %out_ch0 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_4, %ov_4) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_4 : write<tile<144xi32>>
+    %mb_5 = index.constant 5120 : index
+    %ow_5, %ov_5 = channel.reserve %out_ch1 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_5, %ov_5) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_5 : write<tile<144xi32>>
+    %mb_6 = index.constant 6144 : index
+    %ow_6, %ov_6 = channel.reserve %out_ch0 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_6, %ov_6) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_6 : write<tile<144xi32>>
+    %mb_7 = index.constant 7168 : index
+    %ow_7, %ov_7 = channel.reserve %out_ch1 : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+    func.call @npu_ffn_swiglu_512_emit_swiglu_strip(%c_bf16, %mb_7, %ov_7) : (view<8192xbf16>, index, view<144xi32>)
+    channel.publish %ow_7 : write<tile<144xi32>>
     scf.yield %ws_end, %as_end : index, index
   }
   func.return
@@ -3098,9 +3232,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_0_0 = buffer.alloca<workgroup> pool(%cp_0_0) align(64) %w2_sz : buffer
   %wv_0_0 = buffer.view %wb_0_0[%orig] : buffer -> view<2x4608xi32>
   %wc_0_0 = channel.bind<fifo> %wv_0_0, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_0_0 = buffer.alloca<workgroup> pool(%cp_0_0) align(64) %o1_sz : buffer
-  %ov_0_0 = buffer.view %ob_0_0[%orig] : buffer -> view<1x144xi32>
-  %oc_0_0 = channel.bind<fifo> %ov_0_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_0_0 = buffer.alloca<workgroup> pool(%cp_0_0) align(64) %o1_sz : buffer
+  %ov0_0_0 = buffer.view %ob0_0_0[%orig] : buffer -> view<1x144xi32>
+  %oc0_0_0 = channel.bind<fifo> %ov0_0_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_0_0 = buffer.alloca<workgroup> pool(%cp_0_0) align(64) %o1_sz : buffer
+  %ov1_0_0 = buffer.view %ob1_0_0[%orig] : buffer -> view<1x144xi32>
+  %oc1_0_0 = channel.bind<fifo> %ov1_0_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_0_0 = buffer.alloca<workgroup> pool(%cp_0_0) align(64) %s1_sz : buffer
   %sv_0_0 = buffer.view %sb_0_0[%orig] : buffer -> view<1x1xi32>
   %sc_0_0 = channel.bind<fifo> %sv_0_0, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3112,9 +3249,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_0_1 = buffer.alloca<workgroup> pool(%cp_0_1) align(64) %w2_sz : buffer
   %wv_0_1 = buffer.view %wb_0_1[%orig] : buffer -> view<2x4608xi32>
   %wc_0_1 = channel.bind<fifo> %wv_0_1, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_0_1 = buffer.alloca<workgroup> pool(%cp_0_0) align(64) %o1_sz : buffer
-  %ov_0_1 = buffer.view %ob_0_1[%orig] : buffer -> view<1x144xi32>
-  %oc_0_1 = channel.bind<fifo> %ov_0_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_0_1 = buffer.alloca<workgroup> pool(%cp_0_0) align(64) %o1_sz : buffer
+  %ov0_0_1 = buffer.view %ob0_0_1[%orig] : buffer -> view<1x144xi32>
+  %oc0_0_1 = channel.bind<fifo> %ov0_0_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_0_1 = buffer.alloca<workgroup> pool(%cp_0_0) align(64) %o1_sz : buffer
+  %ov1_0_1 = buffer.view %ob1_0_1[%orig] : buffer -> view<1x144xi32>
+  %oc1_0_1 = channel.bind<fifo> %ov1_0_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_0_1 = buffer.alloca<workgroup> pool(%cp_0_1) align(64) %s1_sz : buffer
   %sv_0_1 = buffer.view %sb_0_1[%orig] : buffer -> view<1x1xi32>
   %sc_0_1 = channel.bind<fifo> %sv_0_1, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3126,9 +3266,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_0_2 = buffer.alloca<workgroup> pool(%cp_0_2) align(64) %w2_sz : buffer
   %wv_0_2 = buffer.view %wb_0_2[%orig] : buffer -> view<2x4608xi32>
   %wc_0_2 = channel.bind<fifo> %wv_0_2, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_0_2 = buffer.alloca<workgroup> pool(%cp_0_2) align(64) %o1_sz : buffer
-  %ov_0_2 = buffer.view %ob_0_2[%orig] : buffer -> view<1x144xi32>
-  %oc_0_2 = channel.bind<fifo> %ov_0_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_0_2 = buffer.alloca<workgroup> pool(%cp_0_2) align(64) %o1_sz : buffer
+  %ov0_0_2 = buffer.view %ob0_0_2[%orig] : buffer -> view<1x144xi32>
+  %oc0_0_2 = channel.bind<fifo> %ov0_0_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_0_2 = buffer.alloca<workgroup> pool(%cp_0_2) align(64) %o1_sz : buffer
+  %ov1_0_2 = buffer.view %ob1_0_2[%orig] : buffer -> view<1x144xi32>
+  %oc1_0_2 = channel.bind<fifo> %ov1_0_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_0_2 = buffer.alloca<workgroup> pool(%cp_0_2) align(64) %s1_sz : buffer
   %sv_0_2 = buffer.view %sb_0_2[%orig] : buffer -> view<1x1xi32>
   %sc_0_2 = channel.bind<fifo> %sv_0_2, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3140,9 +3283,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_0_3 = buffer.alloca<workgroup> pool(%cp_0_3) align(64) %w2_sz : buffer
   %wv_0_3 = buffer.view %wb_0_3[%orig] : buffer -> view<2x4608xi32>
   %wc_0_3 = channel.bind<fifo> %wv_0_3, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_0_3 = buffer.alloca<workgroup> pool(%cp_0_2) align(64) %o1_sz : buffer
-  %ov_0_3 = buffer.view %ob_0_3[%orig] : buffer -> view<1x144xi32>
-  %oc_0_3 = channel.bind<fifo> %ov_0_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_0_3 = buffer.alloca<workgroup> pool(%cp_0_2) align(64) %o1_sz : buffer
+  %ov0_0_3 = buffer.view %ob0_0_3[%orig] : buffer -> view<1x144xi32>
+  %oc0_0_3 = channel.bind<fifo> %ov0_0_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_0_3 = buffer.alloca<workgroup> pool(%cp_0_2) align(64) %o1_sz : buffer
+  %ov1_0_3 = buffer.view %ob1_0_3[%orig] : buffer -> view<1x144xi32>
+  %oc1_0_3 = channel.bind<fifo> %ov1_0_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_0_3 = buffer.alloca<workgroup> pool(%cp_0_3) align(64) %s1_sz : buffer
   %sv_0_3 = buffer.view %sb_0_3[%orig] : buffer -> view<1x1xi32>
   %sc_0_3 = channel.bind<fifo> %sv_0_3, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3154,9 +3300,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_1_0 = buffer.alloca<workgroup> pool(%cp_1_0) align(64) %w2_sz : buffer
   %wv_1_0 = buffer.view %wb_1_0[%orig] : buffer -> view<2x4608xi32>
   %wc_1_0 = channel.bind<fifo> %wv_1_0, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_1_0 = buffer.alloca<workgroup> pool(%cp_1_0) align(64) %o1_sz : buffer
-  %ov_1_0 = buffer.view %ob_1_0[%orig] : buffer -> view<1x144xi32>
-  %oc_1_0 = channel.bind<fifo> %ov_1_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_1_0 = buffer.alloca<workgroup> pool(%cp_1_0) align(64) %o1_sz : buffer
+  %ov0_1_0 = buffer.view %ob0_1_0[%orig] : buffer -> view<1x144xi32>
+  %oc0_1_0 = channel.bind<fifo> %ov0_1_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_1_0 = buffer.alloca<workgroup> pool(%cp_1_0) align(64) %o1_sz : buffer
+  %ov1_1_0 = buffer.view %ob1_1_0[%orig] : buffer -> view<1x144xi32>
+  %oc1_1_0 = channel.bind<fifo> %ov1_1_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_1_0 = buffer.alloca<workgroup> pool(%cp_1_0) align(64) %s1_sz : buffer
   %sv_1_0 = buffer.view %sb_1_0[%orig] : buffer -> view<1x1xi32>
   %sc_1_0 = channel.bind<fifo> %sv_1_0, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3168,9 +3317,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_1_1 = buffer.alloca<workgroup> pool(%cp_1_1) align(64) %w2_sz : buffer
   %wv_1_1 = buffer.view %wb_1_1[%orig] : buffer -> view<2x4608xi32>
   %wc_1_1 = channel.bind<fifo> %wv_1_1, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_1_1 = buffer.alloca<workgroup> pool(%cp_1_0) align(64) %o1_sz : buffer
-  %ov_1_1 = buffer.view %ob_1_1[%orig] : buffer -> view<1x144xi32>
-  %oc_1_1 = channel.bind<fifo> %ov_1_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_1_1 = buffer.alloca<workgroup> pool(%cp_1_0) align(64) %o1_sz : buffer
+  %ov0_1_1 = buffer.view %ob0_1_1[%orig] : buffer -> view<1x144xi32>
+  %oc0_1_1 = channel.bind<fifo> %ov0_1_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_1_1 = buffer.alloca<workgroup> pool(%cp_1_0) align(64) %o1_sz : buffer
+  %ov1_1_1 = buffer.view %ob1_1_1[%orig] : buffer -> view<1x144xi32>
+  %oc1_1_1 = channel.bind<fifo> %ov1_1_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_1_1 = buffer.alloca<workgroup> pool(%cp_1_1) align(64) %s1_sz : buffer
   %sv_1_1 = buffer.view %sb_1_1[%orig] : buffer -> view<1x1xi32>
   %sc_1_1 = channel.bind<fifo> %sv_1_1, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3182,9 +3334,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_1_2 = buffer.alloca<workgroup> pool(%cp_1_2) align(64) %w2_sz : buffer
   %wv_1_2 = buffer.view %wb_1_2[%orig] : buffer -> view<2x4608xi32>
   %wc_1_2 = channel.bind<fifo> %wv_1_2, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_1_2 = buffer.alloca<workgroup> pool(%cp_1_2) align(64) %o1_sz : buffer
-  %ov_1_2 = buffer.view %ob_1_2[%orig] : buffer -> view<1x144xi32>
-  %oc_1_2 = channel.bind<fifo> %ov_1_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_1_2 = buffer.alloca<workgroup> pool(%cp_1_2) align(64) %o1_sz : buffer
+  %ov0_1_2 = buffer.view %ob0_1_2[%orig] : buffer -> view<1x144xi32>
+  %oc0_1_2 = channel.bind<fifo> %ov0_1_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_1_2 = buffer.alloca<workgroup> pool(%cp_1_2) align(64) %o1_sz : buffer
+  %ov1_1_2 = buffer.view %ob1_1_2[%orig] : buffer -> view<1x144xi32>
+  %oc1_1_2 = channel.bind<fifo> %ov1_1_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_1_2 = buffer.alloca<workgroup> pool(%cp_1_2) align(64) %s1_sz : buffer
   %sv_1_2 = buffer.view %sb_1_2[%orig] : buffer -> view<1x1xi32>
   %sc_1_2 = channel.bind<fifo> %sv_1_2, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3196,9 +3351,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_1_3 = buffer.alloca<workgroup> pool(%cp_1_3) align(64) %w2_sz : buffer
   %wv_1_3 = buffer.view %wb_1_3[%orig] : buffer -> view<2x4608xi32>
   %wc_1_3 = channel.bind<fifo> %wv_1_3, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_1_3 = buffer.alloca<workgroup> pool(%cp_1_2) align(64) %o1_sz : buffer
-  %ov_1_3 = buffer.view %ob_1_3[%orig] : buffer -> view<1x144xi32>
-  %oc_1_3 = channel.bind<fifo> %ov_1_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_1_3 = buffer.alloca<workgroup> pool(%cp_1_2) align(64) %o1_sz : buffer
+  %ov0_1_3 = buffer.view %ob0_1_3[%orig] : buffer -> view<1x144xi32>
+  %oc0_1_3 = channel.bind<fifo> %ov0_1_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_1_3 = buffer.alloca<workgroup> pool(%cp_1_2) align(64) %o1_sz : buffer
+  %ov1_1_3 = buffer.view %ob1_1_3[%orig] : buffer -> view<1x144xi32>
+  %oc1_1_3 = channel.bind<fifo> %ov1_1_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_1_3 = buffer.alloca<workgroup> pool(%cp_1_3) align(64) %s1_sz : buffer
   %sv_1_3 = buffer.view %sb_1_3[%orig] : buffer -> view<1x1xi32>
   %sc_1_3 = channel.bind<fifo> %sv_1_3, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3210,9 +3368,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_2_0 = buffer.alloca<workgroup> pool(%cp_2_0) align(64) %w2_sz : buffer
   %wv_2_0 = buffer.view %wb_2_0[%orig] : buffer -> view<2x4608xi32>
   %wc_2_0 = channel.bind<fifo> %wv_2_0, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_2_0 = buffer.alloca<workgroup> pool(%cp_2_0) align(64) %o1_sz : buffer
-  %ov_2_0 = buffer.view %ob_2_0[%orig] : buffer -> view<1x144xi32>
-  %oc_2_0 = channel.bind<fifo> %ov_2_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_2_0 = buffer.alloca<workgroup> pool(%cp_2_0) align(64) %o1_sz : buffer
+  %ov0_2_0 = buffer.view %ob0_2_0[%orig] : buffer -> view<1x144xi32>
+  %oc0_2_0 = channel.bind<fifo> %ov0_2_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_2_0 = buffer.alloca<workgroup> pool(%cp_2_0) align(64) %o1_sz : buffer
+  %ov1_2_0 = buffer.view %ob1_2_0[%orig] : buffer -> view<1x144xi32>
+  %oc1_2_0 = channel.bind<fifo> %ov1_2_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_2_0 = buffer.alloca<workgroup> pool(%cp_2_0) align(64) %s1_sz : buffer
   %sv_2_0 = buffer.view %sb_2_0[%orig] : buffer -> view<1x1xi32>
   %sc_2_0 = channel.bind<fifo> %sv_2_0, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3224,9 +3385,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_2_1 = buffer.alloca<workgroup> pool(%cp_2_1) align(64) %w2_sz : buffer
   %wv_2_1 = buffer.view %wb_2_1[%orig] : buffer -> view<2x4608xi32>
   %wc_2_1 = channel.bind<fifo> %wv_2_1, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_2_1 = buffer.alloca<workgroup> pool(%cp_2_0) align(64) %o1_sz : buffer
-  %ov_2_1 = buffer.view %ob_2_1[%orig] : buffer -> view<1x144xi32>
-  %oc_2_1 = channel.bind<fifo> %ov_2_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_2_1 = buffer.alloca<workgroup> pool(%cp_2_0) align(64) %o1_sz : buffer
+  %ov0_2_1 = buffer.view %ob0_2_1[%orig] : buffer -> view<1x144xi32>
+  %oc0_2_1 = channel.bind<fifo> %ov0_2_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_2_1 = buffer.alloca<workgroup> pool(%cp_2_0) align(64) %o1_sz : buffer
+  %ov1_2_1 = buffer.view %ob1_2_1[%orig] : buffer -> view<1x144xi32>
+  %oc1_2_1 = channel.bind<fifo> %ov1_2_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_2_1 = buffer.alloca<workgroup> pool(%cp_2_1) align(64) %s1_sz : buffer
   %sv_2_1 = buffer.view %sb_2_1[%orig] : buffer -> view<1x1xi32>
   %sc_2_1 = channel.bind<fifo> %sv_2_1, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3238,9 +3402,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_2_2 = buffer.alloca<workgroup> pool(%cp_2_2) align(64) %w2_sz : buffer
   %wv_2_2 = buffer.view %wb_2_2[%orig] : buffer -> view<2x4608xi32>
   %wc_2_2 = channel.bind<fifo> %wv_2_2, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_2_2 = buffer.alloca<workgroup> pool(%cp_2_2) align(64) %o1_sz : buffer
-  %ov_2_2 = buffer.view %ob_2_2[%orig] : buffer -> view<1x144xi32>
-  %oc_2_2 = channel.bind<fifo> %ov_2_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_2_2 = buffer.alloca<workgroup> pool(%cp_2_2) align(64) %o1_sz : buffer
+  %ov0_2_2 = buffer.view %ob0_2_2[%orig] : buffer -> view<1x144xi32>
+  %oc0_2_2 = channel.bind<fifo> %ov0_2_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_2_2 = buffer.alloca<workgroup> pool(%cp_2_2) align(64) %o1_sz : buffer
+  %ov1_2_2 = buffer.view %ob1_2_2[%orig] : buffer -> view<1x144xi32>
+  %oc1_2_2 = channel.bind<fifo> %ov1_2_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_2_2 = buffer.alloca<workgroup> pool(%cp_2_2) align(64) %s1_sz : buffer
   %sv_2_2 = buffer.view %sb_2_2[%orig] : buffer -> view<1x1xi32>
   %sc_2_2 = channel.bind<fifo> %sv_2_2, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3252,9 +3419,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_2_3 = buffer.alloca<workgroup> pool(%cp_2_3) align(64) %w2_sz : buffer
   %wv_2_3 = buffer.view %wb_2_3[%orig] : buffer -> view<2x4608xi32>
   %wc_2_3 = channel.bind<fifo> %wv_2_3, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_2_3 = buffer.alloca<workgroup> pool(%cp_2_2) align(64) %o1_sz : buffer
-  %ov_2_3 = buffer.view %ob_2_3[%orig] : buffer -> view<1x144xi32>
-  %oc_2_3 = channel.bind<fifo> %ov_2_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_2_3 = buffer.alloca<workgroup> pool(%cp_2_2) align(64) %o1_sz : buffer
+  %ov0_2_3 = buffer.view %ob0_2_3[%orig] : buffer -> view<1x144xi32>
+  %oc0_2_3 = channel.bind<fifo> %ov0_2_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_2_3 = buffer.alloca<workgroup> pool(%cp_2_2) align(64) %o1_sz : buffer
+  %ov1_2_3 = buffer.view %ob1_2_3[%orig] : buffer -> view<1x144xi32>
+  %oc1_2_3 = channel.bind<fifo> %ov1_2_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_2_3 = buffer.alloca<workgroup> pool(%cp_2_3) align(64) %s1_sz : buffer
   %sv_2_3 = buffer.view %sb_2_3[%orig] : buffer -> view<1x1xi32>
   %sc_2_3 = channel.bind<fifo> %sv_2_3, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3266,9 +3436,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_3_0 = buffer.alloca<workgroup> pool(%cp_3_0) align(64) %w2_sz : buffer
   %wv_3_0 = buffer.view %wb_3_0[%orig] : buffer -> view<2x4608xi32>
   %wc_3_0 = channel.bind<fifo> %wv_3_0, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_3_0 = buffer.alloca<workgroup> pool(%cp_3_0) align(64) %o1_sz : buffer
-  %ov_3_0 = buffer.view %ob_3_0[%orig] : buffer -> view<1x144xi32>
-  %oc_3_0 = channel.bind<fifo> %ov_3_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_3_0 = buffer.alloca<workgroup> pool(%cp_3_0) align(64) %o1_sz : buffer
+  %ov0_3_0 = buffer.view %ob0_3_0[%orig] : buffer -> view<1x144xi32>
+  %oc0_3_0 = channel.bind<fifo> %ov0_3_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_3_0 = buffer.alloca<workgroup> pool(%cp_3_0) align(64) %o1_sz : buffer
+  %ov1_3_0 = buffer.view %ob1_3_0[%orig] : buffer -> view<1x144xi32>
+  %oc1_3_0 = channel.bind<fifo> %ov1_3_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_3_0 = buffer.alloca<workgroup> pool(%cp_3_0) align(64) %s1_sz : buffer
   %sv_3_0 = buffer.view %sb_3_0[%orig] : buffer -> view<1x1xi32>
   %sc_3_0 = channel.bind<fifo> %sv_3_0, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3280,9 +3453,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_3_1 = buffer.alloca<workgroup> pool(%cp_3_1) align(64) %w2_sz : buffer
   %wv_3_1 = buffer.view %wb_3_1[%orig] : buffer -> view<2x4608xi32>
   %wc_3_1 = channel.bind<fifo> %wv_3_1, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_3_1 = buffer.alloca<workgroup> pool(%cp_3_0) align(64) %o1_sz : buffer
-  %ov_3_1 = buffer.view %ob_3_1[%orig] : buffer -> view<1x144xi32>
-  %oc_3_1 = channel.bind<fifo> %ov_3_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_3_1 = buffer.alloca<workgroup> pool(%cp_3_0) align(64) %o1_sz : buffer
+  %ov0_3_1 = buffer.view %ob0_3_1[%orig] : buffer -> view<1x144xi32>
+  %oc0_3_1 = channel.bind<fifo> %ov0_3_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_3_1 = buffer.alloca<workgroup> pool(%cp_3_0) align(64) %o1_sz : buffer
+  %ov1_3_1 = buffer.view %ob1_3_1[%orig] : buffer -> view<1x144xi32>
+  %oc1_3_1 = channel.bind<fifo> %ov1_3_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_3_1 = buffer.alloca<workgroup> pool(%cp_3_1) align(64) %s1_sz : buffer
   %sv_3_1 = buffer.view %sb_3_1[%orig] : buffer -> view<1x1xi32>
   %sc_3_1 = channel.bind<fifo> %sv_3_1, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3294,9 +3470,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_3_2 = buffer.alloca<workgroup> pool(%cp_3_2) align(64) %w2_sz : buffer
   %wv_3_2 = buffer.view %wb_3_2[%orig] : buffer -> view<2x4608xi32>
   %wc_3_2 = channel.bind<fifo> %wv_3_2, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_3_2 = buffer.alloca<workgroup> pool(%cp_3_2) align(64) %o1_sz : buffer
-  %ov_3_2 = buffer.view %ob_3_2[%orig] : buffer -> view<1x144xi32>
-  %oc_3_2 = channel.bind<fifo> %ov_3_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_3_2 = buffer.alloca<workgroup> pool(%cp_3_2) align(64) %o1_sz : buffer
+  %ov0_3_2 = buffer.view %ob0_3_2[%orig] : buffer -> view<1x144xi32>
+  %oc0_3_2 = channel.bind<fifo> %ov0_3_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_3_2 = buffer.alloca<workgroup> pool(%cp_3_2) align(64) %o1_sz : buffer
+  %ov1_3_2 = buffer.view %ob1_3_2[%orig] : buffer -> view<1x144xi32>
+  %oc1_3_2 = channel.bind<fifo> %ov1_3_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_3_2 = buffer.alloca<workgroup> pool(%cp_3_2) align(64) %s1_sz : buffer
   %sv_3_2 = buffer.view %sb_3_2[%orig] : buffer -> view<1x1xi32>
   %sc_3_2 = channel.bind<fifo> %sv_3_2, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3308,9 +3487,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_3_3 = buffer.alloca<workgroup> pool(%cp_3_3) align(64) %w2_sz : buffer
   %wv_3_3 = buffer.view %wb_3_3[%orig] : buffer -> view<2x4608xi32>
   %wc_3_3 = channel.bind<fifo> %wv_3_3, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_3_3 = buffer.alloca<workgroup> pool(%cp_3_2) align(64) %o1_sz : buffer
-  %ov_3_3 = buffer.view %ob_3_3[%orig] : buffer -> view<1x144xi32>
-  %oc_3_3 = channel.bind<fifo> %ov_3_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_3_3 = buffer.alloca<workgroup> pool(%cp_3_2) align(64) %o1_sz : buffer
+  %ov0_3_3 = buffer.view %ob0_3_3[%orig] : buffer -> view<1x144xi32>
+  %oc0_3_3 = channel.bind<fifo> %ov0_3_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_3_3 = buffer.alloca<workgroup> pool(%cp_3_2) align(64) %o1_sz : buffer
+  %ov1_3_3 = buffer.view %ob1_3_3[%orig] : buffer -> view<1x144xi32>
+  %oc1_3_3 = channel.bind<fifo> %ov1_3_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_3_3 = buffer.alloca<workgroup> pool(%cp_3_3) align(64) %s1_sz : buffer
   %sv_3_3 = buffer.view %sb_3_3[%orig] : buffer -> view<1x1xi32>
   %sc_3_3 = channel.bind<fifo> %sv_3_3, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3322,9 +3504,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_4_0 = buffer.alloca<workgroup> pool(%cp_4_0) align(64) %w2_sz : buffer
   %wv_4_0 = buffer.view %wb_4_0[%orig] : buffer -> view<2x4608xi32>
   %wc_4_0 = channel.bind<fifo> %wv_4_0, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_4_0 = buffer.alloca<workgroup> pool(%cp_4_0) align(64) %o1_sz : buffer
-  %ov_4_0 = buffer.view %ob_4_0[%orig] : buffer -> view<1x144xi32>
-  %oc_4_0 = channel.bind<fifo> %ov_4_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_4_0 = buffer.alloca<workgroup> pool(%cp_4_0) align(64) %o1_sz : buffer
+  %ov0_4_0 = buffer.view %ob0_4_0[%orig] : buffer -> view<1x144xi32>
+  %oc0_4_0 = channel.bind<fifo> %ov0_4_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_4_0 = buffer.alloca<workgroup> pool(%cp_4_0) align(64) %o1_sz : buffer
+  %ov1_4_0 = buffer.view %ob1_4_0[%orig] : buffer -> view<1x144xi32>
+  %oc1_4_0 = channel.bind<fifo> %ov1_4_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_4_0 = buffer.alloca<workgroup> pool(%cp_4_0) align(64) %s1_sz : buffer
   %sv_4_0 = buffer.view %sb_4_0[%orig] : buffer -> view<1x1xi32>
   %sc_4_0 = channel.bind<fifo> %sv_4_0, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3336,9 +3521,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_4_1 = buffer.alloca<workgroup> pool(%cp_4_1) align(64) %w2_sz : buffer
   %wv_4_1 = buffer.view %wb_4_1[%orig] : buffer -> view<2x4608xi32>
   %wc_4_1 = channel.bind<fifo> %wv_4_1, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_4_1 = buffer.alloca<workgroup> pool(%cp_4_0) align(64) %o1_sz : buffer
-  %ov_4_1 = buffer.view %ob_4_1[%orig] : buffer -> view<1x144xi32>
-  %oc_4_1 = channel.bind<fifo> %ov_4_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_4_1 = buffer.alloca<workgroup> pool(%cp_4_0) align(64) %o1_sz : buffer
+  %ov0_4_1 = buffer.view %ob0_4_1[%orig] : buffer -> view<1x144xi32>
+  %oc0_4_1 = channel.bind<fifo> %ov0_4_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_4_1 = buffer.alloca<workgroup> pool(%cp_4_0) align(64) %o1_sz : buffer
+  %ov1_4_1 = buffer.view %ob1_4_1[%orig] : buffer -> view<1x144xi32>
+  %oc1_4_1 = channel.bind<fifo> %ov1_4_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_4_1 = buffer.alloca<workgroup> pool(%cp_4_1) align(64) %s1_sz : buffer
   %sv_4_1 = buffer.view %sb_4_1[%orig] : buffer -> view<1x1xi32>
   %sc_4_1 = channel.bind<fifo> %sv_4_1, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3350,9 +3538,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_4_2 = buffer.alloca<workgroup> pool(%cp_4_2) align(64) %w2_sz : buffer
   %wv_4_2 = buffer.view %wb_4_2[%orig] : buffer -> view<2x4608xi32>
   %wc_4_2 = channel.bind<fifo> %wv_4_2, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_4_2 = buffer.alloca<workgroup> pool(%cp_4_2) align(64) %o1_sz : buffer
-  %ov_4_2 = buffer.view %ob_4_2[%orig] : buffer -> view<1x144xi32>
-  %oc_4_2 = channel.bind<fifo> %ov_4_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_4_2 = buffer.alloca<workgroup> pool(%cp_4_2) align(64) %o1_sz : buffer
+  %ov0_4_2 = buffer.view %ob0_4_2[%orig] : buffer -> view<1x144xi32>
+  %oc0_4_2 = channel.bind<fifo> %ov0_4_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_4_2 = buffer.alloca<workgroup> pool(%cp_4_2) align(64) %o1_sz : buffer
+  %ov1_4_2 = buffer.view %ob1_4_2[%orig] : buffer -> view<1x144xi32>
+  %oc1_4_2 = channel.bind<fifo> %ov1_4_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_4_2 = buffer.alloca<workgroup> pool(%cp_4_2) align(64) %s1_sz : buffer
   %sv_4_2 = buffer.view %sb_4_2[%orig] : buffer -> view<1x1xi32>
   %sc_4_2 = channel.bind<fifo> %sv_4_2, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3364,9 +3555,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_4_3 = buffer.alloca<workgroup> pool(%cp_4_3) align(64) %w2_sz : buffer
   %wv_4_3 = buffer.view %wb_4_3[%orig] : buffer -> view<2x4608xi32>
   %wc_4_3 = channel.bind<fifo> %wv_4_3, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_4_3 = buffer.alloca<workgroup> pool(%cp_4_2) align(64) %o1_sz : buffer
-  %ov_4_3 = buffer.view %ob_4_3[%orig] : buffer -> view<1x144xi32>
-  %oc_4_3 = channel.bind<fifo> %ov_4_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_4_3 = buffer.alloca<workgroup> pool(%cp_4_2) align(64) %o1_sz : buffer
+  %ov0_4_3 = buffer.view %ob0_4_3[%orig] : buffer -> view<1x144xi32>
+  %oc0_4_3 = channel.bind<fifo> %ov0_4_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_4_3 = buffer.alloca<workgroup> pool(%cp_4_2) align(64) %o1_sz : buffer
+  %ov1_4_3 = buffer.view %ob1_4_3[%orig] : buffer -> view<1x144xi32>
+  %oc1_4_3 = channel.bind<fifo> %ov1_4_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_4_3 = buffer.alloca<workgroup> pool(%cp_4_3) align(64) %s1_sz : buffer
   %sv_4_3 = buffer.view %sb_4_3[%orig] : buffer -> view<1x1xi32>
   %sc_4_3 = channel.bind<fifo> %sv_4_3, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3378,9 +3572,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_5_0 = buffer.alloca<workgroup> pool(%cp_5_0) align(64) %w2_sz : buffer
   %wv_5_0 = buffer.view %wb_5_0[%orig] : buffer -> view<2x4608xi32>
   %wc_5_0 = channel.bind<fifo> %wv_5_0, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_5_0 = buffer.alloca<workgroup> pool(%cp_5_0) align(64) %o1_sz : buffer
-  %ov_5_0 = buffer.view %ob_5_0[%orig] : buffer -> view<1x144xi32>
-  %oc_5_0 = channel.bind<fifo> %ov_5_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_5_0 = buffer.alloca<workgroup> pool(%cp_5_0) align(64) %o1_sz : buffer
+  %ov0_5_0 = buffer.view %ob0_5_0[%orig] : buffer -> view<1x144xi32>
+  %oc0_5_0 = channel.bind<fifo> %ov0_5_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_5_0 = buffer.alloca<workgroup> pool(%cp_5_0) align(64) %o1_sz : buffer
+  %ov1_5_0 = buffer.view %ob1_5_0[%orig] : buffer -> view<1x144xi32>
+  %oc1_5_0 = channel.bind<fifo> %ov1_5_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_5_0 = buffer.alloca<workgroup> pool(%cp_5_0) align(64) %s1_sz : buffer
   %sv_5_0 = buffer.view %sb_5_0[%orig] : buffer -> view<1x1xi32>
   %sc_5_0 = channel.bind<fifo> %sv_5_0, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3392,9 +3589,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_5_1 = buffer.alloca<workgroup> pool(%cp_5_1) align(64) %w2_sz : buffer
   %wv_5_1 = buffer.view %wb_5_1[%orig] : buffer -> view<2x4608xi32>
   %wc_5_1 = channel.bind<fifo> %wv_5_1, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_5_1 = buffer.alloca<workgroup> pool(%cp_5_0) align(64) %o1_sz : buffer
-  %ov_5_1 = buffer.view %ob_5_1[%orig] : buffer -> view<1x144xi32>
-  %oc_5_1 = channel.bind<fifo> %ov_5_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_5_1 = buffer.alloca<workgroup> pool(%cp_5_0) align(64) %o1_sz : buffer
+  %ov0_5_1 = buffer.view %ob0_5_1[%orig] : buffer -> view<1x144xi32>
+  %oc0_5_1 = channel.bind<fifo> %ov0_5_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_5_1 = buffer.alloca<workgroup> pool(%cp_5_0) align(64) %o1_sz : buffer
+  %ov1_5_1 = buffer.view %ob1_5_1[%orig] : buffer -> view<1x144xi32>
+  %oc1_5_1 = channel.bind<fifo> %ov1_5_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_5_1 = buffer.alloca<workgroup> pool(%cp_5_1) align(64) %s1_sz : buffer
   %sv_5_1 = buffer.view %sb_5_1[%orig] : buffer -> view<1x1xi32>
   %sc_5_1 = channel.bind<fifo> %sv_5_1, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3406,9 +3606,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_5_2 = buffer.alloca<workgroup> pool(%cp_5_2) align(64) %w2_sz : buffer
   %wv_5_2 = buffer.view %wb_5_2[%orig] : buffer -> view<2x4608xi32>
   %wc_5_2 = channel.bind<fifo> %wv_5_2, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_5_2 = buffer.alloca<workgroup> pool(%cp_5_2) align(64) %o1_sz : buffer
-  %ov_5_2 = buffer.view %ob_5_2[%orig] : buffer -> view<1x144xi32>
-  %oc_5_2 = channel.bind<fifo> %ov_5_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_5_2 = buffer.alloca<workgroup> pool(%cp_5_2) align(64) %o1_sz : buffer
+  %ov0_5_2 = buffer.view %ob0_5_2[%orig] : buffer -> view<1x144xi32>
+  %oc0_5_2 = channel.bind<fifo> %ov0_5_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_5_2 = buffer.alloca<workgroup> pool(%cp_5_2) align(64) %o1_sz : buffer
+  %ov1_5_2 = buffer.view %ob1_5_2[%orig] : buffer -> view<1x144xi32>
+  %oc1_5_2 = channel.bind<fifo> %ov1_5_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_5_2 = buffer.alloca<workgroup> pool(%cp_5_2) align(64) %s1_sz : buffer
   %sv_5_2 = buffer.view %sb_5_2[%orig] : buffer -> view<1x1xi32>
   %sc_5_2 = channel.bind<fifo> %sv_5_2, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3420,9 +3623,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_5_3 = buffer.alloca<workgroup> pool(%cp_5_3) align(64) %w2_sz : buffer
   %wv_5_3 = buffer.view %wb_5_3[%orig] : buffer -> view<2x4608xi32>
   %wc_5_3 = channel.bind<fifo> %wv_5_3, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_5_3 = buffer.alloca<workgroup> pool(%cp_5_2) align(64) %o1_sz : buffer
-  %ov_5_3 = buffer.view %ob_5_3[%orig] : buffer -> view<1x144xi32>
-  %oc_5_3 = channel.bind<fifo> %ov_5_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_5_3 = buffer.alloca<workgroup> pool(%cp_5_2) align(64) %o1_sz : buffer
+  %ov0_5_3 = buffer.view %ob0_5_3[%orig] : buffer -> view<1x144xi32>
+  %oc0_5_3 = channel.bind<fifo> %ov0_5_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_5_3 = buffer.alloca<workgroup> pool(%cp_5_2) align(64) %o1_sz : buffer
+  %ov1_5_3 = buffer.view %ob1_5_3[%orig] : buffer -> view<1x144xi32>
+  %oc1_5_3 = channel.bind<fifo> %ov1_5_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_5_3 = buffer.alloca<workgroup> pool(%cp_5_3) align(64) %s1_sz : buffer
   %sv_5_3 = buffer.view %sb_5_3[%orig] : buffer -> view<1x1xi32>
   %sc_5_3 = channel.bind<fifo> %sv_5_3, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3434,9 +3640,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_6_0 = buffer.alloca<workgroup> pool(%cp_6_0) align(64) %w2_sz : buffer
   %wv_6_0 = buffer.view %wb_6_0[%orig] : buffer -> view<2x4608xi32>
   %wc_6_0 = channel.bind<fifo> %wv_6_0, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_6_0 = buffer.alloca<workgroup> pool(%cp_6_0) align(64) %o1_sz : buffer
-  %ov_6_0 = buffer.view %ob_6_0[%orig] : buffer -> view<1x144xi32>
-  %oc_6_0 = channel.bind<fifo> %ov_6_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_6_0 = buffer.alloca<workgroup> pool(%cp_6_0) align(64) %o1_sz : buffer
+  %ov0_6_0 = buffer.view %ob0_6_0[%orig] : buffer -> view<1x144xi32>
+  %oc0_6_0 = channel.bind<fifo> %ov0_6_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_6_0 = buffer.alloca<workgroup> pool(%cp_6_0) align(64) %o1_sz : buffer
+  %ov1_6_0 = buffer.view %ob1_6_0[%orig] : buffer -> view<1x144xi32>
+  %oc1_6_0 = channel.bind<fifo> %ov1_6_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_6_0 = buffer.alloca<workgroup> pool(%cp_6_0) align(64) %s1_sz : buffer
   %sv_6_0 = buffer.view %sb_6_0[%orig] : buffer -> view<1x1xi32>
   %sc_6_0 = channel.bind<fifo> %sv_6_0, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3448,9 +3657,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_6_1 = buffer.alloca<workgroup> pool(%cp_6_1) align(64) %w2_sz : buffer
   %wv_6_1 = buffer.view %wb_6_1[%orig] : buffer -> view<2x4608xi32>
   %wc_6_1 = channel.bind<fifo> %wv_6_1, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_6_1 = buffer.alloca<workgroup> pool(%cp_6_0) align(64) %o1_sz : buffer
-  %ov_6_1 = buffer.view %ob_6_1[%orig] : buffer -> view<1x144xi32>
-  %oc_6_1 = channel.bind<fifo> %ov_6_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_6_1 = buffer.alloca<workgroup> pool(%cp_6_0) align(64) %o1_sz : buffer
+  %ov0_6_1 = buffer.view %ob0_6_1[%orig] : buffer -> view<1x144xi32>
+  %oc0_6_1 = channel.bind<fifo> %ov0_6_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_6_1 = buffer.alloca<workgroup> pool(%cp_6_0) align(64) %o1_sz : buffer
+  %ov1_6_1 = buffer.view %ob1_6_1[%orig] : buffer -> view<1x144xi32>
+  %oc1_6_1 = channel.bind<fifo> %ov1_6_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_6_1 = buffer.alloca<workgroup> pool(%cp_6_1) align(64) %s1_sz : buffer
   %sv_6_1 = buffer.view %sb_6_1[%orig] : buffer -> view<1x1xi32>
   %sc_6_1 = channel.bind<fifo> %sv_6_1, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3462,9 +3674,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_6_2 = buffer.alloca<workgroup> pool(%cp_6_2) align(64) %w2_sz : buffer
   %wv_6_2 = buffer.view %wb_6_2[%orig] : buffer -> view<2x4608xi32>
   %wc_6_2 = channel.bind<fifo> %wv_6_2, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_6_2 = buffer.alloca<workgroup> pool(%cp_6_2) align(64) %o1_sz : buffer
-  %ov_6_2 = buffer.view %ob_6_2[%orig] : buffer -> view<1x144xi32>
-  %oc_6_2 = channel.bind<fifo> %ov_6_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_6_2 = buffer.alloca<workgroup> pool(%cp_6_2) align(64) %o1_sz : buffer
+  %ov0_6_2 = buffer.view %ob0_6_2[%orig] : buffer -> view<1x144xi32>
+  %oc0_6_2 = channel.bind<fifo> %ov0_6_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_6_2 = buffer.alloca<workgroup> pool(%cp_6_2) align(64) %o1_sz : buffer
+  %ov1_6_2 = buffer.view %ob1_6_2[%orig] : buffer -> view<1x144xi32>
+  %oc1_6_2 = channel.bind<fifo> %ov1_6_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_6_2 = buffer.alloca<workgroup> pool(%cp_6_2) align(64) %s1_sz : buffer
   %sv_6_2 = buffer.view %sb_6_2[%orig] : buffer -> view<1x1xi32>
   %sc_6_2 = channel.bind<fifo> %sv_6_2, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3476,9 +3691,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_6_3 = buffer.alloca<workgroup> pool(%cp_6_3) align(64) %w2_sz : buffer
   %wv_6_3 = buffer.view %wb_6_3[%orig] : buffer -> view<2x4608xi32>
   %wc_6_3 = channel.bind<fifo> %wv_6_3, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_6_3 = buffer.alloca<workgroup> pool(%cp_6_2) align(64) %o1_sz : buffer
-  %ov_6_3 = buffer.view %ob_6_3[%orig] : buffer -> view<1x144xi32>
-  %oc_6_3 = channel.bind<fifo> %ov_6_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_6_3 = buffer.alloca<workgroup> pool(%cp_6_2) align(64) %o1_sz : buffer
+  %ov0_6_3 = buffer.view %ob0_6_3[%orig] : buffer -> view<1x144xi32>
+  %oc0_6_3 = channel.bind<fifo> %ov0_6_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_6_3 = buffer.alloca<workgroup> pool(%cp_6_2) align(64) %o1_sz : buffer
+  %ov1_6_3 = buffer.view %ob1_6_3[%orig] : buffer -> view<1x144xi32>
+  %oc1_6_3 = channel.bind<fifo> %ov1_6_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_6_3 = buffer.alloca<workgroup> pool(%cp_6_3) align(64) %s1_sz : buffer
   %sv_6_3 = buffer.view %sb_6_3[%orig] : buffer -> view<1x1xi32>
   %sc_6_3 = channel.bind<fifo> %sv_6_3, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3490,9 +3708,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_7_0 = buffer.alloca<workgroup> pool(%cp_7_0) align(64) %w2_sz : buffer
   %wv_7_0 = buffer.view %wb_7_0[%orig] : buffer -> view<2x4608xi32>
   %wc_7_0 = channel.bind<fifo> %wv_7_0, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_7_0 = buffer.alloca<workgroup> pool(%cp_7_0) align(64) %o1_sz : buffer
-  %ov_7_0 = buffer.view %ob_7_0[%orig] : buffer -> view<1x144xi32>
-  %oc_7_0 = channel.bind<fifo> %ov_7_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_7_0 = buffer.alloca<workgroup> pool(%cp_7_0) align(64) %o1_sz : buffer
+  %ov0_7_0 = buffer.view %ob0_7_0[%orig] : buffer -> view<1x144xi32>
+  %oc0_7_0 = channel.bind<fifo> %ov0_7_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_7_0 = buffer.alloca<workgroup> pool(%cp_7_0) align(64) %o1_sz : buffer
+  %ov1_7_0 = buffer.view %ob1_7_0[%orig] : buffer -> view<1x144xi32>
+  %oc1_7_0 = channel.bind<fifo> %ov1_7_0, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_7_0 = buffer.alloca<workgroup> pool(%cp_7_0) align(64) %s1_sz : buffer
   %sv_7_0 = buffer.view %sb_7_0[%orig] : buffer -> view<1x1xi32>
   %sc_7_0 = channel.bind<fifo> %sv_7_0, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3504,9 +3725,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_7_1 = buffer.alloca<workgroup> pool(%cp_7_1) align(64) %w2_sz : buffer
   %wv_7_1 = buffer.view %wb_7_1[%orig] : buffer -> view<2x4608xi32>
   %wc_7_1 = channel.bind<fifo> %wv_7_1, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_7_1 = buffer.alloca<workgroup> pool(%cp_7_0) align(64) %o1_sz : buffer
-  %ov_7_1 = buffer.view %ob_7_1[%orig] : buffer -> view<1x144xi32>
-  %oc_7_1 = channel.bind<fifo> %ov_7_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_7_1 = buffer.alloca<workgroup> pool(%cp_7_0) align(64) %o1_sz : buffer
+  %ov0_7_1 = buffer.view %ob0_7_1[%orig] : buffer -> view<1x144xi32>
+  %oc0_7_1 = channel.bind<fifo> %ov0_7_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_7_1 = buffer.alloca<workgroup> pool(%cp_7_0) align(64) %o1_sz : buffer
+  %ov1_7_1 = buffer.view %ob1_7_1[%orig] : buffer -> view<1x144xi32>
+  %oc1_7_1 = channel.bind<fifo> %ov1_7_1, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_7_1 = buffer.alloca<workgroup> pool(%cp_7_1) align(64) %s1_sz : buffer
   %sv_7_1 = buffer.view %sb_7_1[%orig] : buffer -> view<1x1xi32>
   %sc_7_1 = channel.bind<fifo> %sv_7_1, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3518,9 +3742,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_7_2 = buffer.alloca<workgroup> pool(%cp_7_2) align(64) %w2_sz : buffer
   %wv_7_2 = buffer.view %wb_7_2[%orig] : buffer -> view<2x4608xi32>
   %wc_7_2 = channel.bind<fifo> %wv_7_2, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_7_2 = buffer.alloca<workgroup> pool(%cp_7_2) align(64) %o1_sz : buffer
-  %ov_7_2 = buffer.view %ob_7_2[%orig] : buffer -> view<1x144xi32>
-  %oc_7_2 = channel.bind<fifo> %ov_7_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_7_2 = buffer.alloca<workgroup> pool(%cp_7_2) align(64) %o1_sz : buffer
+  %ov0_7_2 = buffer.view %ob0_7_2[%orig] : buffer -> view<1x144xi32>
+  %oc0_7_2 = channel.bind<fifo> %ov0_7_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_7_2 = buffer.alloca<workgroup> pool(%cp_7_2) align(64) %o1_sz : buffer
+  %ov1_7_2 = buffer.view %ob1_7_2[%orig] : buffer -> view<1x144xi32>
+  %oc1_7_2 = channel.bind<fifo> %ov1_7_2, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_7_2 = buffer.alloca<workgroup> pool(%cp_7_2) align(64) %s1_sz : buffer
   %sv_7_2 = buffer.view %sb_7_2[%orig] : buffer -> view<1x1xi32>
   %sc_7_2 = channel.bind<fifo> %sv_7_2, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3532,9 +3759,12 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   %wb_7_3 = buffer.alloca<workgroup> pool(%cp_7_3) align(64) %w2_sz : buffer
   %wv_7_3 = buffer.view %wb_7_3[%orig] : buffer -> view<2x4608xi32>
   %wc_7_3 = channel.bind<fifo> %wv_7_3, %c2 : view<2x4608xi32>, index -> channel<tile<4608xi32>>
-  %ob_7_3 = buffer.alloca<workgroup> pool(%cp_7_2) align(64) %o1_sz : buffer
-  %ov_7_3 = buffer.view %ob_7_3[%orig] : buffer -> view<1x144xi32>
-  %oc_7_3 = channel.bind<fifo> %ov_7_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob0_7_3 = buffer.alloca<workgroup> pool(%cp_7_2) align(64) %o1_sz : buffer
+  %ov0_7_3 = buffer.view %ob0_7_3[%orig] : buffer -> view<1x144xi32>
+  %oc0_7_3 = channel.bind<fifo> %ov0_7_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
+  %ob1_7_3 = buffer.alloca<workgroup> pool(%cp_7_2) align(64) %o1_sz : buffer
+  %ov1_7_3 = buffer.view %ob1_7_3[%orig] : buffer -> view<1x144xi32>
+  %oc1_7_3 = channel.bind<fifo> %ov1_7_3, %c1 : view<1x144xi32>, index -> channel<tile<144xi32>>
   %sb_7_3 = buffer.alloca<workgroup> pool(%cp_7_3) align(64) %s1_sz : buffer
   %sv_7_3 = buffer.view %sb_7_3[%orig] : buffer -> view<1x1xi32>
   %sc_7_3 = channel.bind<fifo> %sv_7_3, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>
@@ -3587,51 +3817,51 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_sw
   pipeline.strand workers([7, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_w_ingress(%w_d, %wo_7, %mt_wc_7) : (buffer, offset, channel<tile<4608xi32>>) }
   pipeline.strand workers([7, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_w_dist4(%mt_wc_7, %wc_1_3, %wc_3_3, %wc_5_3, %wc_7_3) : (channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>) }
   %ho_0_0 = index.constant 0 : offset
-  pipeline.strand workers([0, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_0_0, %ab_0_0, %ab_0_1, %wc_0_0, %wb_0_0, %sc_0_0, %sc_0_1, %c0, %cb_0_0, %oc_0_0, %oc_0_1, %o_d, %ho_0_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([0, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_0_1, %ab_0_1, %ab_0_0, %wc_0_1, %wb_0_1, %sc_0_1, %sc_0_0, %c1, %cb_0_1, %oc_0_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([0, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_0_0, %ab_0_0, %ab_0_1, %wc_0_0, %wb_0_0, %sc_0_0, %sc_0_1, %c0, %cb_0_0, %oc0_0_0, %oc1_0_0, %oc0_0_1, %oc1_0_1, %o_d, %ho_0_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([0, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_0_1, %ab_0_1, %ab_0_0, %wc_0_1, %wb_0_1, %sc_0_1, %sc_0_0, %c1, %cb_0_1, %oc0_0_1, %oc1_0_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_0_2 = index.constant 1152 : offset
-  pipeline.strand workers([0, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_0_2, %ab_0_2, %ab_0_3, %wc_0_2, %wb_0_2, %sc_0_2, %sc_0_3, %c0, %cb_0_2, %oc_0_2, %oc_0_3, %o_d, %ho_0_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([0, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_0_3, %ab_0_3, %ab_0_2, %wc_0_3, %wb_0_3, %sc_0_3, %sc_0_2, %c1, %cb_0_3, %oc_0_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([0, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_0_2, %ab_0_2, %ab_0_3, %wc_0_2, %wb_0_2, %sc_0_2, %sc_0_3, %c0, %cb_0_2, %oc0_0_2, %oc1_0_2, %oc0_0_3, %oc1_0_3, %o_d, %ho_0_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([0, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_0_3, %ab_0_3, %ab_0_2, %wc_0_3, %wb_0_3, %sc_0_3, %sc_0_2, %c1, %cb_0_3, %oc0_0_3, %oc1_0_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_1_0 = index.constant 2304 : offset
-  pipeline.strand workers([1, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_1_0, %ab_1_0, %ab_1_1, %wc_1_0, %wb_1_0, %sc_1_0, %sc_1_1, %c0, %cb_1_0, %oc_1_0, %oc_1_1, %o_d, %ho_1_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([1, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_1_1, %ab_1_1, %ab_1_0, %wc_1_1, %wb_1_1, %sc_1_1, %sc_1_0, %c1, %cb_1_1, %oc_1_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([1, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_1_0, %ab_1_0, %ab_1_1, %wc_1_0, %wb_1_0, %sc_1_0, %sc_1_1, %c0, %cb_1_0, %oc0_1_0, %oc1_1_0, %oc0_1_1, %oc1_1_1, %o_d, %ho_1_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([1, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_1_1, %ab_1_1, %ab_1_0, %wc_1_1, %wb_1_1, %sc_1_1, %sc_1_0, %c1, %cb_1_1, %oc0_1_1, %oc1_1_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_1_2 = index.constant 3456 : offset
-  pipeline.strand workers([1, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_1_2, %ab_1_2, %ab_1_3, %wc_1_2, %wb_1_2, %sc_1_2, %sc_1_3, %c0, %cb_1_2, %oc_1_2, %oc_1_3, %o_d, %ho_1_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([1, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_1_3, %ab_1_3, %ab_1_2, %wc_1_3, %wb_1_3, %sc_1_3, %sc_1_2, %c1, %cb_1_3, %oc_1_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([1, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_1_2, %ab_1_2, %ab_1_3, %wc_1_2, %wb_1_2, %sc_1_2, %sc_1_3, %c0, %cb_1_2, %oc0_1_2, %oc1_1_2, %oc0_1_3, %oc1_1_3, %o_d, %ho_1_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([1, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_1_3, %ab_1_3, %ab_1_2, %wc_1_3, %wb_1_3, %sc_1_3, %sc_1_2, %c1, %cb_1_3, %oc0_1_3, %oc1_1_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_2_0 = index.constant 1253376 : offset
-  pipeline.strand workers([2, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_2_0, %ab_2_0, %ab_2_1, %wc_2_0, %wb_2_0, %sc_2_0, %sc_2_1, %c0, %cb_2_0, %oc_2_0, %oc_2_1, %o_d, %ho_2_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([2, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_2_1, %ab_2_1, %ab_2_0, %wc_2_1, %wb_2_1, %sc_2_1, %sc_2_0, %c1, %cb_2_1, %oc_2_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([2, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_2_0, %ab_2_0, %ab_2_1, %wc_2_0, %wb_2_0, %sc_2_0, %sc_2_1, %c0, %cb_2_0, %oc0_2_0, %oc1_2_0, %oc0_2_1, %oc1_2_1, %o_d, %ho_2_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([2, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_2_1, %ab_2_1, %ab_2_0, %wc_2_1, %wb_2_1, %sc_2_1, %sc_2_0, %c1, %cb_2_1, %oc0_2_1, %oc1_2_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_2_2 = index.constant 1254528 : offset
-  pipeline.strand workers([2, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_2_2, %ab_2_2, %ab_2_3, %wc_2_2, %wb_2_2, %sc_2_2, %sc_2_3, %c0, %cb_2_2, %oc_2_2, %oc_2_3, %o_d, %ho_2_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([2, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_2_3, %ab_2_3, %ab_2_2, %wc_2_3, %wb_2_3, %sc_2_3, %sc_2_2, %c1, %cb_2_3, %oc_2_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([2, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_2_2, %ab_2_2, %ab_2_3, %wc_2_2, %wb_2_2, %sc_2_2, %sc_2_3, %c0, %cb_2_2, %oc0_2_2, %oc1_2_2, %oc0_2_3, %oc1_2_3, %o_d, %ho_2_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([2, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_2_3, %ab_2_3, %ab_2_2, %wc_2_3, %wb_2_3, %sc_2_3, %sc_2_2, %c1, %cb_2_3, %oc0_2_3, %oc1_2_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_3_0 = index.constant 1255680 : offset
-  pipeline.strand workers([3, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_3_0, %ab_3_0, %ab_3_1, %wc_3_0, %wb_3_0, %sc_3_0, %sc_3_1, %c0, %cb_3_0, %oc_3_0, %oc_3_1, %o_d, %ho_3_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([3, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_3_1, %ab_3_1, %ab_3_0, %wc_3_1, %wb_3_1, %sc_3_1, %sc_3_0, %c1, %cb_3_1, %oc_3_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([3, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_3_0, %ab_3_0, %ab_3_1, %wc_3_0, %wb_3_0, %sc_3_0, %sc_3_1, %c0, %cb_3_0, %oc0_3_0, %oc1_3_0, %oc0_3_1, %oc1_3_1, %o_d, %ho_3_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([3, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_3_1, %ab_3_1, %ab_3_0, %wc_3_1, %wb_3_1, %sc_3_1, %sc_3_0, %c1, %cb_3_1, %oc0_3_1, %oc1_3_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_3_2 = index.constant 1256832 : offset
-  pipeline.strand workers([3, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_3_2, %ab_3_2, %ab_3_3, %wc_3_2, %wb_3_2, %sc_3_2, %sc_3_3, %c0, %cb_3_2, %oc_3_2, %oc_3_3, %o_d, %ho_3_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([3, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_3_3, %ab_3_3, %ab_3_2, %wc_3_3, %wb_3_3, %sc_3_3, %sc_3_2, %c1, %cb_3_3, %oc_3_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([3, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_3_2, %ab_3_2, %ab_3_3, %wc_3_2, %wb_3_2, %sc_3_2, %sc_3_3, %c0, %cb_3_2, %oc0_3_2, %oc1_3_2, %oc0_3_3, %oc1_3_3, %o_d, %ho_3_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([3, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_3_3, %ab_3_3, %ab_3_2, %wc_3_3, %wb_3_3, %sc_3_3, %sc_3_2, %c1, %cb_3_3, %oc0_3_3, %oc1_3_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_4_0 = index.constant 2506752 : offset
-  pipeline.strand workers([4, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_4_0, %ab_4_0, %ab_4_1, %wc_4_0, %wb_4_0, %sc_4_0, %sc_4_1, %c0, %cb_4_0, %oc_4_0, %oc_4_1, %o_d, %ho_4_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([4, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_4_1, %ab_4_1, %ab_4_0, %wc_4_1, %wb_4_1, %sc_4_1, %sc_4_0, %c1, %cb_4_1, %oc_4_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([4, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_4_0, %ab_4_0, %ab_4_1, %wc_4_0, %wb_4_0, %sc_4_0, %sc_4_1, %c0, %cb_4_0, %oc0_4_0, %oc1_4_0, %oc0_4_1, %oc1_4_1, %o_d, %ho_4_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([4, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_4_1, %ab_4_1, %ab_4_0, %wc_4_1, %wb_4_1, %sc_4_1, %sc_4_0, %c1, %cb_4_1, %oc0_4_1, %oc1_4_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_4_2 = index.constant 2507904 : offset
-  pipeline.strand workers([4, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_4_2, %ab_4_2, %ab_4_3, %wc_4_2, %wb_4_2, %sc_4_2, %sc_4_3, %c0, %cb_4_2, %oc_4_2, %oc_4_3, %o_d, %ho_4_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([4, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_4_3, %ab_4_3, %ab_4_2, %wc_4_3, %wb_4_3, %sc_4_3, %sc_4_2, %c1, %cb_4_3, %oc_4_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([4, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_4_2, %ab_4_2, %ab_4_3, %wc_4_2, %wb_4_2, %sc_4_2, %sc_4_3, %c0, %cb_4_2, %oc0_4_2, %oc1_4_2, %oc0_4_3, %oc1_4_3, %o_d, %ho_4_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([4, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_4_3, %ab_4_3, %ab_4_2, %wc_4_3, %wb_4_3, %sc_4_3, %sc_4_2, %c1, %cb_4_3, %oc0_4_3, %oc1_4_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_5_0 = index.constant 2509056 : offset
-  pipeline.strand workers([5, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_5_0, %ab_5_0, %ab_5_1, %wc_5_0, %wb_5_0, %sc_5_0, %sc_5_1, %c0, %cb_5_0, %oc_5_0, %oc_5_1, %o_d, %ho_5_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([5, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_5_1, %ab_5_1, %ab_5_0, %wc_5_1, %wb_5_1, %sc_5_1, %sc_5_0, %c1, %cb_5_1, %oc_5_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([5, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_5_0, %ab_5_0, %ab_5_1, %wc_5_0, %wb_5_0, %sc_5_0, %sc_5_1, %c0, %cb_5_0, %oc0_5_0, %oc1_5_0, %oc0_5_1, %oc1_5_1, %o_d, %ho_5_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([5, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_5_1, %ab_5_1, %ab_5_0, %wc_5_1, %wb_5_1, %sc_5_1, %sc_5_0, %c1, %cb_5_1, %oc0_5_1, %oc1_5_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_5_2 = index.constant 2510208 : offset
-  pipeline.strand workers([5, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_5_2, %ab_5_2, %ab_5_3, %wc_5_2, %wb_5_2, %sc_5_2, %sc_5_3, %c0, %cb_5_2, %oc_5_2, %oc_5_3, %o_d, %ho_5_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([5, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_5_3, %ab_5_3, %ab_5_2, %wc_5_3, %wb_5_3, %sc_5_3, %sc_5_2, %c1, %cb_5_3, %oc_5_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([5, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_5_2, %ab_5_2, %ab_5_3, %wc_5_2, %wb_5_2, %sc_5_2, %sc_5_3, %c0, %cb_5_2, %oc0_5_2, %oc1_5_2, %oc0_5_3, %oc1_5_3, %o_d, %ho_5_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([5, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_5_3, %ab_5_3, %ab_5_2, %wc_5_3, %wb_5_3, %sc_5_3, %sc_5_2, %c1, %cb_5_3, %oc0_5_3, %oc1_5_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_6_0 = index.constant 3760128 : offset
-  pipeline.strand workers([6, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_6_0, %ab_6_0, %ab_6_1, %wc_6_0, %wb_6_0, %sc_6_0, %sc_6_1, %c0, %cb_6_0, %oc_6_0, %oc_6_1, %o_d, %ho_6_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([6, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_6_1, %ab_6_1, %ab_6_0, %wc_6_1, %wb_6_1, %sc_6_1, %sc_6_0, %c1, %cb_6_1, %oc_6_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([6, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_6_0, %ab_6_0, %ab_6_1, %wc_6_0, %wb_6_0, %sc_6_0, %sc_6_1, %c0, %cb_6_0, %oc0_6_0, %oc1_6_0, %oc0_6_1, %oc1_6_1, %o_d, %ho_6_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([6, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_6_1, %ab_6_1, %ab_6_0, %wc_6_1, %wb_6_1, %sc_6_1, %sc_6_0, %c1, %cb_6_1, %oc0_6_1, %oc1_6_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_6_2 = index.constant 3761280 : offset
-  pipeline.strand workers([6, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_6_2, %ab_6_2, %ab_6_3, %wc_6_2, %wb_6_2, %sc_6_2, %sc_6_3, %c0, %cb_6_2, %oc_6_2, %oc_6_3, %o_d, %ho_6_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([6, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_6_3, %ab_6_3, %ab_6_2, %wc_6_3, %wb_6_3, %sc_6_3, %sc_6_2, %c1, %cb_6_3, %oc_6_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([6, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_6_2, %ab_6_2, %ab_6_3, %wc_6_2, %wb_6_2, %sc_6_2, %sc_6_3, %c0, %cb_6_2, %oc0_6_2, %oc1_6_2, %oc0_6_3, %oc1_6_3, %o_d, %ho_6_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([6, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_6_3, %ab_6_3, %ab_6_2, %wc_6_3, %wb_6_3, %sc_6_3, %sc_6_2, %c1, %cb_6_3, %oc0_6_3, %oc1_6_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_7_0 = index.constant 3762432 : offset
-  pipeline.strand workers([7, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_7_0, %ab_7_0, %ab_7_1, %wc_7_0, %wb_7_0, %sc_7_0, %sc_7_1, %c0, %cb_7_0, %oc_7_0, %oc_7_1, %o_d, %ho_7_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([7, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_7_1, %ab_7_1, %ab_7_0, %wc_7_1, %wb_7_1, %sc_7_1, %sc_7_0, %c1, %cb_7_1, %oc_7_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([7, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_7_0, %ab_7_0, %ab_7_1, %wc_7_0, %wb_7_0, %sc_7_0, %sc_7_1, %c0, %cb_7_0, %oc0_7_0, %oc1_7_0, %oc0_7_1, %oc1_7_1, %o_d, %ho_7_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([7, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_7_1, %ab_7_1, %ab_7_0, %wc_7_1, %wb_7_1, %sc_7_1, %sc_7_0, %c1, %cb_7_1, %oc0_7_1, %oc1_7_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
   %ho_7_2 = index.constant 3763584 : offset
-  pipeline.strand workers([7, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_7_2, %ab_7_2, %ab_7_3, %wc_7_2, %wb_7_2, %sc_7_2, %sc_7_3, %c0, %cb_7_2, %oc_7_2, %oc_7_3, %o_d, %ho_7_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
-  pipeline.strand workers([7, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_7_3, %ab_7_3, %ab_7_2, %wc_7_3, %wb_7_3, %sc_7_3, %sc_7_2, %c1, %cb_7_3, %oc_7_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>) }
+  pipeline.strand workers([7, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_owner(%ac_7_2, %ab_7_2, %ab_7_3, %wc_7_2, %wb_7_2, %sc_7_2, %sc_7_3, %c0, %cb_7_2, %oc0_7_2, %oc1_7_2, %oc0_7_3, %oc1_7_3, %o_d, %ho_7_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
+  pipeline.strand workers([7, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_worker_peer(%ac_7_3, %ab_7_3, %ab_7_2, %wc_7_3, %wb_7_3, %sc_7_3, %sc_7_2, %c1, %cb_7_3, %oc0_7_3, %oc1_7_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
 }

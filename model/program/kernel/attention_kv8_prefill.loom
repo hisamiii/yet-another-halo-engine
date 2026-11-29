@@ -17,7 +17,7 @@ template.def<@qwen38.attention.query_prepare> device @qwen38_attention_query_pre
   %control_view = buffer.view %control[%control_origin] : buffer -> view<2xi32>
   %token_count_i32 = view.load %control_view[%c0] : view<2xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 512)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
   %token_active = index.cmp ult, %token0, %token_count : index
   scf.if %token_active {
     %token = index.assume %token0 [lt(%token0, %token_count)] : index
@@ -26,7 +26,8 @@ template.def<@qwen38.attention.query_prepare> device @qwen38_attention_query_pre
     %position = index.add %position_base, %token : index
     %linear_position = index.cast %position : index to i32
     %input = index.add %token_begin, %token : index
-    %position_i32 = func.call @qwen38_input_position(%mixed_inputs, %c512, %input_tokens, %input, %lane, %linear_position) : (index, index, buffer, index, index, i32) -> (i32)
+    %input_cap_q = index.constant 1024 : index
+    %position_i32 = func.call @qwen38_input_position(%mixed_inputs, %input_cap_q, %input_tokens, %input, %lane, %linear_position) : (index, index, buffer, index, index, i32) -> (i32)
     %projection_row_bytes = index.constant 49152 : offset
     %activation_row_bytes = index.constant 24576 : offset
     %projection_origin = index.scale %token_begin, %projection_row_bytes : index, offset -> offset
@@ -66,7 +67,7 @@ template.def<@qwen38.attention.query_prepare> device @qwen38_attention_query_pre
 }
 
 kernel.def export("qwen38_attention_query_prepare_prefill") @qwen38_attention_query_prepare_prefill(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 512)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
   %unit = index.constant 1 : index
   %head_count = index.constant 24 : index
   %workgroup_size = index.constant 256 : index
@@ -97,7 +98,7 @@ template.def<@qwen38.attention.kv_prepare> device @qwen38_attention_kv_prepare(%
   %control_view = buffer.view %control[%control_origin] : buffer -> view<2xi32>
   %token_count_i32 = view.load %control_view[%c0] : view<2xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 512)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
   %token_active = index.cmp ult, %token0, %token_count : index
   scf.if %token_active {
     %token = index.assume %token0 [lt(%token0, %token_count)] : index
@@ -111,7 +112,7 @@ template.def<@qwen38.attention.kv_prepare> device @qwen38_attention_kv_prepare(%
     %source_position = index.add %source_base, %token : index
     %linear_position = index.cast %source_position : index to i32
     %input = index.add %token_begin, %token : index
-    %input_capacity = index.constant 512 : index
+    %input_capacity = index.constant 1024 : index
     %source_position_i32 = func.call @qwen38_input_position(%mixed_inputs, %input_capacity, %input_tokens, %input, %lane, %linear_position) : (index, index, buffer, index, index, i32) -> (i32)
     %projection_row_bytes = index.constant 4096 : offset
     %projection_origin = index.scale %token_begin, %projection_row_bytes : index, offset -> offset
@@ -145,7 +146,7 @@ template.def<@qwen38.attention.kv_prepare> device @qwen38_attention_kv_prepare(%
 }
 
 kernel.def export("qwen38_attention_kv_prepare_prefill") @qwen38_attention_kv_prepare_prefill(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 512)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
   %unit = index.constant 1 : index
   %head_count = index.constant 4 : index
   %workgroup_size = index.constant 256 : index

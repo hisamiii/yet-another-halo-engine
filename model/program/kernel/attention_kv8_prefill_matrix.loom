@@ -57,7 +57,7 @@ template.def<@qwen38.attention.matrix> device @qwen38_attention_matrix(%logical_
   %control_view = buffer.view %control[%control_origin] : buffer -> view<2xi32>
   %token_count_i32 = view.load %control_view[%c0] : view<2xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 512)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
   %position_base_i32 = view.load %control_view[%c1] : view<2xi32> -> i32
   %position_base0 = index.cast %position_base_i32 : i32 to index
   %position_base = index.assume %position_base0 [range(%position_base0, 0, 262143)] : index
@@ -378,7 +378,7 @@ template.def<@qwen38.attention.matrix> device @qwen38_attention_matrix(%logical_
 }
 
 kernel.def export("qwen38_attention_prefill_f16_matrix") @qwen38_attention_prefill_f16_matrix(%token_count0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 512)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
   %c1 = index.constant 1 : index
   %c15 = index.constant 15 : index
   %c16 = index.constant 16 : index

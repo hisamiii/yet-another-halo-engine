@@ -17,7 +17,7 @@ config.decl @qwen38.attention.cache_capacity : %value: index where [range(%value
 config.decl @qwen38.attention.pool_capacity : %value: index where [range(%value, 0, 2147483584), multiple_of(%value, 64)]
 
 kernel.def export("qwen38_attention_query_prepare_spans") @qwen38_attention_query_prepare_spans(%token_extent: index, %span_capacity: index) {
-  %tokens = index.assume %token_extent [range(%token_extent, 0, 512)] : index
+  %tokens = index.assume %token_extent [range(%token_extent, 0, 1024)] : index
   %spans = index.assume %span_capacity [range(%span_capacity, 0, 2147483647)] : index
   %heads = index.constant 24 : index
   %threads = index.constant 256 : index
@@ -52,7 +52,7 @@ kernel.def export("qwen38_attention_query_prepare_spans") @qwen38_attention_quer
 }
 
 kernel.def export("qwen38_attention_kv_prepare_spans") @qwen38_attention_kv_prepare_spans(%token_extent: index, %span_capacity: index) {
-  %tokens = index.assume %token_extent [range(%token_extent, 0, 512)] : index
+  %tokens = index.assume %token_extent [range(%token_extent, 0, 1024)] : index
   %spans = index.assume %span_capacity [range(%span_capacity, 0, 2147483647)] : index
   %heads = index.constant 4 : index
   %threads = index.constant 256 : index
@@ -125,7 +125,7 @@ template.def<@qwen38.attention.spans> device @qwen38_attention_spans(%logical_ca
 }
 
 kernel.def export("qwen38_attention_spans_f16_matrix") @qwen38_attention_spans_f16_matrix(%token_capacity: index, %span_capacity: index) {
-  %tokens = index.assume %token_capacity [range(%token_capacity, 1, 512)] : index
+  %tokens = index.assume %token_capacity [range(%token_capacity, 1, 1024)] : index
   %spans = index.assume %span_capacity [range(%span_capacity, 0, 2147483647)] : index
   %c15 = index.constant 15 : index
   %c16 = index.constant 16 : index

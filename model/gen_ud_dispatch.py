@@ -30,7 +30,8 @@ ROLES = [
     "ffn_down",
 ]
 RESIDUAL_ROLES = {"ssm_out", "attn_output", "ffn_down"}
-F32IN_RESIDUAL_ROLES = {"attn_output"}
+F32IN_RESIDUAL_ROLES: set[str] = set()
+WIDE_AF512_ROLES = {"attn_qkv", "attn_gate", "attn_q"}
 
 DECODE_KERNEL = {
     "Q4_K":    "ggml_linear_q4_k_q8_1_x4_ud",
@@ -83,10 +84,11 @@ def main() -> None:
         nbytes = int(t["n_bytes"])
         dk = DECODE_KERNEL[qtype]
         wk = WMMA_KERNEL[qtype]
+        pk_store = wk.replace("_f16_wmma", "_f16_af512") if role in WIDE_AF512_ROLES else wk
         used_decode.add(dk)
         if role in RESIDUAL_ROLES:
             used_decode.add(dk + "_residual")
-        used_wmma.add(wk)
+        used_wmma.add(pk_store)
         if role in RESIDUAL_ROLES:
             if role in F32IN_RESIDUAL_ROLES:
                 used_wmma_res.add(wk.replace("_f16_wmma", "_f32in_wmma_residual"))
@@ -213,10 +215,11 @@ def main() -> None:
             "  scf.switch %layer {",
         ]
         for layer, tname, qtype, nbytes, _, wk in items:
+            sk = wk.replace("_f16_wmma", "_f16_af512") if role in WIDE_AF512_ROLES else wk
             lines += [
                 f"    case {layer} {{",
                 f'      %w = command.parameter %parameters, "{tname}" : view<{nbytes}xi8>',
-                f"      kernel.launch @{wk}[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<{nbytes}xi8>, buffer)",
+                f"      kernel.launch @{sk}[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<{nbytes}xi8>, buffer)",
                 "    }",
             ]
         lines += [
