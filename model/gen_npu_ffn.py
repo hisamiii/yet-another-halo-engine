@@ -213,12 +213,24 @@ def emit_npu_gemm_module(
     N: int = 8704,
     tk: int = 256,
     c_byte_offset: int = 0,
+    m_batches: int = 1,
+    a_m_batches: int | None = None,
+    a_batch_offset: int = 0,
+    h_m_batches: int | None = None,
+    h_batch_offset: int = 0,
+    peer_pingpong: bool = False,
 ) -> str:
     """Emit a self-contained 32-core 4-M-group x 8-N-slice AIE2P kernel module."""
     assert mode in ("swiglu", "down", "proj"), f"unsupported mode: {mode}"
-    assert M == 512, f"M must be 512, got {M}"
-    assert tk == 256, f"tk must be 256, got {tk}"
+    assert M == 512 * m_batches, f"M must be 512 * m_batches ({512 * m_batches}), got {M}"
+    assert m_batches >= 1 and tk == 256, f"unsupported m_batches={m_batches}, tk={tk}"
     assert c_byte_offset % 64 == 0, f"c_byte_offset must be 64B aligned, got {c_byte_offset}"
+    if a_m_batches is None:
+        a_m_batches = m_batches
+    if h_m_batches is None:
+        h_m_batches = m_batches
+    assert a_batch_offset + m_batches <= a_m_batches
+    assert h_batch_offset + m_batches <= h_m_batches
 
     tm = 128
     tn = 64
@@ -234,13 +246,15 @@ def emit_npu_gemm_module(
         n_kc = K // tk
         out_chunk_bytes = 16 * 32 * 9 // 8  # 576 B
         out_chunk_i32 = out_chunk_bytes // 4  # 144
+        peer_slots = 1
     elif mode == "proj":
         assert K % tk == 0 and N % 512 == 0
         n_batches = 1
         n_panels = N // 512
         n_kc = K // tk
-        out_chunk_bytes = 2048
-        out_chunk_i32 = out_chunk_bytes // 4  # 512
+        out_chunk_bytes = 1024 if peer_pingpong else 2048
+        out_chunk_i32 = out_chunk_bytes // 4
+        peer_slots = 2 if peer_pingpong else 1
     else:
         assert K % (2 * tk) == 0 and N % 512 == 0
         n_batches = 2
@@ -248,10 +262,12 @@ def emit_npu_gemm_module(
         n_panels = N // 512
         n_kc = k_half // tk
         # Owner DMAs its own 16384 B %cb directly (zero-copy!), freeing space for
-        # a 2048 B peer handoff channel (8 chunks/panel, owner SRAM = 64516 B <= 65536 B).
-        out_chunk_bytes = 2048
-        out_chunk_i32 = out_chunk_bytes // 4  # 512
+        # a 2048 B peer handoff channel (owner SRAM = 64516 B <= 65536 B).
+        out_chunk_bytes = 1024 if peer_pingpong else 2048
+        out_chunk_i32 = out_chunk_bytes // 4
+        peer_slots = 2 if peer_pingpong else 1
 
+    total_a_batches = m_batches * n_batches
     a_rec_bytes = 16 * tk * 9 // 8  # 4608 B
     a_rec_i32 = a_rec_bytes // 4    # 1152
     w_rec_bytes = tn * tk * 9 // 8  # 18432 B
@@ -269,6 +285,7 @@ def emit_npu_gemm_module(
     )
 
     w_recs_per_ns = n_batches * n_panels * n_kc
+    w_total_recs = m_batches * w_recs_per_ns
     pfx = symbol
     arr_sym = f"{pfx}_array"
     core_sym = f"{pfx}_core"
@@ -368,7 +385,7 @@ def emit_npu_gemm_module(
     e(f"func.def inline @{pfx}_a_ingress(%input: buffer, %base_off: offset, %mt_ch: channel<{ta}>) {{")
     e("  %c0 = index.constant 0 : index")
     e("  %c1 = index.constant 1 : index")
-    e(f"  %total = index.constant {n_batches * a_mt_recs} : index")
+    e(f"  %total = index.constant {total_a_batches * a_mt_recs} : index")
     e(f"  %rec_b = index.constant {a_rec_bytes} : offset")
     e("  scf.for %rec = [%c0 to %total step %c1] {")
     e("    %rel = index.scale %rec, %rec_b : index, offset -> offset")
@@ -412,8 +429,8 @@ def emit_npu_gemm_module(
     e("  %c1 = index.constant 1 : index")
     e(f"  %reps = index.constant {n_panels} : index")
     ind = "  "
-    if n_batches > 1:
-        e(f"  %nb = index.constant {n_batches} : index")
+    if total_a_batches > 1:
+        e(f"  %nb = index.constant {total_a_batches} : index")
         e("  scf.for %b = [%c0 to %nb step %c1] {")
         ind = "    "
     for i in range(a_mt_recs):
@@ -431,7 +448,7 @@ def emit_npu_gemm_module(
     e(f"{ind}}}")
     for i in range(a_mt_recs):
         e(f"{ind}channel.release %e_{i} : read<{ta}>")
-    if n_batches > 1:
+    if total_a_batches > 1:
         e("  }")
     e("  func.return")
     e("}")
@@ -440,10 +457,19 @@ def emit_npu_gemm_module(
     e(f"func.def inline @{pfx}_w_ingress(%input: buffer, %base_off: offset, %mt_ch: channel<{tw}>) {{")
     e("  %c0 = index.constant 0 : index")
     e("  %c1 = index.constant 1 : index")
-    e(f"  %total = index.constant {w_recs_per_ns} : index")
-    e(f"  %rec_b = index.constant {w_rec_bytes} : offset")
+    e(f"  %total = index.constant {w_total_recs} : index")
+    if m_batches > 1:
+        e(f"  %period = index.constant {w_recs_per_ns} : index")
+        e(f"  %rec_b = index.constant {w_rec_bytes} : index")
+    else:
+        e(f"  %rec_b = index.constant {w_rec_bytes} : offset")
     e("  scf.for %rec = [%c0 to %total step %c1] {")
-    e("    %rel = index.scale %rec, %rec_b : index, offset -> offset")
+    if m_batches > 1:
+        e("    %w_idx = index.rem %rec, %period : index")
+        e("    %rel_i = index.mul %w_idx, %rec_b : index")
+        e("    %rel = index.cast %rel_i : index to offset")
+    else:
+        e("    %rel = index.scale %rec, %rec_b : index, offset -> offset")
     e("    %off = index.add %base_off, %rel : offset")
     e(f"    %ext = buffer.view %input[%off] : buffer -> view<{w_rec_i32}xi32>")
     e(f"    %wr, %dst = channel.reserve %mt_ch : channel<{tw}> -> (write<{tw}>, view<{w_rec_i32}xi32>)")
@@ -466,7 +492,7 @@ def emit_npu_gemm_module(
     )
     e("  %c0 = index.constant 0 : index")
     e("  %c1 = index.constant 1 : index")
-    e(f"  %total = index.constant {w_recs_per_ns} : index")
+    e(f"  %total = index.constant {w_total_recs} : index")
     e("  scf.for %rec = [%c0 to %total step %c1] {")
     e(f"    %rd, %pay = channel.acquire %src : channel<{tw}> -> (read<{tw}>, view<{w_rec_i32}xi32>)")
     e(f"    %r0, %r1, %r2, %r3 = channel.fanout %rd : read<{tw}> -> (read<{tw}>, read<{tw}>, read<{tw}>, read<{tw}>)")
@@ -502,7 +528,7 @@ def emit_npu_gemm_module(
         e("  %c0 = index.constant 0 : index")
         e("  %c1 = index.constant 1 : index")
         e("  %c2 = index.constant 2 : index")
-        e(f"  %n_pan = index.constant {n_batches * n_panels} : index")
+        e(f"  %n_pan = index.constant {total_a_batches * n_panels} : index")
         e(f"  %half_mp = index.constant {half_mp} : index")
         e(f"  %a_rec_b = index.constant {a_rec_bytes} : index")
         e(f"  %w_rec_b = index.constant {w_rec_bytes} : index")
@@ -512,7 +538,7 @@ def emit_npu_gemm_module(
         if mode == "swiglu":
             if is_owner:
                 e(f"  %h_pan_b = index.constant {32 * out_chunk_bytes} : offset")
-                e(f"  %h_odd_d = index.constant {n_panels * 32 * out_chunk_bytes} : offset")
+                e(f"  %h_odd_d = index.constant {h_m_batches * n_panels * 32 * out_chunk_bytes} : offset")
                 e(f"  %h_nbr_d = index.constant {out_chunk_bytes} : offset")
             e(f"  %c_bf16 = buffer.view %c_buf[%orig] : buffer -> view<{c_total_bf16}xbf16>")
         else:
@@ -708,7 +734,7 @@ def emit_npu_gemm_module(
     e(f"  %a2_sz = index.constant {2 * a_rec_bytes} : offset")
     e(f"  %c16k_sz = index.constant {c_tile_bytes} : offset")
     e(f"  %w2_sz = index.constant {2 * w_rec_bytes} : offset")
-    e(f"  %o1_sz = index.constant {out_chunk_bytes} : offset")
+    e(f"  %o1_sz = index.constant {peer_slots * out_chunk_bytes} : offset")
     e("  %s1_sz = index.constant 4 : offset")
 
     for col in range(8):
@@ -743,16 +769,17 @@ def emit_npu_gemm_module(
                     e(f"  %oc{k}_{col}_{r} = channel.bind<fifo> %ov{k}_{col}_{r}, %c1 : view<1x{out_chunk_i32}xi32>, index -> channel<{to}>")
             elif r in (1, 3):
                 e(f"  %ob_{col}_{r} = buffer.alloca<workgroup> pool(%cp_{col}_{(r // 2) * 2}) align(64) %o1_sz : buffer")
-                e(f"  %ov_{col}_{r} = buffer.view %ob_{col}_{r}[%orig] : buffer -> view<1x{out_chunk_i32}xi32>")
-                e(f"  %oc_{col}_{r} = channel.bind<fifo> %ov_{col}_{r}, %c1 : view<1x{out_chunk_i32}xi32>, index -> channel<{to}>")
+                e(f"  %ov_{col}_{r} = buffer.view %ob_{col}_{r}[%orig] : buffer -> view<{peer_slots}x{out_chunk_i32}xi32>")
+                slot_c = "%c2" if peer_slots == 2 else "%c1"
+                e(f"  %oc_{col}_{r} = channel.bind<fifo> %ov_{col}_{r}, {slot_c} : view<{peer_slots}x{out_chunk_i32}xi32>, index -> channel<{to}>")
             e(f"  %sb_{col}_{r} = buffer.alloca<workgroup> pool(%cp_{col}_{r}) align(64) %s1_sz : buffer")
             e(f"  %sv_{col}_{r} = buffer.view %sb_{col}_{r}[%orig] : buffer -> view<1x1xi32>")
             e(f"  %sc_{col}_{r} = channel.bind<fifo> %sv_{col}_{r}, %c1 : view<1x1xi32>, index -> channel<tile<1xi32>>")
 
     for g in range(4):
         ce, co = 2 * g, 2 * g + 1
-        e(f"  %ao_{ce} = index.constant {ce * n_batches * a_mt_bytes} : offset")
-        e(f"  %ao_{co} = index.constant {co * n_batches * a_mt_bytes} : offset")
+        e(f"  %ao_{ce} = index.constant {(ce * a_m_batches + a_batch_offset) * n_batches * a_mt_bytes} : offset")
+        e(f"  %ao_{co} = index.constant {(co * a_m_batches + a_batch_offset) * n_batches * a_mt_bytes} : offset")
         e(f"  pipeline.strand workers([{ce}, 2], [1, 1], [1, 1]) {{ func.call @{pfx}_a_ingress(%a_d, %ao_{ce}, %mt_ac_{ce}) : (buffer, offset, channel<{ta}>) }}")
         e(f"  pipeline.strand workers([{co}, 2], [1, 1], [1, 1]) {{ func.call @{pfx}_a_ingress(%a_d, %ao_{co}, %mt_ac_{co}) : (buffer, offset, channel<{ta}>) }}")
         e(f"  pipeline.strand workers([{ce}, 2], [1, 1], [1, 1]) {{ func.call @{pfx}_a_replay(%mt_ac_{ce}, %ac_{ce}_0, %ac_{ce}_2, %ac_{co}_0, %ac_{co}_2) : (channel<{ta}>, channel<{ta}>, channel<{ta}>, channel<{ta}>, channel<{ta}>) }}")
@@ -774,7 +801,7 @@ def emit_npu_gemm_module(
             if r in (0, 2):
                 if mode == "swiglu":
                     ns_own = (col % 2) * 4 + r
-                    h_even = c_byte_offset + (2 * g * n_panels * 32 + ns_own) * out_chunk_bytes
+                    h_even = c_byte_offset + ((2 * g * h_m_batches + h_batch_offset) * n_panels * 32 + ns_own) * out_chunk_bytes
                     e(f"  %ho_{col}_{r} = index.constant {h_even} : offset")
                     e(
                         f"  pipeline.strand workers([{col}, {r + 2}], [1, 1], [1, 1]) {{ "
@@ -787,8 +814,8 @@ def emit_npu_gemm_module(
                         f"channel<{to}>, channel<{to}>, channel<{to}>, channel<{to}>, buffer, offset) }}"
                     )
                 else:
-                    o0 = c_byte_offset + (col * 4 + r) * n_batches * n_panels * c_tile_bytes
-                    o1 = c_byte_offset + (col * 4 + nbr) * n_batches * n_panels * c_tile_bytes
+                    o0 = c_byte_offset + (col * 4 + r) * total_a_batches * n_panels * c_tile_bytes
+                    o1 = c_byte_offset + (col * 4 + nbr) * total_a_batches * n_panels * c_tile_bytes
                     e(f"  %oo_{col}_{r} = index.constant {o0} : offset")
                     e(f"  %oo_{col}_{nbr} = index.constant {o1} : offset")
                     e(
@@ -828,45 +855,81 @@ def emit_npu_gemm_module(
 def main() -> None:
     ap = argparse.ArgumentParser(description="Generate 32-core AIE2P NPU FFN Loom kernels.")
     ap.add_argument("--out-dir", type=pathlib.Path, required=True)
-    ap.add_argument("--M", type=int, default=512)
     ap.add_argument("--H", type=int, default=5120)
     ap.add_argument("--I-npu", type=int, default=8704)
     ap.add_argument("--P1-N", type=int, default=6144)
-    ap.add_argument("--down-c-offset", type=int, default=2949120)
+    ap.add_argument("--QKV-N", type=int, default=3584)
+    ap.add_argument("--down-c-offset", type=int, default=11796480)
+    ap.add_argument("--qkv-c-offset", type=int, default=36962304)
     args = ap.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    sw = emit_npu_gemm_module(
-        symbol=f"npu_ffn_swiglu_{args.M}",
+    sw_lo = emit_npu_gemm_module(
+        symbol="npu_ffn_swiglu_1024_lo",
         mode="swiglu",
-        M=args.M,
+        M=1024,
         K=args.H,
         N=args.I_npu,
         tk=256,
+        m_batches=2,
+        a_m_batches=4,
+        a_batch_offset=0,
+        h_m_batches=4,
+        h_batch_offset=0,
+    )
+    sw_hi = emit_npu_gemm_module(
+        symbol="npu_ffn_swiglu_1024_hi",
+        mode="swiglu",
+        M=1024,
+        K=args.H,
+        N=args.I_npu,
+        tk=256,
+        m_batches=2,
+        a_m_batches=4,
+        a_batch_offset=2,
+        h_m_batches=4,
+        h_batch_offset=2,
     )
     dn = emit_npu_gemm_module(
-        symbol=f"npu_ffn_down_{args.M}",
+        symbol="npu_ffn_down_2048",
         mode="down",
-        M=args.M,
+        M=2048,
         K=args.I_npu,
         N=args.H,
         tk=256,
         c_byte_offset=args.down_c_offset,
+        m_batches=4,
     )
     p1 = emit_npu_gemm_module(
-        symbol=f"npu_proj_{args.M}_{args.P1_N}",
+        symbol=f"npu_proj_2048_{args.P1_N}",
         mode="proj",
-        M=args.M,
+        M=2048,
         K=args.H,
         N=args.P1_N,
         tk=256,
         c_byte_offset=args.down_c_offset,
+        m_batches=4,
     )
-    (args.out_dir / f"npu_ffn_swiglu_{args.M}.loom").write_text(sw)
-    (args.out_dir / f"npu_ffn_down_{args.M}.loom").write_text(dn)
-    (args.out_dir / f"npu_proj_{args.M}_{args.P1_N}.loom").write_text(p1)
-    print(f"Generated {args.out_dir}/npu_ffn_swiglu_{args.M}.loom ({len(sw)} B)")
-    print(f"Generated {args.out_dir}/npu_ffn_down_{args.M}.loom ({len(dn)} B)")
-    print(f"Generated {args.out_dir}/npu_proj_{args.M}_{args.P1_N}.loom ({len(p1)} B)")
+    qkv = emit_npu_gemm_module(
+        symbol=f"npu_proj_2048_{args.QKV_N}",
+        mode="proj",
+        M=2048,
+        K=args.H,
+        N=args.QKV_N,
+        tk=256,
+        c_byte_offset=args.qkv_c_offset,
+        m_batches=4,
+        peer_pingpong=True,
+    )
+    (args.out_dir / "npu_ffn_swiglu_1024_lo.loom").write_text(sw_lo)
+    (args.out_dir / "npu_ffn_swiglu_1024_hi.loom").write_text(sw_hi)
+    (args.out_dir / "npu_ffn_down_2048.loom").write_text(dn)
+    (args.out_dir / f"npu_proj_2048_{args.P1_N}.loom").write_text(p1)
+    (args.out_dir / f"npu_proj_2048_{args.QKV_N}.loom").write_text(qkv)
+    print(f"Generated {args.out_dir}/npu_ffn_swiglu_1024_lo.loom ({len(sw_lo)} B)")
+    print(f"Generated {args.out_dir}/npu_ffn_swiglu_1024_hi.loom ({len(sw_hi)} B)")
+    print(f"Generated {args.out_dir}/npu_ffn_down_2048.loom ({len(dn)} B)")
+    print(f"Generated {args.out_dir}/npu_proj_2048_{args.P1_N}.loom ({len(p1)} B)")
+    print(f"Generated {args.out_dir}/npu_proj_2048_{args.QKV_N}.loom ({len(qkv)} B)")
 
 
 if __name__ == "__main__":

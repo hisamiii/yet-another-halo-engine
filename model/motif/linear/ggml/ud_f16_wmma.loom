@@ -664,14 +664,15 @@ template.def<@ggml.ud.store_group32_f16_lds> device @ggml_ud_store_g32_default(%
 // memory while all 512 threads decode 128 weight rows x K128 into a single 34,816 B padded
 // LDS panel (4x less weight decode traffic vs 128x128). Coalesced wave-private LDS epilogue
 // reuses the weight panel for 16-byte global stores/residual-adds with full tail guards.
-template.decl @ggml.ud.f16_af512.body_kstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %x: buffer, %w: buffer, %y: buffer)
+template.decl @ggml.ud.f16_af512.body_knstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer)
 
-template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_kstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows_arg: index, %k_arg: index, %w_k_arg: index, %n_arg: index, %x_arg: buffer, %w_arg: buffer, %y_arg: buffer) {
+template.def<@ggml.ud.f16_af512.body_knstride> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_knstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows_arg: index, %k_arg: index, %w_k_arg: index, %n_arg: index, %y_stride_arg: index, %x_arg: buffer, %w_arg: buffer, %y_arg: buffer) {
   %x, %w, %y = buffer.assume.noalias %x_arg, %w_arg, %y_arg : buffer, buffer, buffer
   %rows = index.assume %live_rows_arg [range(%live_rows_arg, 1, 2048)] : index
   %k = index.assume %k_arg [range(%k_arg, 256, 32768), multiple_of(%k_arg, 256)] : index
   %w_k = index.assume %w_k_arg [range(%w_k_arg, 256, 32768), multiple_of(%w_k_arg, 256)] : index
   %n = index.assume %n_arg [range(%n_arg, 1, 32768)] : index
+  %y_stride = index.assume %y_stride_arg [range(%y_stride_arg, 1, 32768)] : index
   %origin = index.constant 0 : offset
   %w_lds_bytes = index.constant 34816 : offset
   %c0 = index.constant 0 : index
@@ -775,7 +776,7 @@ template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.
 
     %x_f16_tiled = buffer.view %x[%origin] : buffer -> view<[%t_tiles]x[%k_tiles]x16x16xf16>
     %x_f32_view = buffer.view %x[%origin] : buffer -> view<[%rows]x[%k]xf32>
-    %y_view = buffer.view %y[%origin] : buffer -> view<[%rows]x[%n]xf32>
+    %y_view = buffer.view %y[%origin] : buffer -> view<[%rows]x[%y_stride]xf32>
 
     %w_lds = buffer.alloca<workgroup> align(16) %w_lds_bytes : buffer
     %w_loc = buffer.assume.memory_space<workgroup> %w_lds : buffer
@@ -883,32 +884,32 @@ template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.
             scf.if %tok_ok {
               %btok = index.assume %t_glob [lt(%t_glob, %rows)] : index
               scf.if %vec_ok {
-                %bcol = index.assume %c_glob [lt(%c_glob, %n)] : index
+                %bcol = index.assume %c_glob [lt(%c_glob, %y_stride)] : index
                 %val4 = vector.load %epi_view[%wave, %tr_w, %epi_c_off] : view<16x32x16xf32> -> vector<4xf32>
                 %out4 = scf.if %residual_add -> (vector<4xf32>) {
-                  %prev4 = vector.load %y_view[%btok, %bcol] : view<[%rows]x[%n]xf32> -> vector<4xf32>
+                  %prev4 = vector.load %y_view[%btok, %bcol] : view<[%rows]x[%y_stride]xf32> -> vector<4xf32>
                   %sum4 = vector.addf %prev4, %val4 : vector<4xf32>
                   scf.yield %sum4 : vector<4xf32>
                 } else {
                   scf.yield %val4 : vector<4xf32>
                 }
-                vector.store %out4, %y_view[%btok, %bcol] : vector<4xf32>, view<[%rows]x[%n]xf32>
+                vector.store %out4, %y_view[%btok, %bcol] : vector<4xf32>, view<[%rows]x[%y_stride]xf32>
               } else {
                 scf.for %e = [%c0 to %c4 step %c1] unroll schedule(linear) {
                   %ce = index.add %c_glob, %e : index
                   %ce_ok = index.cmp ult, %ce, %n : index
                   scf.if %ce_ok {
-                    %bce = index.assume %ce [lt(%ce, %n)] : index
+                    %bce = index.assume %ce [lt(%ce, %y_stride)] : index
                     %ec = index.add %epi_c_off, %e : index
                     %val1 = view.load %epi_view[%wave, %tr_w, %ec] : view<16x32x16xf32> -> f32
                     %out1 = scf.if %residual_add -> (f32) {
-                      %prev1 = view.load %y_view[%btok, %bce] : view<[%rows]x[%n]xf32> -> f32
+                      %prev1 = view.load %y_view[%btok, %bce] : view<[%rows]x[%y_stride]xf32> -> f32
                       %sum1 = scalar.addf %prev1, %val1 : f32
                       scf.yield %sum1 : f32
                     } else {
                       scf.yield %val1 : f32
                     }
-                    view.store %out1, %y_view[%btok, %bce] : f32, view<[%rows]x[%n]xf32>
+                    view.store %out1, %y_view[%btok, %bce] : f32, view<[%rows]x[%y_stride]xf32>
                   }
                 }
               }
@@ -919,6 +920,13 @@ template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.
       }
     }
   }
+  template.return
+}
+
+template.decl @ggml.ud.f16_af512.body_kstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %x: buffer, %w: buffer, %y: buffer)
+
+template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_kstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %k: index, %w_k: index, %n: index, %x: buffer, %w: buffer, %y: buffer) {
+  template.apply<@ggml.ud.f16_af512.body_knstride>(%fmt, %block_bytes, %input_is_f16, %residual_add, %live_rows, %k, %w_k, %n, %n, %x, %w, %y) : (index, offset, i1, i1, index, index, index, index, index, buffer, buffer, buffer)
   template.return
 }
 
