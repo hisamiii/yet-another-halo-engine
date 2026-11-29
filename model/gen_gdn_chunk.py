@@ -180,7 +180,7 @@ def gen() -> str:
     e(f"{S}%ctrl_view = buffer.view %epoch[%control_origin] : buffer -> view<1xi32>")
     e(f"{S}%live_i32 = view.load %ctrl_view[%c0] : view<1xi32> -> i32")
     e(f"{S}%live_val = index.cast %live_i32 : i32 to index")
-    e(f"{S}%live = index.assume %live_val [range(%live_val, 1, 1024)] : index")
+    e(f"{S}%live = index.assume %live_val [range(%live_val, 1, 2048)] : index")
     e(f"{S}%nchunks = index.div %live, %c32 : index")
     e(f"{S}%has_chunks = index.cmp ugt, %nchunks, %c0 : index")
     e(f"{S}scf.if %has_chunks {{")

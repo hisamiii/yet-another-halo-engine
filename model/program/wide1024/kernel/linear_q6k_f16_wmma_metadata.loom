@@ -32,7 +32,7 @@ func.def inline @qwen38_q6k_f16_vector4_prescaled(%weight: buffer, %row_byte_bas
 }
 
 template.def<@qwen38.dense_qk_f16_wmma.metadata.body> device @qwen38_dense_qk_f16_wmma_metadata_body(%weight_format: index, %weight_macro_block_byte_count: index, %input_is_f16: i1, %adds_residual: i1, %token_count: index, %input_size0: index, %output_size0: index, %channel_tile: index, %token_tile: index, %channel_tile_width: index, %token_tile_width: index, %channel_group_count: index, %workgroup_size: index, %subgroup_count: index, %workitem: index, %subgroup: index, %lane: index, %input: buffer, %weight: buffer, %output: buffer) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %bounded_input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %bounded_output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c0 = index.constant 0 : index
@@ -483,7 +483,7 @@ template.def<@qwen38.dense_qk_f16_wmma.metadata.body> device @qwen38_dense_qk_f1
 // schedule without rerecording. token_count_data always carries the nonzero
 // logical token count used for body bounds.
 kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f16_wmma_metadata_x128") @qwen38_linear_q6k_f16_wmma_metadata_x128(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c1 = index.constant 1 : index
@@ -512,7 +512,7 @@ kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -527,7 +527,7 @@ kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f
 }
 
 kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f16_wmma_metadata_c128_t128") @qwen38_linear_q6k_f16_wmma_metadata_c128_t128(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c1 = index.constant 1 : index
@@ -553,7 +553,7 @@ kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -570,7 +570,7 @@ kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f
 // Folds the following residual add into the projection epilogue. The output
 // buffer supplies the prior residual value and receives the exact F32 sum.
 kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f16_wmma_metadata_residual_x128") @qwen38_linear_q6k_f16_wmma_metadata_residual_x128(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c1 = index.constant 1 : index
@@ -600,7 +600,7 @@ kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -615,7 +615,7 @@ kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f
 }
 
 kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f16_wmma_metadata_residual_c128_t128") @qwen38_linear_q6k_f16_wmma_metadata_residual_c128_t128(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 5120, 5120)] : index
   %c1 = index.constant 1 : index
@@ -642,7 +642,7 @@ kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 5120, 5120)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -660,7 +660,7 @@ kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f
 // identical to loading the prior F32 tensor and truncating each value before
 // WMMA, but avoids repeating that load and conversion for every output tile.
 kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f16_wmma_metadata_residual_c128_t128_input_f16") @qwen38_linear_q6k_f16_wmma_metadata_residual_c128_t128_input_f16(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 5120, 5120)] : index
   %c1 = index.constant 1 : index
@@ -686,7 +686,7 @@ kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 5120, 5120)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -704,7 +704,7 @@ kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f
 // written directly. Eight waves share one 64-channel by 128-token tile and one
 // decoded Q6_K metadata table without an accumulator transpose through LDS.
 kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f16_wmma_metadata_direct_c64_t128_o5120") @qwen38_linear_q6k_f16_wmma_metadata_direct_c64_t128_o5120(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024), multiple_of(%token_count0, 128)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048), multiple_of(%token_count0, 128)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 5120, 5120)] : index
   %c1 = index.constant 1 : index
@@ -744,7 +744,7 @@ kernel.def target(@qwen38_q6k_metadata_gfx11_wave64) export("qwen38_linear_q6k_f
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 128, 1024), multiple_of(%token_count0, 128)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 128, 2048), multiple_of(%token_count0, 128)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 5120, 5120)] : index
   %quant_block_count = index.div %input_size, %c256 : index

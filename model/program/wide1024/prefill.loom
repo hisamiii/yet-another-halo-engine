@@ -5,9 +5,9 @@
 
 target.decl @qwen38_execution
 
-config.decl @runner.qwen38.prefill_token_count : %value: index where [range(%value, 1, 1024)]
+config.decl @runner.qwen38.prefill_token_count : %value: index where [range(%value, 1, 2048)]
 
-command.decl @qwen38_text_prefill_greedy(%token_count: index) launch(%parameters: buffer, %residual: buffer, %control: buffer, %gdn_state: buffer, %attention_cache: buffer, %token_ids: buffer, %progress: buffer) where [range(%token_count, 1, 1024)]
+command.decl @qwen38_text_prefill_greedy(%token_count: index) launch(%parameters: buffer, %residual: buffer, %control: buffer, %gdn_state: buffer, %attention_cache: buffer, %token_ids: buffer, %progress: buffer) where [range(%token_count, 1, 2048)]
 
 // The grid is a fixed capacity. Active count and absolute position are device
 // control data; padded work cannot advance the persistent model state.

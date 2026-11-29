@@ -37,7 +37,7 @@ template.def<@qwen38.gdn_conv_prepare_prefill.body> device @qwen38_gdn_conv_prep
   %token_count_view = buffer.view %token_count_data[%control_origin] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%token_count_index] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %bounded_token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
@@ -184,7 +184,7 @@ template.def<@qwen38.gdn_conv_prepare_prefill.body> device @qwen38_gdn_conv_prep
 }
 
 kernel.def export("qwen38_gdn_conv_prepare_prefill") @qwen38_gdn_conv_prepare_prefill(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %unit = index.constant 1 : index
   %key_head_count = index.constant 16 : index
   %workgroup_size = index.constant 256 : index
@@ -202,7 +202,7 @@ kernel.def export("qwen38_gdn_conv_prepare_prefill") @qwen38_gdn_conv_prepare_pr
 }
 
 kernel.def export("qwen38_gdn_conv_prepare_prefill_read_only") @qwen38_gdn_conv_prepare_prefill_read_only(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %unit = index.constant 1 : index
   %key_head_count = index.constant 16 : index
   %workgroup_size = index.constant 256 : index
@@ -224,14 +224,14 @@ kernel.def export("qwen38_gdn_conv_prepare_prefill_read_only") @qwen38_gdn_conv_
 // taps read the immutable QKV projection. Returning the last three raw values
 // lets the final token publish exactly the same history as the serial kernel.
 func.def inline @qwen38_gdn_conv_channel_at_token(%token0: index, %channel: index, %qkv_input: buffer, %conv_weight: buffer, %conv_history: buffer) -> (f32, f32, f32, f32) {
-  %token = index.assume %token0 [range(%token0, 0, 1023)] : index
+  %token = index.assume %token0 [range(%token0, 0, 2047)] : index
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
   %c3 = index.constant 3 : index
   %c4 = index.constant 4 : index
   %c0_offset = index.constant 0 : offset
-  %input_view = buffer.view %qkv_input[%c0_offset] : buffer -> view<1024x10240xf32>
+  %input_view = buffer.view %qkv_input[%c0_offset] : buffer -> view<2048x10240xf32>
   %weight_view = buffer.view %conv_weight[%c0_offset] : buffer -> view<40960xf32>
   %history_view = buffer.view %conv_history[%c0_offset] : buffer -> view<30720xf32>
 
@@ -253,32 +253,32 @@ func.def inline @qwen38_gdn_conv_channel_at_token(%token0: index, %channel: inde
 
   %is_token0 = index.cmp eq, %token, %c0 : index
   %tap0, %tap1, %tap2, %tap3 = scf.if %is_token0 -> (f32, f32, f32, f32) {
-    %input0 = view.load %input_view[%c0, %channel] : view<1024x10240xf32> -> f32
+    %input0 = view.load %input_view[%c0, %channel] : view<2048x10240xf32> -> f32
     scf.yield %history0, %history1, %history2, %input0 : f32, f32, f32, f32
   } else {
     %is_token1 = index.cmp eq, %token, %c1 : index
     %token1_tap0, %token1_tap1, %token1_tap2, %token1_tap3 = scf.if %is_token1 -> (f32, f32, f32, f32) {
-      %input0 = view.load %input_view[%c0, %channel] : view<1024x10240xf32> -> f32
-      %input1 = view.load %input_view[%c1, %channel] : view<1024x10240xf32> -> f32
+      %input0 = view.load %input_view[%c0, %channel] : view<2048x10240xf32> -> f32
+      %input1 = view.load %input_view[%c1, %channel] : view<2048x10240xf32> -> f32
       scf.yield %history1, %history2, %input0, %input1 : f32, f32, f32, f32
     } else {
       %is_token2 = index.cmp eq, %token, %c2 : index
       %later_tap0, %later_tap1, %later_tap2, %later_tap3 = scf.if %is_token2 -> (f32, f32, f32, f32) {
-        %input0 = view.load %input_view[%c0, %channel] : view<1024x10240xf32> -> f32
-        %input1 = view.load %input_view[%c1, %channel] : view<1024x10240xf32> -> f32
-        %input2 = view.load %input_view[%c2, %channel] : view<1024x10240xf32> -> f32
+        %input0 = view.load %input_view[%c0, %channel] : view<2048x10240xf32> -> f32
+        %input1 = view.load %input_view[%c1, %channel] : view<2048x10240xf32> -> f32
+        %input2 = view.load %input_view[%c2, %channel] : view<2048x10240xf32> -> f32
         scf.yield %history2, %input0, %input1, %input2 : f32, f32, f32, f32
       } else {
         %source0_raw = index.sub %token, %c3 : index
         %source1_raw = index.sub %token, %c2 : index
         %source2_raw = index.sub %token, %c1 : index
-        %source0 = index.assume %source0_raw [range(%source0_raw, 0, 1020)] : index
-        %source1 = index.assume %source1_raw [range(%source1_raw, 1, 1021)] : index
-        %source2 = index.assume %source2_raw [range(%source2_raw, 2, 1022)] : index
-        %input0 = view.load %input_view[%source0, %channel] : view<1024x10240xf32> -> f32
-        %input1 = view.load %input_view[%source1, %channel] : view<1024x10240xf32> -> f32
-        %input2 = view.load %input_view[%source2, %channel] : view<1024x10240xf32> -> f32
-        %input3 = view.load %input_view[%token, %channel] : view<1024x10240xf32> -> f32
+        %source0 = index.assume %source0_raw [range(%source0_raw, 0, 2044)] : index
+        %source1 = index.assume %source1_raw [range(%source1_raw, 1, 2045)] : index
+        %source2 = index.assume %source2_raw [range(%source2_raw, 2, 2046)] : index
+        %input0 = view.load %input_view[%source0, %channel] : view<2048x10240xf32> -> f32
+        %input1 = view.load %input_view[%source1, %channel] : view<2048x10240xf32> -> f32
+        %input2 = view.load %input_view[%source2, %channel] : view<2048x10240xf32> -> f32
+        %input3 = view.load %input_view[%token, %channel] : view<2048x10240xf32> -> f32
         scf.yield %input0, %input1, %input2, %input3 : f32, f32, f32, f32
       }
       scf.yield %later_tap0, %later_tap1, %later_tap2, %later_tap3 : f32, f32, f32, f32
@@ -321,10 +321,10 @@ template.def<@qwen38.gdn_conv_prepare_prefill.parallel_body> device @qwen38_gdn_
   %token_count_view = buffer.view %token_count_data[%token_count_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%token_count_index] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %bounded_token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %token_active = index.cmp ult, %token, %bounded_token_count : index
   scf.if %token_active {
-    %active_token = index.assume %token [range(%token, 0, 1023), lt(%token, %bounded_token_count)] : index
+    %active_token = index.assume %token [range(%token, 0, 2047), lt(%token, %bounded_token_count)] : index
     %c0 = index.constant 0 : index
     %c1 = index.constant 1 : index
     %c2 = index.constant 2 : index
@@ -338,8 +338,8 @@ template.def<@qwen38.gdn_conv_prepare_prefill.parallel_body> device @qwen38_gdn_
     %c0_f32 = scalar.constant 0.0 : f32
     %c1_f32 = scalar.constant 1.0 : f32
     %c0_offset = index.constant 0 : offset
-    %output_view = buffer.view %qkv_silu[%c0_offset] : buffer -> view<1024x10240xf32>
-    %inverse_norm_view = buffer.view %qk_inverse_norm[%c0_offset] : buffer -> view<1024x32xf32>
+    %output_view = buffer.view %qkv_silu[%c0_offset] : buffer -> view<2048x10240xf32>
+    %inverse_norm_view = buffer.view %qk_inverse_norm[%c0_offset] : buffer -> view<2048x32xf32>
     %history_view = buffer.view %next_conv_history[%c0_offset] : buffer -> view<30720xf32>
 
     %head_channel_base = index.mul %head, %c128 : index
@@ -365,18 +365,18 @@ template.def<@qwen38.gdn_conv_prepare_prefill.parallel_body> device @qwen38_gdn_
     %value1_channel0 = index.add %v_channel_base, %value1_channel_add : index
 
     %qk_value, %next_qk_history0, %next_qk_history1, %next_qk_history2 = func.call @qwen38_gdn_conv_channel_at_token(%active_token, %q_or_k_channel, %qkv_input, %conv_weight, %conv_history) : (index, index, buffer, buffer, buffer) -> (f32, f32, f32, f32)
-    view.store %qk_value, %output_view[%active_token, %q_or_k_channel] : f32, view<1024x10240xf32>
+    view.store %qk_value, %output_view[%active_token, %q_or_k_channel] : f32, view<2048x10240xf32>
     %qk_square = scalar.mulf<reassoc|nnan|ninf|nsz|contract> %qk_value, %qk_value : f32
     %q_square = scf.select %is_q_lane, %qk_square, %c0_f32 : f32
     %k_square = scf.select %is_q_lane, %c0_f32, %qk_square : f32
 
     %v0_value, %next_v0_history0, %next_v0_history1, %next_v0_history2 = func.call @qwen38_gdn_conv_channel_at_token(%active_token, %value0_channel, %qkv_input, %conv_weight, %conv_history) : (index, index, buffer, buffer, buffer) -> (f32, f32, f32, f32)
-    view.store %v0_value, %output_view[%active_token, %value0_channel] : f32, view<1024x10240xf32>
+    view.store %v0_value, %output_view[%active_token, %value0_channel] : f32, view<2048x10240xf32>
 
     %next_v1_history0, %next_v1_history1, %next_v1_history2 = scf.if %has_value1 -> (f32, f32, f32) {
       %value1_channel = index.assume %value1_channel0 [range(%value1_channel0, 4352, 10239)] : index
       %v1_value, %v1_history0, %v1_history1, %v1_history2 = func.call @qwen38_gdn_conv_channel_at_token(%active_token, %value1_channel, %qkv_input, %conv_weight, %conv_history) : (index, index, buffer, buffer, buffer) -> (f32, f32, f32, f32)
-      view.store %v1_value, %output_view[%active_token, %value1_channel] : f32, view<1024x10240xf32>
+      view.store %v1_value, %output_view[%active_token, %value1_channel] : f32, view<2048x10240xf32>
       scf.yield %v1_history0, %v1_history1, %v1_history2 : f32, f32, f32
     } else {
       scf.yield %c0_f32, %c0_f32, %c0_f32 : f32, f32, f32
@@ -394,8 +394,8 @@ template.def<@qwen38.gdn_conv_prepare_prefill.parallel_body> device @qwen38_gdn_
       %k_inverse = scalar.divf<nnan|ninf|nsz|arcp> %c1_f32, %safe_k_length : f32
       %norm_base = index.mul %head, %c2 : index
       %k_norm_index = index.add %norm_base, %c1 : index
-      view.store %q_inverse, %inverse_norm_view[%active_token, %norm_base] : f32, view<1024x32xf32>
-      view.store %k_inverse, %inverse_norm_view[%active_token, %k_norm_index] : f32, view<1024x32xf32>
+      view.store %q_inverse, %inverse_norm_view[%active_token, %norm_base] : f32, view<2048x32xf32>
+      view.store %k_inverse, %inverse_norm_view[%active_token, %k_norm_index] : f32, view<2048x32xf32>
     }
 
     %last_token = index.sub %bounded_token_count, %c1 : index
@@ -429,7 +429,7 @@ template.def<@qwen38.gdn_conv_prepare_prefill.parallel_body> device @qwen38_gdn_
 }
 
 kernel.def export("qwen38_gdn_conv_prepare_prefill_parallel") @qwen38_gdn_conv_prepare_prefill_parallel(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %unit = index.constant 1 : index
   %key_head_count = index.constant 16 : index
   %workgroup_size = index.constant 256 : index
@@ -438,7 +438,7 @@ kernel.def export("qwen38_gdn_conv_prepare_prefill_parallel") @qwen38_gdn_conv_p
   %head0 = kernel.workgroup.id<x> : index
   %head = index.assume %head0 [range(%head0, 0, 15)] : index
   %token0 = kernel.workgroup.id<y> : index
-  %token = index.assume %token0 [range(%token0, 0, 1023)] : index
+  %token = index.assume %token0 [range(%token0, 0, 2047)] : index
   %thread0 = kernel.workitem.id<x> : index
   %thread = index.assume %thread0 [range(%thread0, 0, 255)] : index
   %publish_history = scalar.constant true : i1
@@ -447,7 +447,7 @@ kernel.def export("qwen38_gdn_conv_prepare_prefill_parallel") @qwen38_gdn_conv_p
 }
 
 kernel.def export("qwen38_gdn_conv_prepare_prefill_parallel_read_only") @qwen38_gdn_conv_prepare_prefill_parallel_read_only(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %unit = index.constant 1 : index
   %key_head_count = index.constant 16 : index
   %workgroup_size = index.constant 256 : index
@@ -456,7 +456,7 @@ kernel.def export("qwen38_gdn_conv_prepare_prefill_parallel_read_only") @qwen38_
   %head0 = kernel.workgroup.id<x> : index
   %head = index.assume %head0 [range(%head0, 0, 15)] : index
   %token0 = kernel.workgroup.id<y> : index
-  %token = index.assume %token0 [range(%token0, 0, 1023)] : index
+  %token = index.assume %token0 [range(%token0, 0, 2047)] : index
   %thread0 = kernel.workitem.id<x> : index
   %thread = index.assume %thread0 [range(%thread0, 0, 255)] : index
   %publish_history = scalar.constant false : i1
@@ -580,7 +580,7 @@ template.def<@qwen38.gdn_norm_gate_prefill.body> device @qwen38_gdn_norm_gate_pr
 // Four queued rows per head and execution unit hide short-task latency; at most
 // 128 rows (6,144 groups across all heads) are queued before workers stride.
 kernel.def export("qwen38_gdn_norm_gate_prefill") @qwen38_gdn_norm_gate_prefill(%live_rows: index) {
-  %rows = index.assume %live_rows [range(%live_rows, 0, 1024)] : index
+  %rows = index.assume %live_rows [range(%live_rows, 0, 2048)] : index
   %unit = index.constant 1 : index
   %value_head_count = index.constant 48 : index
   %workgroup_size = index.constant 128 : index
@@ -610,7 +610,7 @@ kernel.def export("qwen38_gdn_norm_gate_prefill") @qwen38_gdn_norm_gate_prefill(
 
 
 kernel.def export("qwen38_gdn_norm_gate_f16_prefill") @qwen38_gdn_norm_gate_f16_prefill(%live_rows: index) {
-  %rows = index.assume %live_rows [range(%live_rows, 0, 1024)] : index
+  %rows = index.assume %live_rows [range(%live_rows, 0, 2048)] : index
   %unit = index.constant 1 : index
   %value_head_count = index.constant 48 : index
   %workgroup_size = index.constant 128 : index
@@ -742,7 +742,7 @@ func.def inline @qwen38_gdn_conv_channel_at_span(%token: index, %span_live: inde
 
 // Token-parallel span conv1d: grid (16 heads, token_cap, spans) reads immutable per-span snapshot.
 kernel.def export("qwen38_gdn_conv_parallel_spans") @qwen38_gdn_conv_parallel_spans(%token_count: index, %span_capacity: index) {
-  %bt = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bt = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %spans = index.assume %span_capacity [range(%span_capacity, 1, 2147483647)] : index
   %heads = index.constant 16 : index
   %threads = index.constant 256 : index
@@ -757,11 +757,11 @@ kernel.def export("qwen38_gdn_conv_parallel_spans") @qwen38_gdn_conv_parallel_sp
     %ctrl_view = buffer.view %epoch[%control_origin] : buffer -> view<1xi32>
     %live_i32 = view.load %ctrl_view[%c0] : view<1xi32> -> i32
     %live0 = index.cast %live_i32 : i32 to index
-    %span_live = index.assume %live0 [range(%live0, 1, 1024)] : index
+    %span_live = index.assume %live0 [range(%live0, 1, 2048)] : index
     %token = kernel.workgroup.id<y> : index
     %tok_active = index.cmp ult, %token, %span_live : index
     scf.if %tok_active {
-      %active_token = index.assume %token [range(%token, 0, 1023), lt(%token, %span_live)] : index
+      %active_token = index.assume %token [range(%token, 0, 2047), lt(%token, %span_live)] : index
       %head0 = kernel.workgroup.id<x> : index
       %head = index.assume %head0 [range(%head0, 0, 15)] : index
       %thread0 = kernel.workitem.id<x> : index

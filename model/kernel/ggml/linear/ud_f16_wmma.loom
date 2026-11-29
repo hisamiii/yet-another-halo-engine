@@ -144,7 +144,7 @@ kernel.def export("ud_cast_f32_to_f16_6144") @ud_cast_f32_to_f16_6144(%tok_cap: 
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_f16_wmma") @ggml_linear_iq4_xs_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -166,7 +166,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_f16_wmma") @ggml_l
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_f16_wmma") @ggml_linear_q3_k_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -188,7 +188,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_f16_wmma") @ggml_lin
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_f16_wmma") @ggml_linear_iq3_s_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -210,7 +210,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_f16_wmma") @ggml_li
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_f16_wmma") @ggml_linear_iq3_xxs_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -232,7 +232,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_f16_wmma") @ggml_
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_f16_wmma") @ggml_linear_iq2_s_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -254,7 +254,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_f16_wmma") @ggml_li
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_f16_wmma") @ggml_linear_iq2_xs_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -276,7 +276,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_f16_wmma") @ggml_l
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_nl_f16_wmma") @ggml_linear_iq4_nl_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -298,7 +298,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_nl_f16_wmma") @ggml_l
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q2_k_f16_wmma") @ggml_linear_q2_k_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -320,7 +320,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q2_k_f16_wmma") @ggml_lin
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f16_wmma") @ggml_linear_q4_k_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -342,7 +342,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f16_wmma") @ggml_lin
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_f16_wmma") @ggml_linear_q5_k_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -364,7 +364,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_f16_wmma") @ggml_lin
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f16_wmma") @ggml_linear_q6_k_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -386,7 +386,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f16_wmma") @ggml_lin
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q8_0_f16_wmma") @ggml_linear_q8_0_f16_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -408,7 +408,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q8_0_f16_wmma") @ggml_lin
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_f16_af512") @ggml_linear_iq4_xs_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -431,7 +431,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_f16_af512") @ggml_
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_f16_af512") @ggml_linear_q3_k_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -454,7 +454,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_f16_af512") @ggml_li
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_f16_af512") @ggml_linear_iq3_s_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -477,7 +477,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_f16_af512") @ggml_l
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_f16_af512") @ggml_linear_iq3_xxs_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -500,7 +500,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_f16_af512") @ggml
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_f16_af512") @ggml_linear_iq2_s_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -523,7 +523,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_f16_af512") @ggml_l
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_f16_af512") @ggml_linear_iq2_xs_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -546,7 +546,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_f16_af512") @ggml_
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_nl_f16_af512") @ggml_linear_iq4_nl_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -569,7 +569,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_nl_f16_af512") @ggml_
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q2_k_f16_af512") @ggml_linear_q2_k_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -592,7 +592,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q2_k_f16_af512") @ggml_li
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f16_af512") @ggml_linear_q4_k_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -615,7 +615,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f16_af512") @ggml_li
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_f16_af512") @ggml_linear_q5_k_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -638,7 +638,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_f16_af512") @ggml_li
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f16_af512") @ggml_linear_q6_k_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -661,7 +661,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f16_af512") @ggml_li
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q8_0_f16_af512") @ggml_linear_q8_0_f16_af512(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -684,7 +684,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q8_0_f16_af512") @ggml_li
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_f16_wmma_residual") @ggml_linear_iq4_xs_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -707,7 +707,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_f16_wmma_residual"
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_f16_wmma_residual") @ggml_linear_q3_k_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -730,7 +730,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_f16_wmma_residual") 
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_f16_wmma_residual") @ggml_linear_iq3_s_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -753,7 +753,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_f16_wmma_residual")
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_f16_wmma_residual") @ggml_linear_iq3_xxs_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -776,7 +776,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_f16_wmma_residual
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_f16_wmma_residual") @ggml_linear_iq2_s_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -799,7 +799,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_f16_wmma_residual")
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_f16_wmma_residual") @ggml_linear_iq2_xs_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -822,7 +822,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_f16_wmma_residual"
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_nl_f16_wmma_residual") @ggml_linear_iq4_nl_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -845,7 +845,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_nl_f16_wmma_residual"
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q2_k_f16_wmma_residual") @ggml_linear_q2_k_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -868,7 +868,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q2_k_f16_wmma_residual") 
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f16_wmma_residual") @ggml_linear_q4_k_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -891,7 +891,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f16_wmma_residual") 
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_f16_wmma_residual") @ggml_linear_q5_k_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -914,7 +914,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_f16_wmma_residual") 
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f16_wmma_residual") @ggml_linear_q6_k_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -937,7 +937,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f16_wmma_residual") 
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q8_0_f16_wmma_residual") @ggml_linear_q8_0_f16_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -960,7 +960,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q8_0_f16_wmma_residual") 
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_f32in_wmma_residual") @ggml_linear_iq4_xs_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -983,7 +983,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_f32in_wmma_residua
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_f32in_wmma_residual") @ggml_linear_q3_k_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1006,7 +1006,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_f32in_wmma_residual"
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_f32in_wmma_residual") @ggml_linear_iq3_s_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1029,7 +1029,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_f32in_wmma_residual
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_f32in_wmma_residual") @ggml_linear_iq3_xxs_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1052,7 +1052,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_f32in_wmma_residu
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_f32in_wmma_residual") @ggml_linear_iq2_s_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1075,7 +1075,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_f32in_wmma_residual
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_f32in_wmma_residual") @ggml_linear_iq2_xs_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1098,7 +1098,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_f32in_wmma_residua
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_nl_f32in_wmma_residual") @ggml_linear_iq4_nl_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1121,7 +1121,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_nl_f32in_wmma_residua
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q2_k_f32in_wmma_residual") @ggml_linear_q2_k_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1144,7 +1144,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q2_k_f32in_wmma_residual"
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f32in_wmma_residual") @ggml_linear_q4_k_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1167,7 +1167,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f32in_wmma_residual"
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_f32in_wmma_residual") @ggml_linear_q5_k_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1190,7 +1190,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_f32in_wmma_residual"
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f32in_wmma_residual") @ggml_linear_q6_k_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1213,7 +1213,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f32in_wmma_residual"
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q8_0_f32in_wmma_residual") @ggml_linear_q8_0_f32in_wmma_residual(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1236,7 +1236,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q8_0_f32in_wmma_residual"
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f32in_wmma") @ggml_linear_q6_k_f32in_wmma(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1276,7 +1276,7 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.dispatch> device @ggml_ud_f16_wmma_sw
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_iq2_s_f16_wmma_swiglu_pair") @ggml_linear_iq2_s_iq2_s_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1299,7 +1299,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_iq2_s_f16_wmma_swig
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_iq3_xxs_f16_wmma_swiglu_pair") @ggml_linear_iq2_s_iq3_xxs_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1322,7 +1322,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_iq3_xxs_f16_wmma_sw
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_iq2_s_f16_wmma_swiglu_pair") @ggml_linear_iq2_xs_iq2_s_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1345,7 +1345,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_iq2_s_f16_wmma_swi
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_iq3_s_f16_wmma_swiglu_pair") @ggml_linear_iq2_xs_iq3_s_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1368,7 +1368,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_iq3_s_f16_wmma_swi
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_iq3_s_f16_wmma_swiglu_pair") @ggml_linear_iq3_s_iq3_s_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1391,7 +1391,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_iq3_s_f16_wmma_swig
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_iq4_xs_f16_wmma_swiglu_pair") @ggml_linear_iq3_s_iq4_xs_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1414,7 +1414,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_iq4_xs_f16_wmma_swi
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_q3_k_f16_wmma_swiglu_pair") @ggml_linear_iq3_s_q3_k_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1437,7 +1437,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_q3_k_f16_wmma_swigl
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_iq2_s_f16_wmma_swiglu_pair") @ggml_linear_iq3_xxs_iq2_s_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1460,7 +1460,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_iq2_s_f16_wmma_sw
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_iq3_s_f16_wmma_swiglu_pair") @ggml_linear_iq3_xxs_iq3_s_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1483,7 +1483,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_iq3_s_f16_wmma_sw
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_iq3_xxs_f16_wmma_swiglu_pair") @ggml_linear_iq3_xxs_iq3_xxs_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1506,7 +1506,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_iq3_xxs_f16_wmma_
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_iq3_s_f16_wmma_swiglu_pair") @ggml_linear_iq4_xs_iq3_s_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1529,7 +1529,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_iq3_s_f16_wmma_swi
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_iq4_xs_f16_wmma_swiglu_pair") @ggml_linear_iq4_xs_iq4_xs_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1552,7 +1552,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_iq4_xs_f16_wmma_sw
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_q4_k_f16_wmma_swiglu_pair") @ggml_linear_iq4_xs_q4_k_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1575,7 +1575,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_q4_k_f16_wmma_swig
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_iq3_s_f16_wmma_swiglu_pair") @ggml_linear_q3_k_iq3_s_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1598,7 +1598,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_iq3_s_f16_wmma_swigl
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_q3_k_f16_wmma_swiglu_pair") @ggml_linear_q3_k_q3_k_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1621,7 +1621,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_q3_k_f16_wmma_swiglu
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_q5_k_f16_wmma_swiglu_pair") @ggml_linear_q5_k_q5_k_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1644,7 +1644,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_q5_k_f16_wmma_swiglu
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_q6_k_f16_wmma_swiglu_pair") @ggml_linear_q6_k_q6_k_f16_wmma_swiglu_pair(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c63 = index.constant 63 : index
@@ -1669,7 +1669,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_q6_k_f16_wmma_swiglu
 // --- Strided-K residual-add AF512 kernels (GPU half of hybrid GPU+NPU FFN split) ---
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_f16_wmma_residual_kstride") @ggml_linear_iq4_xs_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1692,7 +1692,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_f16_wmma_residual_
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_f16_wmma_residual_kstride") @ggml_linear_q3_k_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1715,7 +1715,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q3_k_f16_wmma_residual_ks
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_f16_wmma_residual_kstride") @ggml_linear_iq3_s_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1738,7 +1738,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_f16_wmma_residual_k
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_f16_wmma_residual_kstride") @ggml_linear_iq3_xxs_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1761,7 +1761,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_f16_wmma_residual
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_f16_wmma_residual_kstride") @ggml_linear_iq2_s_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1784,7 +1784,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_s_f16_wmma_residual_k
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_f16_wmma_residual_kstride") @ggml_linear_iq2_xs_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1807,7 +1807,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq2_xs_f16_wmma_residual_
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_nl_f16_wmma_residual_kstride") @ggml_linear_iq4_nl_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1830,7 +1830,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_nl_f16_wmma_residual_
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q2_k_f16_wmma_residual_kstride") @ggml_linear_q2_k_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1853,7 +1853,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q2_k_f16_wmma_residual_ks
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f16_wmma_residual_kstride") @ggml_linear_q4_k_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1876,7 +1876,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f16_wmma_residual_ks
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_f16_wmma_residual_kstride") @ggml_linear_q5_k_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1899,7 +1899,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_f16_wmma_residual_ks
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f16_wmma_residual_kstride") @ggml_linear_q6_k_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index
@@ -1922,7 +1922,7 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f16_wmma_residual_ks
 }
 
 kernel.def target(@ud_wmma_wave32) export("ggml_linear_q8_0_f16_wmma_residual_kstride") @ggml_linear_q8_0_f16_wmma_residual_kstride(%tok: index, %k: index, %n: index) {
-  %bt = index.assume %tok [range(%tok, 1, 1024)] : index
+  %bt = index.assume %tok [range(%tok, 1, 2048)] : index
   %bn = index.assume %n [range(%n, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %c127 = index.constant 127 : index

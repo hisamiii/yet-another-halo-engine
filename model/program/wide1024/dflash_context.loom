@@ -8,7 +8,7 @@ target.decl @qwen38_execution
 // Publishes committed target features into the draft's five K/V plane pairs.
 // The target residual arena carries five concatenated feature taps after its
 // ordinary 512-row residual. Only accepted descriptor prefixes reach the pool.
-config.decl @runner.qwen38.prefill_token_count : %value: index where [range(%value, 1, 1024)]
+config.decl @runner.qwen38.prefill_token_count : %value: index where [range(%value, 1, 2048)]
 
 config.decl @runner.qwen38.span_capacity : %value: index where [range(%value, 1, 2147483647)]
 
@@ -63,7 +63,7 @@ command.def public target(@qwen38_execution) @qwen38_dflash_warm() launch(%param
   %normalized = buffer.alloca<global> align(256) %hidden_bytes : buffer
   %key = buffer.alloca<global> align(256) %key_bytes : buffer
   %value = buffer.alloca<global> align(256) %key_bytes : buffer
-  %feature_origin = index.constant 20971520 : offset
+  %feature_origin = index.constant 41943040 : offset
   %input = buffer.view %residual[%feature_origin] : buffer -> view<[%tokens]x25600xf32>
   %fc = command.parameter %parameters, "fc.weight" : view<73728000xi8>
   %norm = command.parameter %parameters, "enc.output_norm.weight" : view<5120xf32>

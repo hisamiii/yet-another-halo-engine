@@ -101,11 +101,11 @@ def emit() -> str:
     e("")
 
     # Kernel 1: GPU F16 activation -> NPU 4-M-group TK=256 BFP16EBS8 A layout (512-row slice, K multiple of 256).
-    # Emits _512 (rows 0..511) and _512_hi (rows 512..1023, early-exit when live_rows <= 512).
+    # Emits _512 (0..511), _512_hi (512..1023), _512_b2 (1024..1535), _512_b3 (1536..2047).
     # A layout: [mt_col 0..7][kc 0..K/256-1][as 0..3][k_step 0..31][half 0..1][r0 0..7][9 B]
     # where g = mt_col/2, parity = mt_col%2, mp = 2*as + parity, tok = row_base + g*128 + mp*16 + half*8 + r0.
     # 128 threads/WG handle 1 (mt_col, kc, as) = 16 tokens x 256 K = 4608 B (1152 i32 = 9 i32/thread).
-    for suffix, row_base in [("", 0), ("_hi", 512)]:
+    for suffix, row_base in [("", 0), ("_hi", 512), ("_b2", 1024), ("_b3", 1536)]:
         kname = f"gpu_pack_a_bfp16_512{suffix}"
         e(f'kernel.def target(@npu_carrier_wave32) export("{kname}") @{kname}(%k: index) {{')
         e("  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index")
@@ -521,8 +521,8 @@ def emit() -> str:
     # Kernel 4: Unpack 2-batch NPU C_down (BF16 tiled) and sum both K-halves + residual into F32 residual[live_rows, n_out].
     # C_down layout (bf16 u16): [col 0..7][r 0..3][k_half 0..1][panel 0..N/512-1][m16 0..7][np 0..3][hm 0..1][hn 0..1][r0 0..7][c0 0..7]
     # where g = col // 2, ns = (col % 2) * 4 + r, tok = row_base + g*128 + m16*16 + hm*8 + r0, out_col = panel*512 + ns*64 + np*16 + hn*8 + c0.
-    # Emits _512 (rows 0..511) and _512_hi (rows 512..1023, early-exit when live_rows <= 512).
-    for suffix, row_base in [("", 0), ("_hi", 512)]:
+    # Emits _512 (0..511), _512_hi (512..1023), _512_b2 (1024..1535), _512_b3 (1536..2047).
+    for suffix, row_base in [("", 0), ("_hi", 512), ("_b2", 1024), ("_b3", 1536)]:
         kname = f"gpu_unpack_c_down_bf16_residual_512{suffix}"
         e(f'kernel.def target(@npu_carrier_wave32) export("{kname}") @{kname}(%n_out: index) {{')
         e("  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index")
@@ -553,7 +553,7 @@ def emit() -> str:
         e("  %ctrl_view = buffer.view %control[%origin] : buffer -> view<1xi32>")
         e("  %live_i32 = view.load %ctrl_view[0] : view<1xi32> -> i32")
         e("  %live_rows0 = index.cast %live_i32 : i32 to index")
-        e("  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 1024)] : index")
+        e("  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 2048)] : index")
         if row_base > 0:
             e("  %has_hi = index.cmp ugt, %live_rows, %row_base : index")
             e("  scf.if %has_hi {")
@@ -627,7 +627,7 @@ def emit() -> str:
         e("")
 
     # Kernel 5: Unpack 1-batch NPU BF16 tiled output -> overwrite row-major F32 dst[live_rows, n_out].
-    for suffix, row_base in [("", 0), ("_hi", 512)]:
+    for suffix, row_base in [("", 0), ("_hi", 512), ("_b2", 1024), ("_b3", 1536)]:
         kname = f"gpu_unpack_c_bf16_f32_512{suffix}"
         e(f'kernel.def target(@npu_carrier_wave32) export("{kname}") @{kname}(%n_out: index) {{')
         e("  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index")
@@ -658,7 +658,7 @@ def emit() -> str:
         e("  %ctrl_view = buffer.view %control[%origin] : buffer -> view<1xi32>")
         e("  %live_i32 = view.load %ctrl_view[0] : view<1xi32> -> i32")
         e("  %live_rows0 = index.cast %live_i32 : i32 to index")
-        e("  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 1024)] : index")
+        e("  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 2048)] : index")
         if row_base > 0:
             e("  %has_hi = index.cmp ugt, %live_rows, %row_base : index")
             e("  scf.if %has_hi {")

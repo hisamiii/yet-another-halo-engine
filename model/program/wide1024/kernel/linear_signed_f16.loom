@@ -123,7 +123,7 @@ template.decl @qwen38.dense.signed_f16.range(%weight_format: index, %weight_macr
 // panels as the full contraction. The output origin selects its partial plane.
 template.def<@qwen38.dense.signed_f16.range> device @qwen38_dense_signed_f16_body_range(%weight_format: index, %weight_macro_block_byte_count: index, %token_count: index, %input_size0: index, %output_size0: index, %channel_tile: index, %token_tile: index, %channel_tile_width: index, %token_tile_width: index, %channel_group_count: index, %workgroup_size: index, %subgroup_count: index, %workitem: index, %subgroup: index, %lane: index, %block_begin: index, %block_end: index, %output_origin: offset, %input: buffer, %weight: buffer, %output: buffer) {
   %operand_elements = template.apply<@tensor.matrix.f16_16x16x16.operand_elements>() : () -> (index)
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %bounded_input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %bounded_output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c0 = index.constant 0 : index
@@ -381,7 +381,7 @@ template.def<@qwen38.dense.signed_f16.range> device @qwen38_dense_signed_f16_bod
 // schedule without rerecording. token_count_data always carries the nonzero
 // logical token count used for body bounds.
 kernel.def export("qwen38_linear_q6k_f16_c64t64") @qwen38_linear_q6k_f16_c64t64(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c1 = index.constant 1 : index
@@ -408,7 +408,7 @@ kernel.def export("qwen38_linear_q6k_f16_c64t64") @qwen38_linear_q6k_f16_c64t64(
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -423,7 +423,7 @@ kernel.def export("qwen38_linear_q6k_f16_c64t64") @qwen38_linear_q6k_f16_c64t64(
 }
 
 kernel.def export("qwen38_linear_q6k_f16_c64t128") @qwen38_linear_q6k_f16_c64t128(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c1 = index.constant 1 : index
@@ -452,7 +452,7 @@ kernel.def export("qwen38_linear_q6k_f16_c64t128") @qwen38_linear_q6k_f16_c64t12
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -472,7 +472,7 @@ kernel.def export("qwen38_linear_q6k_f16_c64t128") @qwen38_linear_q6k_f16_c64t12
 // The F32 activation is rounded only when forming the F16 matrix operand and all
 // matrix accumulation remains F32.
 kernel.def export("qwen38_linear_q8_0_f16_c64t128") @qwen38_linear_q8_0_f16_c64t128(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c1 = index.constant 1 : index
@@ -502,7 +502,7 @@ kernel.def export("qwen38_linear_q8_0_f16_c64t128") @qwen38_linear_q8_0_f16_c64t
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -520,7 +520,7 @@ kernel.def export("qwen38_linear_q8_0_f16_c64t128") @qwen38_linear_q8_0_f16_c64t
 // The wider panel changes reuse and subgroup ownership, not the operand or
 // accumulation precision.
 kernel.def export("qwen38_linear_q6k_f16_c128t128") @qwen38_linear_q6k_f16_c128t128(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c1 = index.constant 1 : index
@@ -548,7 +548,7 @@ kernel.def export("qwen38_linear_q6k_f16_c128t128") @qwen38_linear_q6k_f16_c128t
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %channel_tile = kernel.workgroup.id<x> : index

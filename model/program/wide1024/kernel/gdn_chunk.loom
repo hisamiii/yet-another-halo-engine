@@ -156,7 +156,7 @@ kernel.def target(@qwen38_gdn_chunk_w32) export("qwen38_gdn_chunk_spans") @qwen3
     %ctrl_view = buffer.view %epoch[%control_origin] : buffer -> view<1xi32>
     %live_i32 = view.load %ctrl_view[%c0] : view<1xi32> -> i32
     %live_val = index.cast %live_i32 : i32 to index
-    %live = index.assume %live_val [range(%live_val, 1, 1024)] : index
+    %live = index.assume %live_val [range(%live_val, 1, 2048)] : index
     %nchunks = index.div %live, %c32 : index
     %has_chunks = index.cmp ugt, %nchunks, %c0 : index
     scf.if %has_chunks {

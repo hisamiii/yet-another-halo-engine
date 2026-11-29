@@ -150,13 +150,13 @@ kernel.def export("qwen38_rmsnorm_f32_prefill_last") @qwen38_rmsnorm_f32_prefill
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c0_offset = index.constant 0 : offset
-  %c512 = index.constant 1024 : index
+  %c512 = index.constant 2048 : index
   %control_view = buffer.view %control[%c0_offset] : buffer -> view<2xi32>
   %token_count_i32 = view.load %control_view[%c0] : view<2xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %last_token0 = index.sub %token_count, %c1 : index
-  %last_token = index.assume %last_token0 [range(%last_token0, 0, 1023)] : index
+  %last_token = index.assume %last_token0 [range(%last_token0, 0, 2047)] : index
   template.apply<@qwen38.rmsnorm_f32.row>(%c512, %last_token, %c0_offset, %epsilon, %input, %weight, %output) : (index, index, offset, f32, buffer, buffer, buffer)
   kernel.return
 }

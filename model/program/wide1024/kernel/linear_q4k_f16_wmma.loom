@@ -11,7 +11,7 @@ template.decl @qwen38.dense_qk_f16_wmma.metadata.body(%weight_format: index, %we
 // the token tile. Runtime token counts mask the final tile without changing
 // its matrix schedule or reading inactive activation rows.
 kernel.def target(@qwen38_q4k_matrix_wave64) @qwen38_linear_q4k_f16_wmma_x64(%tokens0: index, %inputs0: index, %outputs0: index) {
-  %tokens = index.assume %tokens0 [range(%tokens0, 0, 1024)] : index
+  %tokens = index.assume %tokens0 [range(%tokens0, 0, 2048)] : index
   %outputs = index.assume %outputs0 [range(%outputs0, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %channels = index.constant 64 : index
@@ -39,7 +39,7 @@ kernel.def target(@qwen38_q4k_matrix_wave64) @qwen38_linear_q4k_f16_wmma_x64(%to
   %header = buffer.view %control[%origin] : buffer -> view<1xi32>
   %count_word = view.load %header[%c0] : view<1xi32> -> i32
   %count0 = index.cast %count_word : i32 to index
-  %count = index.assume %count0 [range(%count0, 1, 1024)] : index
+  %count = index.assume %count0 [range(%count0, 1, 2048)] : index
   %inputs = index.assume %inputs0 [range(%inputs0, 256, 32768), multiple_of(%inputs0, 256)] : index
   %outputs = index.assume %outputs0 [range(%outputs0, 1, 32768)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -54,7 +54,7 @@ kernel.def target(@qwen38_q4k_matrix_wave64) @qwen38_linear_q4k_f16_wmma_x64(%to
 }
 
 kernel.def target(@qwen38_q4k_matrix_wave64) @qwen38_linear_q4k_f16_wmma_x128(%tokens0: index, %inputs0: index, %outputs0: index) {
-  %tokens = index.assume %tokens0 [range(%tokens0, 0, 1024)] : index
+  %tokens = index.assume %tokens0 [range(%tokens0, 0, 2048)] : index
   %outputs = index.assume %outputs0 [range(%outputs0, 1, 32768)] : index
   %c1 = index.constant 1 : index
   %channels = index.constant 64 : index
@@ -82,7 +82,7 @@ kernel.def target(@qwen38_q4k_matrix_wave64) @qwen38_linear_q4k_f16_wmma_x128(%t
   %header = buffer.view %control[%origin] : buffer -> view<1xi32>
   %count_word = view.load %header[%c0] : view<1xi32> -> i32
   %count0 = index.cast %count_word : i32 to index
-  %count = index.assume %count0 [range(%count0, 1, 1024)] : index
+  %count = index.assume %count0 [range(%count0, 1, 2048)] : index
   %inputs = index.assume %inputs0 [range(%inputs0, 256, 32768), multiple_of(%inputs0, 256)] : index
   %outputs = index.assume %outputs0 [range(%outputs0, 1, 32768)] : index
   %channel_tile = kernel.workgroup.id<x> : index

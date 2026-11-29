@@ -39,8 +39,8 @@ kernel.def export("qwen38_output_normalize_spans") @qwen38_output_normalize_span
     %selection = buffer.view %metadata[%selection_origin] : buffer -> view<[%packet_capacity]xi32>
     %row_word = view.load %selection[%ordinal] : view<[%packet_capacity]xi32> -> i32
     %row_value = index.cast %row_word : i32 to index
-    %row = index.assume %row_value [range(%row_value, 0, 1023)] : index
-    %capacity = index.constant 1024 : index
+    %row = index.assume %row_value [range(%row_value, 0, 2047)] : index
+    %capacity = index.constant 2048 : index
     template.apply<@qwen38.rmsnorm_f32.row>(%capacity, %row, %output_origin, %epsilon, %input, %weight, %output) : (index, index, offset, f32, buffer, buffer, buffer)
   } else {
     %lane = kernel.workitem.id<x> : index

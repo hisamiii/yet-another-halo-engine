@@ -16,7 +16,7 @@ config.decl @qwen38.greedy_argmax.output_capacity : %value: index where [range(%
 // Selects one row. Single-row decode and batched target verification share
 // this exact reduction so tie-breaking cannot drift between generation modes.
 template.def<@qwen38.greedy_argmax_f32.row> device @qwen38_greedy_argmax_f32_row(%row_count0: index, %row0: index, %output_size0: index, %workitem0: index, %logits: buffer, %token_ids: buffer) {
-  %row_count = index.assume %row_count0 [range(%row_count0, 1, 1024)] : index
+  %row_count = index.assume %row_count0 [range(%row_count0, 1, 2048)] : index
   %row = index.assume %row0 [lt(%row0, %row_count)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 256, 262144)] : index
   %workitem = index.assume %workitem0 [range(%workitem0, 0, 255), lt(%workitem0, %output_size)] : index
@@ -68,12 +68,12 @@ kernel.def export("qwen38_greedy_argmax_f32") @qwen38_greedy_argmax_f32(%output_
 }
 
 kernel.def export("qwen38_greedy_argmax_rows_f32") @qwen38_greedy_argmax_rows_f32(%token_count0: index, %output_size: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %c1 = index.constant 1 : index
   %workgroup_size = index.constant 256 : index
   kernel.launch.config workgroups(%token_count, %c1, %c1) workgroup_size(%workgroup_size, %c1, %c1) : index
 } launch(%token_count0: index, %output_size: index, %logits: buffer, %token_ids: buffer) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %output_capacity = config.get @qwen38.greedy_argmax.output_capacity : index
   %bounded_output_size = index.assume %output_size [range(%output_size, 256, 262144), le(%output_size, %output_capacity)] : index
   %row0 = kernel.workgroup.id<x> : index
@@ -86,7 +86,7 @@ kernel.def export("qwen38_greedy_argmax_rows_f32") @qwen38_greedy_argmax_rows_f3
 // Groups stride over the flattened row/tile domain under a positive caller
 // budget. Each tile retains its greatest logit and lowest tied token ID.
 kernel.def export("qwen38_greedy_argmax_partial_rows_f32") @qwen38_greedy_argmax_partial_rows_f32(%token_count0: index, %logit_stride: index, %output_size: index, %workgroup_budget: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %budget = index.assume %workgroup_budget [range(%workgroup_budget, 1, 2147483647)] : index
   %c1 = index.constant 1 : index
   %c4095 = index.constant 4095 : index
@@ -98,7 +98,7 @@ kernel.def export("qwen38_greedy_argmax_partial_rows_f32") @qwen38_greedy_argmax
   %workgroup_size = index.constant 256 : index
   kernel.launch.config workgroups(%groups, %c1, %c1) workgroup_size(%workgroup_size, %c1, %c1) : index
 } launch(%token_count0: index, %logit_stride: index, %output_size: index, %logits: buffer, %partial_logits: buffer, %partial_token_ids: buffer) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %output_capacity = config.get @qwen38.greedy_argmax.output_capacity : index
   %bounded_output_size = index.assume %output_size [range(%output_size, 256, 262144), le(%output_size, %output_capacity)] : index
   %c4095 = index.constant 4095 : index
@@ -122,7 +122,7 @@ kernel.def export("qwen38_greedy_argmax_partial_rows_f32") @qwen38_greedy_argmax
 // the first reduction, so the next legal winner remains available to sampling.
 // Physical row stride may exceed the logical vocabulary; padding never competes.
 template.def<@qwen38.greedy_argmax_f32.partial> device @qwen38_greedy_argmax_f32_partial(%row0: index, %partial0: index, %token_count0: index, %logit_stride0: index, %output_size: index, %excluded_id: i32, %logits: buffer, %partial_logits: buffer, %partial_token_ids: buffer) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %logit_stride = index.assume %logit_stride0 [range(%logit_stride0, 256, 262144)] : index
   %bounded_output_size = index.assume %output_size [range(%output_size, 256, 262144), le(%output_size, %logit_stride)] : index
   %c0 = index.constant 0 : index
@@ -188,7 +188,7 @@ template.def<@qwen38.greedy_argmax_f32.partial> device @qwen38_greedy_argmax_f32
 
 // Reduces the tile winners produced by qwen38_greedy_argmax_partial_rows_f32.
 kernel.def export("qwen38_greedy_argmax_reduce_rows_f32") @qwen38_greedy_argmax_reduce_rows_f32(%token_count0: index, %output_size: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %c1 = index.constant 1 : index
   %workgroup_size = index.constant 256 : index
   kernel.launch.config workgroups(%token_count, %c1, %c1) workgroup_size(%workgroup_size, %c1, %c1) : index
@@ -199,7 +199,7 @@ kernel.def export("qwen38_greedy_argmax_reduce_rows_f32") @qwen38_greedy_argmax_
 }
 
 template.def<@qwen38.greedy_argmax_f32.reduce> device @qwen38_greedy_argmax_f32_reduce(%output_capacity: index, %token_count0: index, %output_size: index, %partial_logits: buffer, %partial_token_ids: buffer, %token_ids: buffer) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %bounded_output_size = index.assume %output_size [range(%output_size, 256, 262144), le(%output_size, %output_capacity)] : index
   %c0 = index.constant 0 : index
   %c4095 = index.constant 4095 : index

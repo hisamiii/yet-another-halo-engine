@@ -177,7 +177,7 @@ def emit() -> str:
     e("  %ctrl_view = buffer.view %control[%control_origin] : buffer -> view<2xi32>")
     e("  %tok_i32 = view.load %ctrl_view[0] : view<2xi32> -> i32")
     e("  %tok0 = index.cast %tok_i32 : i32 to index")
-    e("  %token_count = index.assume %tok0 [range(%tok0, 1, 1024)] : index")
+    e("  %token_count = index.assume %tok0 [range(%tok0, 1, 2048)] : index")
     e("  %pos_i32 = view.load %ctrl_view[1] : view<2xi32> -> i32")
     e("  %pos0 = index.cast %pos_i32 : i32 to index")
     e("  %pos_base = index.assume %pos0 [range(%pos0, 0, 262143)] : index")
@@ -425,7 +425,7 @@ def emit() -> str:
 
     # Exported non-span prefill entry point (exact same ABI as previous qwen38_attention_prefill_f16_matrix)
     e('kernel.def target(@qwen38_attn_fa_wave32) export("qwen38_attention_prefill_f16_matrix") @qwen38_attention_prefill_f16_matrix(%token_count0: index) {')
-    e("  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index")
+    e("  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index")
     e("  %c1 = index.constant 1 : index")
     e("  %c12 = index.constant 12 : index")
     e("  %c31 = index.constant 31 : index")

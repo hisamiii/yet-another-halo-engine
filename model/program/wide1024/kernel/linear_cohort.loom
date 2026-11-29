@@ -1,7 +1,7 @@
 // Model leaves bind cohort capacity and projection bounds. Shared GGML motifs
 // receive SSA geometry and retain all checkpoint bits and scale metadata.
 
-config.decl @runner.qwen38.prefill_token_count : %value: index where [range(%value, 1, 1024)]
+config.decl @runner.qwen38.prefill_token_count : %value: index where [range(%value, 1, 2048)]
 
 func.decl @ggml_linear_q5k_q8_1_cohort(%rows: index, %weight_channels: index, %inputs: index, %outputs: index, %input: buffer, %weight: buffer, %output: buffer)
 

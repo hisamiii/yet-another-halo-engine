@@ -18,7 +18,7 @@ config.decl @qwen38.attention.cache_capacity : %value: index where [range(%value
 config.decl @qwen38.attention.pool_capacity : %value: index where [range(%value, 0, 2147483584), multiple_of(%value, 64)]
 
 kernel.def export("qwen38_attention_query_prepare_spans") @qwen38_attention_query_prepare_spans(%token_extent: index, %span_capacity: index) {
-  %tokens = index.assume %token_extent [range(%token_extent, 0, 1024)] : index
+  %tokens = index.assume %token_extent [range(%token_extent, 0, 2048)] : index
   %spans = index.assume %span_capacity [range(%span_capacity, 0, 2147483647)] : index
   %heads = index.constant 24 : index
   %threads = index.constant 256 : index
@@ -53,7 +53,7 @@ kernel.def export("qwen38_attention_query_prepare_spans") @qwen38_attention_quer
 }
 
 kernel.def export("qwen38_attention_query_prepare_half_spans") @qwen38_attention_query_prepare_half_spans(%token_extent: index, %span_capacity: index) {
-  %tokens = index.assume %token_extent [range(%token_extent, 0, 1024)] : index
+  %tokens = index.assume %token_extent [range(%token_extent, 0, 2048)] : index
   %spans = index.assume %span_capacity [range(%span_capacity, 0, 2147483647)] : index
   %heads = index.constant 12 : index
   %threads = index.constant 256 : index
@@ -88,7 +88,7 @@ kernel.def export("qwen38_attention_query_prepare_half_spans") @qwen38_attention
 }
 
 kernel.def export("qwen38_attention_kv_prepare_spans") @qwen38_attention_kv_prepare_spans(%token_extent: index, %span_capacity: index) {
-  %tokens = index.assume %token_extent [range(%token_extent, 0, 1024)] : index
+  %tokens = index.assume %token_extent [range(%token_extent, 0, 2048)] : index
   %spans = index.assume %span_capacity [range(%span_capacity, 0, 2147483647)] : index
   %heads = index.constant 4 : index
   %threads = index.constant 256 : index
@@ -163,7 +163,7 @@ template.def<@qwen38.attention.spans> device @qwen38_attention_spans(%logical_ca
 amdgpu.target<gfx11-generic> @qwen38_attn_spans_wave32 {subgroup_size = 32}
 
 kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_spans_f16_matrix") @qwen38_attention_spans_f16_matrix(%token_capacity: index, %span_capacity: index) {
-  %tokens = index.assume %token_capacity [range(%token_capacity, 1, 1024)] : index
+  %tokens = index.assume %token_capacity [range(%token_capacity, 1, 2048)] : index
   %spans = index.assume %span_capacity [range(%span_capacity, 0, 2147483647)] : index
   %c31 = index.constant 31 : index
   %c32 = index.constant 32 : index

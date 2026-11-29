@@ -10,12 +10,12 @@ template.decl @normalization.rms_row_f32.values(%width: index, %threads: index, 
 // workload value; fixed row widths preserve exact launch geometry and let one
 // compiled entry cover every prefill length through 512.
 kernel.def export("qwen38_rmsnorm_f32_prefill") @qwen38_rmsnorm_f32_prefill(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %unit = index.constant 1 : index
   %workgroup_size = index.constant 256 : index
   kernel.launch.config workgroups(%unit, %bounded_token_count, %unit) workgroup_size(%workgroup_size, %unit, %unit) : index
 } launch(%token_count: index, %epsilon: f32, %input: buffer, %weight: buffer, %output: buffer) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %token0 = kernel.workgroup.id<y> : index
   %token = index.assume %token0 [lt(%token0, %bounded_token_count)] : index
   %width = index.constant 5120 : index
@@ -75,13 +75,13 @@ kernel.def export("qwen38_rmsnorm_f16_prefill") @qwen38_rmsnorm_f16_prefill(%tok
 }
 
 kernel.def export("qwen38_residual_add_f32_prefill") @qwen38_residual_add_f32_prefill(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 0, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 0, 2048)] : index
   %unit = index.constant 1 : index
   %workgroup_count = index.constant 5 : index
   %workgroup_size = index.constant 256 : index
   kernel.launch.config workgroups(%workgroup_count, %bounded_token_count, %unit) workgroup_size(%workgroup_size, %unit, %unit) : index
 } launch(%token_count: index, %lhs: buffer, %rhs: buffer, %output: buffer) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %workgroup = kernel.workgroup.id<x> : index
   %token0 = kernel.workgroup.id<y> : index
   %token = index.assume %token0 [lt(%token0, %bounded_token_count)] : index
@@ -104,13 +104,13 @@ kernel.def export("qwen38_residual_add_f32_prefill") @qwen38_residual_add_f32_pr
 }
 
 kernel.def export("qwen38_swiglu_f32_prefill") @qwen38_swiglu_f32_prefill(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 0, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 0, 2048)] : index
   %unit = index.constant 1 : index
   %workgroup_count = index.constant 68 : index
   %workgroup_size = index.constant 256 : index
   kernel.launch.config workgroups(%workgroup_count, %bounded_token_count, %unit) workgroup_size(%workgroup_size, %unit, %unit) : index
 } launch(%token_count: index, %gate: buffer, %up: buffer, %output: buffer) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %workgroup = kernel.workgroup.id<x> : index
   %token0 = kernel.workgroup.id<y> : index
   %token = index.assume %token0 [lt(%token0, %bounded_token_count)] : index

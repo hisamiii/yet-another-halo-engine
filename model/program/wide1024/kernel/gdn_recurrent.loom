@@ -48,7 +48,7 @@ template.def<@qwen38.gdn_recurrent_columns.body> device @qwen38_gdn_recurrent_co
   %control_view = buffer.view %control[%control_origin] : buffer -> view<1xi32>
   %live_i32 = view.load %control_view[%c0] : view<1xi32> -> i32
   %live_value = index.cast %live_i32 : i32 to index
-  %live = index.assume %live_value [range(%live_value, 1, 1024)] : index
+  %live = index.assume %live_value [range(%live_value, 1, 2048)] : index
   %start_token = scf.if %tail_only -> (index) {
     %nchunks = index.div %live, %c32 : index
     %tb = index.mul %nchunks, %c32 : index
@@ -119,7 +119,7 @@ template.def<@qwen38.gdn_recurrent_columns.body> device @qwen38_gdn_recurrent_co
 }
 
 kernel.def export("qwen38_gdn_recurrent_prefill") @qwen38_gdn_recurrent_prefill(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %unit = index.constant 1 : index
   %value_head_count = index.constant 48 : index
   %column_tile_count = index.constant 4 : index
@@ -145,7 +145,7 @@ kernel.def export("qwen38_gdn_recurrent_prefill") @qwen38_gdn_recurrent_prefill(
 }
 
 kernel.def export("qwen38_gdn_recurrent_prefill_read_only") @qwen38_gdn_recurrent_prefill_read_only(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %unit = index.constant 1 : index
   %value_head_count = index.constant 48 : index
   %column_tile_count = index.constant 4 : index

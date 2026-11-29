@@ -32,7 +32,7 @@ kernel.def export("qwen38_mtp_shift_spans") @qwen38_mtp_shift_spans(%span_capaci
     %descriptor = buffer.view %metadata[%origin] : buffer -> view<6xi32>
     %count_word = view.load %descriptor[0] : view<6xi32> -> i32
     %count_value = index.cast %count_word : i32 to index
-    %count = index.assume %count_value [range(%count_value, 1, 1024)] : index
+    %count = index.assume %count_value [range(%count_value, 1, 2048)] : index
     %tile_value = kernel.workgroup.id<x> : index
     %tile = index.assume %tile_value [range(%tile_value, 0, 4)] : index
     %thread_value = kernel.workitem.id<x> : index
@@ -45,27 +45,27 @@ kernel.def export("qwen38_mtp_shift_spans") @qwen38_mtp_shift_spans(%span_capaci
     %c4 = index.constant 4 : index
     %element = index.mul %packet, %c4 : index
     %c0_2 = index.constant 0 : offset
-    %inputs = buffer.view %normalized[%c0_2] : buffer -> view<1024x5120xf32>
+    %inputs = buffer.view %normalized[%c0_2] : buffer -> view<2048x5120xf32>
     %carry_row_bytes = index.constant 20480 : offset
     %carry_origin = index.scale %row, %carry_row_bytes : index, offset -> offset
     %prior = buffer.view %carry[%carry_origin] : buffer -> view<5120xf32>
-    %outputs = buffer.view %shifted[%c0_2] : buffer -> view<1024x5120xf32>
+    %outputs = buffer.view %shifted[%c0_2] : buffer -> view<2048x5120xf32>
     scf.for %token = [%c0 to %count step %c1_2] {
       // The validated packed partition fits the activation matrix, including
       // each span's begin plus length; separate descriptor words carry it.
       %destination_value = index.add %begin, %token : index
-      %destination = index.assume %destination_value [range(%destination_value, 0, 1023)] : index
+      %destination = index.assume %destination_value [range(%destination_value, 0, 2047)] : index
       %first = index.cmp eq, %token, %c0 : index
       %hidden = scf.if %first -> (vector<4xf32>) {
         %value = vector.load %prior[%element] : view<5120xf32> -> vector<4xf32>
         scf.yield %value : vector<4xf32>
       } else {
         %source_value = index.sub %destination, %c1_2 : index
-        %source = index.assume %source_value [range(%source_value, 0, 1022)] : index
-        %value = vector.load %inputs[%source, %element] : view<1024x5120xf32> -> vector<4xf32>
+        %source = index.assume %source_value [range(%source_value, 0, 2046)] : index
+        %value = vector.load %inputs[%source, %element] : view<2048x5120xf32> -> vector<4xf32>
         scf.yield %value : vector<4xf32>
       }
-      vector.store %hidden, %outputs[%destination, %element] : vector<4xf32>, view<1024x5120xf32>
+      vector.store %hidden, %outputs[%destination, %element] : vector<4xf32>, view<2048x5120xf32>
     }
   }
   kernel.return
@@ -92,7 +92,7 @@ kernel.def export("qwen38_mtp_save_carry") @qwen38_mtp_save_carry(%span_capacity
     %end = index.add %begin, %count : index
     // Every active packed span is nonempty and ends within 512 tokens.
     %last_value = index.sub %end, %c1_2 : index
-    %last = index.assume %last_value [range(%last_value, 0, 1023)] : index
+    %last = index.assume %last_value [range(%last_value, 0, 2047)] : index
     %tile = kernel.workgroup.id<x> : index
     %thread = kernel.workitem.id<x> : index
     %width = index.constant 256 : index
@@ -101,11 +101,11 @@ kernel.def export("qwen38_mtp_save_carry") @qwen38_mtp_save_carry(%span_capacity
     %c4 = index.constant 4 : index
     %element = index.mul %packet, %c4 : index
     %c0_2 = index.constant 0 : offset
-    %inputs = buffer.view %normalized[%c0_2] : buffer -> view<1024x5120xf32>
+    %inputs = buffer.view %normalized[%c0_2] : buffer -> view<2048x5120xf32>
     %carry_row_bytes = index.constant 20480 : offset
     %carry_origin = index.scale %row, %carry_row_bytes : index, offset -> offset
     %outputs = buffer.view %carry[%carry_origin] : buffer -> view<5120xf32>
-    %value = vector.load %inputs[%last, %element] : view<1024x5120xf32> -> vector<4xf32>
+    %value = vector.load %inputs[%last, %element] : view<2048x5120xf32> -> vector<4xf32>
     vector.store %value, %outputs[%element] : vector<4xf32>, view<5120xf32>
   }
   kernel.return
@@ -135,10 +135,10 @@ kernel.def export("qwen38_mtp_gather_carry") @qwen38_mtp_gather_carry(%span_capa
     %carry_row_bytes = index.constant 20480 : offset
     %carry_origin = index.scale %row, %carry_row_bytes : index, offset -> offset
     %inputs = buffer.view %carry[%carry_origin] : buffer -> view<5120xf32>
-    %outputs = buffer.view %hidden[%c0_2] : buffer -> view<1024x5120xf32>
-    %destination = index.assume %begin [range(%begin, 0, 1023)] : index
+    %outputs = buffer.view %hidden[%c0_2] : buffer -> view<2048x5120xf32>
+    %destination = index.assume %begin [range(%begin, 0, 2047)] : index
     %value = vector.load %inputs[%element] : view<5120xf32> -> vector<4xf32>
-    vector.store %value, %outputs[%destination, %element] : vector<4xf32>, view<1024x5120xf32>
+    vector.store %value, %outputs[%destination, %element] : vector<4xf32>, view<2048x5120xf32>
   }
   kernel.return
 }
@@ -149,7 +149,7 @@ kernel.def export("qwen38_mtp_gather_carry") @qwen38_mtp_gather_carry(%span_capa
 template.decl @qwen38.mtp_rmsnorm_concat_f32_prefill.body(%token_capacity0: index, %column_offset: index, %epsilon: f32, %input: buffer, %weight: buffer, %output: buffer)
 
 template.def<@qwen38.mtp_rmsnorm_concat_f32_prefill.body> device @qwen38_mtp_rmsnorm_concat_f32_prefill_body(%token_capacity0: index, %column_offset: index, %epsilon: f32, %input: buffer, %weight: buffer, %output: buffer) {
-  %token_capacity = index.assume %token_capacity0 [range(%token_capacity0, 1, 1024)] : index
+  %token_capacity = index.assume %token_capacity0 [range(%token_capacity0, 1, 2048)] : index
   %token_value = kernel.workgroup.id<y> : index
   %token = index.assume %token_value [lt(%token_value, %token_capacity)] : index
   %width = index.constant 5120 : index
@@ -167,7 +167,7 @@ template.def<@qwen38.mtp_rmsnorm_concat_f32_prefill.body> device @qwen38_mtp_rms
 }
 
 kernel.def export("qwen38_mtp_rmsnorm_concat_embedding_f32_prefill") @qwen38_mtp_rmsnorm_concat_embedding_f32_prefill(%token_count0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %c1 = index.constant 1 : index
   %workgroup_size = index.constant 256 : index
   kernel.launch.config workgroups(%c1, %token_count, %c1) workgroup_size(%workgroup_size, %c1, %c1) : index
@@ -178,7 +178,7 @@ kernel.def export("qwen38_mtp_rmsnorm_concat_embedding_f32_prefill") @qwen38_mtp
 }
 
 kernel.def export("qwen38_mtp_rmsnorm_concat_hidden_f32_prefill") @qwen38_mtp_rmsnorm_concat_hidden_f32_prefill(%token_count0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %c1 = index.constant 1 : index
   %workgroup_size = index.constant 256 : index
   kernel.launch.config workgroups(%c1, %token_count, %c1) workgroup_size(%workgroup_size, %c1, %c1) : index

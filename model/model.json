@@ -492,7 +492,7 @@
       "execution": {
         "rows": 2,
         "context_capacity": 32768,
-        "prefill_capacity": 1024,
+        "prefill_capacity": 2048,
         "draft_depth": 0,
         "continuation_epochs": 1,
         "checkpoint_capacity": 2
@@ -526,7 +526,7 @@
       "execution": {
         "rows": 4,
         "context_capacity": 32768,
-        "prefill_capacity": 1024,
+        "prefill_capacity": 2048,
         "draft_depth": 3,
         "continuation_epochs": 2,
         "checkpoint_capacity": 4
@@ -560,7 +560,7 @@
       "execution": {
         "rows": 1,
         "context_capacity": 131072,
-        "prefill_capacity": 1024,
+        "prefill_capacity": 2048,
         "draft_depth": 0,
         "continuation_epochs": 1,
         "checkpoint_capacity": 1
@@ -594,7 +594,7 @@
       "execution": {
         "rows": 1,
         "context_capacity": 131072,
-        "prefill_capacity": 1024,
+        "prefill_capacity": 2048,
         "draft_depth": 3,
         "continuation_epochs": 2,
         "checkpoint_capacity": 1
@@ -628,7 +628,7 @@
       "execution": {
         "rows": 2,
         "context_capacity": 32768,
-        "prefill_capacity": 1024,
+        "prefill_capacity": 2048,
         "draft_depth": 0,
         "continuation_epochs": 1,
         "checkpoint_capacity": 2
@@ -662,7 +662,7 @@
       "execution": {
         "rows": 4,
         "context_capacity": 32768,
-        "prefill_capacity": 1024,
+        "prefill_capacity": 2048,
         "draft_depth": 3,
         "continuation_epochs": 2,
         "checkpoint_capacity": 4
@@ -696,7 +696,7 @@
       "execution": {
         "rows": 1,
         "context_capacity": 131072,
-        "prefill_capacity": 1024,
+        "prefill_capacity": 2048,
         "draft_depth": 0,
         "continuation_epochs": 1,
         "checkpoint_capacity": 1
@@ -730,7 +730,7 @@
       "execution": {
         "rows": 1,
         "context_capacity": 131072,
-        "prefill_capacity": 1024,
+        "prefill_capacity": 2048,
         "draft_depth": 3,
         "continuation_epochs": 2,
         "checkpoint_capacity": 1

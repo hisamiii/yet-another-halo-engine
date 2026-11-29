@@ -37,7 +37,7 @@ kernel.decl @qwen38_dflash_block_prepare(%tokens: index, %spans: index) launch(%
 
 kernel.decl @qwen38_dflash_attention(%tokens: index, %spans: index) launch(%capacity: index, %epoch: buffer, %rows: buffer, %layer_origin: offset, %query: buffer, %block_cache: buffer, %context: buffer, %output: buffer)
 
-command.def target(@qwen38_execution) @qwen38_dflash_layer(%tokens: index, %spans: index, %layer: index, %layer_origin: offset) launch(%parameters: buffer, %context_parameters: buffer, %epoch: buffer, %rows: buffer, %context: buffer, %residual: buffer) where [range(%tokens, 1, 1024), range(%spans, 1, 64), range(%layer, 0, 4)] {
+command.def target(@qwen38_execution) @qwen38_dflash_layer(%tokens: index, %spans: index, %layer: index, %layer_origin: offset) launch(%parameters: buffer, %context_parameters: buffer, %epoch: buffer, %rows: buffer, %context: buffer, %residual: buffer) where [range(%tokens, 1, 2048), range(%spans, 1, 64), range(%layer, 0, 4)] {
   %c65 = index.constant 65 : index
   %narrow = index.cmp ult, %tokens, %c65 : index
   %hidden = index.constant 5120 : index

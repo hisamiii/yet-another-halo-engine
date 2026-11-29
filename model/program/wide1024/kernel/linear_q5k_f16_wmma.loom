@@ -78,7 +78,7 @@ template.decl @qwen38.dense_q5k_f16.c64t64.range(%weight_channels: index, %token
 // output origin selects the range's partial plane.
 template.def<@qwen38.dense_q5k_f16.c64t64.range> device @qwen38_dense_q5k_f16_c64t64_range(%weight_channels: index, %token_count: index, %input_size0: index, %output_size0: index, %channel_tile: index, %token_tile: index, %block_begin: index, %block_end: index, %output_origin: offset, %input: buffer, %weight: buffer, %output: buffer) {
   %operand_elements = template.apply<@tensor.matrix.f16_16x16x16.operand_elements>() : () -> (index)
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %bounded_input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %bounded_output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %workitem = kernel.workitem.id<x> : index
@@ -290,7 +290,7 @@ template.def<@qwen38.dense_q5k_f16.c64t64.range> device @qwen38_dense_q5k_f16_c6
 }
 
 template.def<@qwen38.dense_q5k_f16_wmma.x128.body> device @qwen38_dense_q5k_f16_wmma_x128_body(%token_count: index, %input_size0: index, %output_size0: index, %channel_tile: index, %token_tile: index, %channel_tile_width: index, %token_tile_width: index, %channel_group_count: index, %workgroup_size: index, %subgroup_count: index, %workitem: index, %subgroup: index, %lane: index, %input: buffer, %weight: buffer, %output: buffer) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %bounded_input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %bounded_output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c0 = index.constant 0 : index
@@ -517,7 +517,7 @@ template.def<@qwen38.dense_q5k_f16_wmma.x128.body> device @qwen38_dense_q5k_f16_
 // schedule without rerecording. token_count_data always carries the nonzero
 // logical token count used for body bounds.
 kernel.def export("qwen38_linear_q5k_f16_c64t64") @qwen38_linear_q5k_f16_c64t64(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c1 = index.constant 1 : index
@@ -538,7 +538,7 @@ kernel.def export("qwen38_linear_q5k_f16_c64t64") @qwen38_linear_q5k_f16_c64t64(
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -549,7 +549,7 @@ kernel.def export("qwen38_linear_q5k_f16_c64t64") @qwen38_linear_q5k_f16_c64t64(
 
 // Eight-channel block order; arithmetic and local staging match canonical Q5.
 kernel.def export("qwen38_linear_q5k_f16_c64t64_channel8") @qwen38_linear_q5k_f16_c64t64_channel8(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 8, 32768), multiple_of(%output_size0, 8)] : index
   %c1 = index.constant 1 : index
@@ -570,7 +570,7 @@ kernel.def export("qwen38_linear_q5k_f16_c64t64_channel8") @qwen38_linear_q5k_f1
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 8, 32768), multiple_of(%output_size0, 8)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -580,7 +580,7 @@ kernel.def export("qwen38_linear_q5k_f16_c64t64_channel8") @qwen38_linear_q5k_f1
 }
 
 kernel.def target(@qwen38_dense_gfx11_wave64) export("qwen38_linear_q5k_f16_wmma_x128") @qwen38_linear_q5k_f16_wmma_x128(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 0, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 0, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %c1 = index.constant 1 : index
@@ -603,7 +603,7 @@ kernel.def target(@qwen38_dense_gfx11_wave64) export("qwen38_linear_q5k_f16_wmma
   %token_count_view = buffer.view %token_count_data[%c0_offset] : buffer -> view<1xi32>
   %token_count_i32 = view.load %token_count_view[%c0] : view<1xi32> -> i32
   %token_count0 = index.cast %token_count_i32 : i32 to index
-  %token_count = index.assume %token_count0 [range(%token_count0, 1, 1024)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 256, 32768), multiple_of(%input_size0, 256)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 1, 32768)] : index
   %channel_tile = kernel.workgroup.id<x> : index
@@ -623,7 +623,7 @@ kernel.def target(@qwen38_dense_gfx11_wave64) export("qwen38_linear_q5k_f16_wmma
 // 128-channel by 128-token tile, and each wave owns a 64x64 quadrant. The
 // sixteen accumulators per wave are stored directly to global output.
 kernel.def target(@qwen38_dense_gfx11_wave64) export("qwen38_linear_q5k_f16_wmma_c128_t128") @qwen38_linear_q5k_f16_wmma_c128_t128(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 128, 1024), multiple_of(%token_count0, 128)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 128, 2048), multiple_of(%token_count0, 128)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 5120, 5120)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 17408, 17408)] : index
   %c1 = index.constant 1 : index
@@ -991,7 +991,7 @@ template.def<@qwen38.dense_q5k_f16_wmma.x128.direct.body> device @qwen38_dense_q
 }
 
 kernel.def target(@qwen38_dense_gfx11_wave64) export("qwen38_linear_q5k_f16_wmma_x128_direct") @qwen38_linear_q5k_f16_wmma_x128_direct(%token_count0: index, %input_size0: index, %output_size0: index) {
-  %token_count = index.assume %token_count0 [range(%token_count0, 128, 1024), multiple_of(%token_count0, 128)] : index
+  %token_count = index.assume %token_count0 [range(%token_count0, 128, 2048), multiple_of(%token_count0, 128)] : index
   %input_size = index.assume %input_size0 [range(%input_size0, 5120, 5120)] : index
   %output_size = index.assume %output_size0 [range(%output_size0, 17408, 17408)] : index
   %c1 = index.constant 1 : index

@@ -2,7 +2,7 @@
 // Token placement is unchanged across target verification and accepted-only
 // draft warming; rejected suffixes remain scratch and never enter draft KV.
 kernel.def @qwen38_capture_feature(%token_capacity: index) {
-  %tokens = index.assume %token_capacity [range(%token_capacity, 1, 1024)] : index
+  %tokens = index.assume %token_capacity [range(%token_capacity, 1, 2048)] : index
   %tiles = index.constant 5 : index
   %threads = index.constant 256 : index
   %c1 = index.constant 1 : index
