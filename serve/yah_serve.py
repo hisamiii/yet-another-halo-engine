@@ -26,6 +26,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -35,8 +36,10 @@ from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_MODEL_JSON = ROOT / "model" / "model.json"
+DEFAULT_DEVICES_NPU = ROOT / "model" / "devices-npu.json"
 DEFAULT_UI_HTML = pathlib.Path(__file__).resolve().parent / "ui.html"
-DEFAULT_LOOM_SERVE = pathlib.Path("/home/q/Development/Scratch/loom-0.3/venv/bin/loom-serve")
+_PATCHED_LOOM_SERVE = pathlib.Path("/home/q/Development/Scratch/loom-0.3/build/loom/src/loom/tools/loom-serve/loom-serve")
+DEFAULT_LOOM_SERVE = _PATCHED_LOOM_SERVE if _PATCHED_LOOM_SERVE.exists() else pathlib.Path("/home/q/Development/Scratch/loom-0.3/venv/bin/loom-serve")
 
 
 def rand_id(prefix: str) -> str:
@@ -650,27 +653,59 @@ def main() -> int:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--device", default="rdna://0")
+    ap.add_argument("--devices", type=pathlib.Path, default=None, help="Multi-device JSON (auto-selected when --npu or *-npu preset)")
+    ap.add_argument("--npu", action="store_true", help="Enable hybrid GPU+NPU FFN prefill (auto-selects -npu preset and devices-npu.json)")
     ap.add_argument("--model", type=pathlib.Path, default=DEFAULT_MODEL_JSON)
-    ap.add_argument("--preset", default="chat", help="Model preset in model.json (chat or target-only)")
+    ap.add_argument("--preset", default="chat", help="Model preset in model.json (chat, target-only, chat-npu, target-only-npu, ...)")
     ap.add_argument("--ui", action="store_true", help="Serve the built-in web chat UI at /")
     ap.add_argument("--loom-serve", type=pathlib.Path, default=DEFAULT_LOOM_SERVE)
     ap.add_argument("--backend-port", type=int, default=0, help="Internal loom-serve port (0 = auto)")
     ap.add_argument("--memory-bytes", default="", help="Optional elastic memory budget passed to loom-serve")
     args = ap.parse_args()
 
+    preset = args.preset
+    if args.npu and not preset.endswith("-npu"):
+        preset = preset + "-npu"
+    use_npu = args.npu or preset.endswith("-npu") or args.devices is not None
+
     loom_bin = str(args.loom_serve if args.loom_serve.exists() else (shutil.which("loom-serve") or args.loom_serve))
     bport = args.backend_port or pick_free_port()
     ui_html = DEFAULT_UI_HTML.read_bytes() if (args.ui and DEFAULT_UI_HTML.exists()) else b"<h1>UI missing</h1>"
 
-    cmd = [
-        loom_bin,
-        f"--device={args.device}",
-        f"--model={args.model}",
-        f"--preset={args.preset}",
-        f"--listen=127.0.0.1:{bport}",
-    ]
-    if args.memory_bytes:
-        cmd.append(f"--memory_bytes={args.memory_bytes}")
+    tmp_deploy: pathlib.Path | None = None
+    if use_npu:
+        devices_path = args.devices or DEFAULT_DEVICES_NPU
+        model_card = args.model / "model.json" if args.model.is_dir() else args.model
+        deploy_doc = {
+            "name": "Qwen/Qwen3.8-27B-UD-IQ4_XS",
+            "device": "gpu",
+            "pool": "gpu_fast",
+            "model": {
+                "path": str(model_card.resolve()),
+                "preset": preset,
+            },
+            "definition": {"kind": "text"},
+        }
+        fd, tmp_name = tempfile.mkstemp(prefix="yah_deploy_", suffix=".json")
+        os.close(fd)
+        tmp_deploy = pathlib.Path(tmp_name)
+        tmp_deploy.write_text(json.dumps(deploy_doc, indent=2))
+        cmd = [
+            loom_bin,
+            f"--devices={devices_path}",
+            f"--model={tmp_deploy}",
+            f"--listen=127.0.0.1:{bport}",
+        ]
+    else:
+        cmd = [
+            loom_bin,
+            f"--device={args.device}",
+            f"--model={args.model}",
+            f"--preset={preset}",
+            f"--listen=127.0.0.1:{bport}",
+        ]
+        if args.memory_bytes:
+            cmd.append(f"--memory_bytes={args.memory_bytes}")
 
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=sys.stderr)
     try:
@@ -692,7 +727,7 @@ def main() -> int:
 
         ui_note = f" | UI: http://{args.host}:{args.port}/" if args.ui else ""
         print(
-            f"yah_serve: ready: {model_id} (preset={args.preset}) on http://{args.host}:{args.port}{ui_note}",
+            f"yah_serve: ready: {model_id} (preset={preset}) on http://{args.host}:{args.port}{ui_note}",
             file=sys.stderr,
             flush=True,
         )
@@ -704,6 +739,11 @@ def main() -> int:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+        if tmp_deploy is not None:
+            try:
+                tmp_deploy.unlink()
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

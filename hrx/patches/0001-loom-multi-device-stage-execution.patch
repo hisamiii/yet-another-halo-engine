@@ -1,8 +1,8 @@
 diff --git a/loom/src/loom/runtime/device/device.c b/loom/src/loom/runtime/device/device.c
-index be026702..997a5988 100644
+index be026702..4c79636b 100644
 --- a/loom/src/loom/runtime/device/device.c
 +++ b/loom/src/loom/runtime/device/device.c
-@@ -476,6 +476,40 @@ loom_runtime_device_t* loom_runtime_device_group_at(
+@@ -476,6 +476,65 @@ loom_runtime_device_t* loom_runtime_device_group_at(
    return &group->devices[device_index];
  }
  
@@ -40,14 +40,39 @@ index be026702..997a5988 100644
 +  return false;
 +}
 +
++loom_runtime_pool_t* loom_runtime_device_find_shared_pool(
++    const loom_runtime_device_t* a, const loom_runtime_device_t* b,
++    loom_runtime_pool_t* preferred) {
++  if (!a || !b || !a->owner || a->owner != b->owner) {
++    return NULL;
++  }
++  if (preferred && loom_runtime_device_pool_admits(a, preferred) &&
++      loom_runtime_device_pool_admits(b, preferred)) {
++    return preferred;
++  }
++  const loom_runtime_device_group_t* group = a->owner;
++  const iree_host_size_t idx_a = (iree_host_size_t)(a - group->devices);
++  const iree_host_size_t idx_b = (iree_host_size_t)(b - group->devices);
++  if (idx_a >= group->device_count || idx_b >= group->device_count) {
++    return NULL;
++  }
++  const uint64_t need = (UINT64_C(1) << idx_a) | (UINT64_C(1) << idx_b);
++  for (iree_host_size_t i = 0; i < group->pool_count; ++i) {
++    if ((group->pool_bindings[i].device_mask & need) == need) {
++      return group->pools[i];
++    }
++  }
++  return NULL;
++}
++
  void loom_runtime_device_trim_programs(loom_runtime_device_t* device) {
    loom_runtime_tokenizer_cache_trim(device->owner->tokenizer_cache);
    loom_runtime_jit_cache_trim(device->jit_cache);
 diff --git a/loom/src/loom/runtime/device/device.h b/loom/src/loom/runtime/device/device.h
-index dc48216e..9f634db6 100644
+index dc48216e..714f8e58 100644
 --- a/loom/src/loom/runtime/device/device.h
 +++ b/loom/src/loom/runtime/device/device.h
-@@ -147,6 +147,14 @@ iree_string_view_t loom_runtime_device_name(
+@@ -147,6 +147,20 @@ iree_string_view_t loom_runtime_device_name(
  loom_runtime_device_t* loom_runtime_device_group_at(
      loom_runtime_device_group_t* group, iree_host_size_t device_index);
  
@@ -58,6 +83,12 @@ index dc48216e..9f634db6 100644
 +// Returns true when |pool| belongs to |device|'s group and qualifies |device|.
 +bool loom_runtime_device_pool_admits(const loom_runtime_device_t* device,
 +                                     const loom_runtime_pool_t* pool);
++
++// Returns a pool in |a|'s group that admits both |a| and |b|, preferring
++// |preferred| if it qualifies both, or NULL if no shared pool exists.
++loom_runtime_pool_t* loom_runtime_device_find_shared_pool(
++    const loom_runtime_device_t* a, const loom_runtime_device_t* b,
++    loom_runtime_pool_t* preferred);
 +
  // Releases unused device-local compiled products and group-wide immutable
  // tokenizers. Live model/load borrowers preserve their entries. These caches
@@ -529,10 +560,10 @@ index c31b9dc3..c7c010f2 100644
  
  #ifdef __cplusplus
 diff --git a/loom/src/loom/serve/service/text/model.c b/loom/src/loom/serve/service/text/model.c
-index 4d99b3e8..682c7b30 100644
+index 4d99b3e8..64e86e84 100644
 --- a/loom/src/loom/serve/service/text/model.c
 +++ b/loom/src/loom/serve/service/text/model.c
-@@ -179,6 +179,48 @@ static iree_status_t loom_serve_text_load_prepare(
+@@ -179,6 +179,52 @@ static iree_status_t loom_serve_text_load_prepare(
        model->host_allocator, stage_count, sizeof(*model->stages),
        (void**)&model->stages));
    model->stage_count = stage_count;
@@ -552,10 +583,13 @@ index 4d99b3e8..682c7b30 100644
 +                              "stage %zu targets unknown peer device '%.*s'", i,
 +                              (int)decl->device.size, decl->device.data);
 +    }
-+    if (!loom_runtime_device_pool_admits(peer, model->pool)) {
++    loom_runtime_pool_t* peer_pool = loom_runtime_device_find_shared_pool(
++        model->device_owner, peer, model->pool);
++    if (!peer_pool) {
 +      return iree_make_status(
 +          IREE_STATUS_INVALID_ARGUMENT,
-+          "model pool does not include peer device '%.*s' for stage %zu",
++          "no storage pool includes both primary and peer device '%.*s' for "
++          "stage %zu",
 +          (int)decl->device.size, decl->device.data, i);
 +    }
 +    iree_host_size_t peer_index = 0;
@@ -567,7 +601,8 @@ index 4d99b3e8..682c7b30 100644
 +      IREE_RETURN_IF_ERROR(iree_allocator_realloc_array(
 +          model->host_allocator, model->peer_count + 1, sizeof(*model->peers),
 +          (void**)&model->peers));
-+      model->peers[peer_index] = (loom_serve_text_peer_t){.device = peer};
++      model->peers[peer_index] = (loom_serve_text_peer_t){
++          .device = peer, .pool = peer_pool};
 +      ++model->peer_count;
 +      IREE_RETURN_IF_ERROR(loom_runtime_device_create_jit(
 +          peer, &options->sources, &options->kernel_sanitizer,
@@ -581,13 +616,14 @@ index 4d99b3e8..682c7b30 100644
    return iree_ok_status();
  }
  
-@@ -260,6 +302,16 @@ static void loom_serve_text_load_ready(void* user_data,
+@@ -260,6 +306,17 @@ static void loom_serve_text_load_ready(void* user_data,
  static iree_status_t loom_serve_text_load_bind(loom_serve_text_model_t* model) {
    IREE_RETURN_IF_ERROR(loom_runtime_device_create_execution(
        model->device_owner, model->pool, &model->execution));
 +  for (iree_host_size_t p = 0; p < model->peer_count; ++p) {
 +    IREE_RETURN_IF_ERROR(loom_runtime_device_create_execution(
-+        model->peers[p].device, model->pool, &model->peers[p].execution));
++        model->peers[p].device, model->peers[p].pool,
++        &model->peers[p].execution));
 +  }
 +  for (iree_host_size_t i = 0; i < model->stage_count; ++i) {
 +    if (model->stages[i].peer_index) {
@@ -598,7 +634,20 @@ index 4d99b3e8..682c7b30 100644
    IREE_RETURN_IF_ERROR(loom_serve_text_stages_bind(
        model->device_owner, model->pool, model->source.preparation,
        model->source.shared_stage_count, model->stage_count, model->stages,
-@@ -519,9 +571,30 @@ iree_status_t loom_serve_text_load_advance(loom_serve_text_load_t* load,
+@@ -292,9 +349,11 @@ static iree_status_t loom_serve_text_load_link(loom_serve_text_load_t* load) {
+   iree_status_t status = iree_ok_status();
+   IREE_RETURN_IF_ERROR(loom_serve_text_state_allocate(
+       &model->state, model->device_owner, model->pool, model->execution));
++  loom_runtime_pool_t* declared_pool =
++      model->peer_count ? model->peers[0].pool : model->pool;
+   IREE_RETURN_IF_ERROR(loom_runtime_storage_initialize(
+       model->source.preparation, loom_runtime_device_group(model->device_owner),
+-      model->execution, loom_runtime_pool_storage(model->pool),
++      model->execution, loom_runtime_pool_storage(declared_pool),
+       &model->state.retirement, model->host_allocator,
+       &model->state.declared_storage));
+   IREE_RETURN_IF_ERROR(
+@@ -519,9 +578,30 @@ iree_status_t loom_serve_text_load_advance(loom_serve_text_load_t* load,
          iree_slim_mutex_lock(&load->event.mutex);
          load->event.stages_compiling = true;
          iree_slim_mutex_unlock(&load->event.mutex);
@@ -632,7 +681,7 @@ index 4d99b3e8..682c7b30 100644
          submitted = iree_status_is_ok(status);
          if (!submitted) {
            iree_slim_mutex_lock(&load->event.mutex);
-@@ -628,6 +701,10 @@ iree_status_t loom_serve_text_load_advance(loom_serve_text_load_t* load,
+@@ -628,6 +708,10 @@ iree_status_t loom_serve_text_load_advance(loom_serve_text_load_t* load,
      // of the load catalog. Every preparation producer has retired by here.
      loom_runtime_jit_release(model->jit);
      model->jit = NULL;
@@ -643,7 +692,7 @@ index 4d99b3e8..682c7b30 100644
    }
    if (!iree_status_is_ok(status)) {
      // Binding may already have queued backing allocation. Failure of a later
-@@ -724,6 +801,12 @@ void loom_serve_text_model_retire(loom_serve_text_model_t* model,
+@@ -724,6 +808,12 @@ void loom_serve_text_model_retire(loom_serve_text_model_t* model,
      loom_runtime_execution_set_retirement_observer(model->execution, wake,
                                                     user_data);
    }
@@ -656,7 +705,7 @@ index 4d99b3e8..682c7b30 100644
    for (iree_host_size_t i = 0; i < model->parameters.count; ++i) {
      loom_runtime_weights_set_retirement_observer(model->parameters.plans[i],
                                                   wake, user_data);
-@@ -748,6 +831,10 @@ bool loom_serve_text_model_is_retired(loom_serve_text_model_t* model) {
+@@ -748,6 +838,10 @@ bool loom_serve_text_model_is_retired(loom_serve_text_model_t* model) {
    bool retired = !loom_serve_text_warmup_is_pending(model->warmup) &&
                   (!model->execution ||
                    loom_runtime_execution_is_retired(model->execution));
@@ -667,7 +716,7 @@ index 4d99b3e8..682c7b30 100644
    for (iree_host_size_t i = 0; i < model->parameters.count; ++i) {
      retired &= loom_runtime_weights_is_retired(model->parameters.plans[i]);
    }
-@@ -796,6 +883,11 @@ iree_status_t loom_serve_text_model_free_retired(
+@@ -796,6 +890,11 @@ iree_status_t loom_serve_text_model_free_retired(
    iree_allocator_free(model->host_allocator, model->invocation.grants);
    iree_allocator_free(model->host_allocator, model->checkpoints);
    loom_runtime_execution_release(model->execution);
@@ -679,7 +728,7 @@ index 4d99b3e8..682c7b30 100644
    loom_serve_text_source_deinitialize(&model->source);
    iree_allocator_free(model->host_allocator, model);
    return iree_ok_status();
-@@ -811,6 +903,12 @@ iree_status_t loom_serve_text_model_free(loom_serve_text_model_t* model) {
+@@ -811,6 +910,12 @@ iree_status_t loom_serve_text_model_free(loom_serve_text_model_t* model) {
    iree_status_t status = model->execution
                               ? loom_runtime_execution_drain(model->execution)
                               : iree_ok_status();
@@ -692,7 +741,7 @@ index 4d99b3e8..682c7b30 100644
    for (iree_host_size_t i = 0; i < model->parameters.count; ++i) {
      status = iree_status_join(status, loom_runtime_weights_await_retirement(
                                            model->parameters.plans[i]));
-@@ -1623,6 +1721,16 @@ iree_status_t loom_serve_text_model_submit_epoch(
+@@ -1623,6 +1728,16 @@ iree_status_t loom_serve_text_model_submit_epoch(
  
  iree_status_t loom_serve_text_model_complete_epoch(
      loom_serve_text_model_t* model, loom_serve_text_result_t* out_results) {
@@ -710,20 +759,23 @@ index 4d99b3e8..682c7b30 100644
    iree_vm_buffer_t* media_plan =
        media->plan ? media->plan : model->control.host.buffers[TEXT_HOST_INPUT];
 diff --git a/loom/src/loom/serve/service/text/model_instance.h b/loom/src/loom/serve/service/text/model_instance.h
-index 0d35998d..c65e2ed4 100644
+index 0d35998d..421a4abf 100644
 --- a/loom/src/loom/serve/service/text/model_instance.h
 +++ b/loom/src/loom/serve/service/text/model_instance.h
-@@ -25,6 +25,18 @@ typedef enum loom_serve_text_step_kind_e {
+@@ -25,6 +25,21 @@ typedef enum loom_serve_text_step_kind_e {
    TEXT_STEP_DECODE,
  } loom_serve_text_step_kind_t;
  
-+// Peer execution device (e.g. NPU) sharing the model's pool.
++// Peer execution device (e.g. NPU) sharing a pool with the primary device.
 +typedef struct loom_serve_text_peer_t {
 +  // Borrowed peer device from the same device group.
 +  loom_runtime_device_t* device;
++  // Borrowed pool admitting both primary and peer devices (may be model->pool
++  // or a dedicated shared handoff pool when model->pool is primary-local).
++  loom_runtime_pool_t* pool;
 +  // Load-owned peer JIT catalog, released after preparation retires.
 +  loom_runtime_jit_t* jit;
-+  // Owned peer execution timeline over model->pool.
++  // Owned peer execution timeline over |pool|.
 +  loom_runtime_execution_t* execution;
 +  // Independent compilation report avoiding races with primary compilation.
 +  loom_runtime_compilation_report_t compilation;
@@ -732,7 +784,7 @@ index 0d35998d..c65e2ed4 100644
  // Model-owned execution and row storage shared by bootstrap, invocation, and
  // continuation ownership. Services borrow opaque model/row handles, not these
  // representations; all mutation is serialized by the owning model service.
-@@ -49,6 +61,9 @@ struct loom_serve_text_model_t {
+@@ -49,6 +64,9 @@ struct loom_serve_text_model_t {
    iree_hal_queue_t* transfer;
    // Owned model stage/input timeline with independently retired feedback.
    loom_runtime_execution_t* execution;

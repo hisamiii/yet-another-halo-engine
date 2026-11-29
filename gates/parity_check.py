@@ -14,11 +14,14 @@ import os
 import pathlib
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LOOM_SERVE = pathlib.Path("/home/q/Development/Scratch/loom-0.3/venv/bin/loom-serve")
+_PATCHED_LOOM_SERVE = pathlib.Path("/home/q/Development/Scratch/loom-0.3/build/loom/src/loom/tools/loom-serve/loom-serve")
+LOOM_SERVE = _PATCHED_LOOM_SERVE if _PATCHED_LOOM_SERVE.exists() else pathlib.Path("/home/q/Development/Scratch/loom-0.3/venv/bin/loom-serve")
+DEVICES_NPU = ROOT / "model" / "devices-npu.json"
 YAH_SERVER = pathlib.Path("/home/q/Development/Scratch/yah-fanout/wt-lc/engine/build/yah_server")
 YAH_LD_PATH = "/home/q/Development/Scratch/mq4del/hrxatt"
 GGUF_PATH = "/home/q/Downloads/qwen3.8-gguf/Qwen3.8-27B-UD-IQ4_XS.gguf"
@@ -36,6 +39,20 @@ PROMPTS = [
         48,
     ),
 ]
+
+LONG_10K_PROMPT = (
+    "long_10k",
+    (
+        "In distributed systems engineering, deterministic replay of state transitions ensures "
+        "fault recovery without sacrificing throughput or memory locality across heterogeneous nodes. "
+    ) * 460
+    + "\nKEY FACT: The system checkpoint interval is 4096 milliseconds and uses SHA-256 digests.\n"
+    + (
+        "Memory hierarchy optimization balances cache line reuse against DRAM channel parallelism. "
+    ) * 80
+    + "\nQuestion: According to the KEY FACT above, what is the exact checkpoint interval and hash algorithm? Answer in one short sentence.",
+    48,
+)
 
 
 def wait_loom_ready(port: int, proc: subprocess.Popen) -> str:
@@ -72,7 +89,16 @@ def wait_yah_ready(port: int, proc: subprocess.Popen) -> str:
     raise RuntimeError("yah_server ready timeout")
 
 
-def query_chat(port: int, model_id: str, prompt: str, max_tokens: int) -> str:
+def read_dpm() -> str:
+    for p in sorted(pathlib.Path("/sys/class/drm").glob("card*/device/power_dpm_force_performance_level")):
+        try:
+            return p.read_text().strip()
+        except OSError:
+            pass
+    return "unknown"
+
+
+def query_chat_full(port: int, model_id: str, prompt: str, max_tokens: int) -> tuple[str, dict]:
     body = json.dumps({
         "model": model_id,
         "messages": [{"role": "user", "content": prompt}],
@@ -85,20 +111,49 @@ def query_chat(port: int, model_id: str, prompt: str, max_tokens: int) -> str:
         data=body,
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=240) as r:
+    with urllib.request.urlopen(req, timeout=360) as r:
         resp = json.loads(r.read().decode())
-    return (resp["choices"][0]["message"].get("content") or "").strip()
+    return (resp["choices"][0]["message"].get("content") or "").strip(), resp.get("usage") or {}
 
 
-def run_loom(preset: str, port: int) -> dict[str, str]:
-    proc = subprocess.Popen(
-        [
+def query_chat(port: int, model_id: str, prompt: str, max_tokens: int) -> str:
+    txt, _ = query_chat_full(port, model_id, prompt, max_tokens)
+    return txt
+
+
+def run_loom(preset: str, port: int, prompts: list[tuple[str, str, int]]) -> dict[str, tuple[str, dict]]:
+    tmp_deploy = None
+    if preset.endswith("-npu"):
+        deploy_doc = {
+            "name": "Qwen/Qwen3.8-27B-UD-IQ4_XS",
+            "device": "gpu",
+            "pool": "gpu_fast",
+            "model": {
+                "path": str((ROOT / "model" / "model.json").resolve()),
+                "preset": preset,
+            },
+            "definition": {"kind": "text"},
+        }
+        fd, tmp_name = tempfile.mkstemp(prefix="yah_parity_deploy_", suffix=".json")
+        os.close(fd)
+        tmp_deploy = pathlib.Path(tmp_name)
+        tmp_deploy.write_text(json.dumps(deploy_doc, indent=2))
+        cmd = [
+            str(LOOM_SERVE),
+            f"--devices={DEVICES_NPU}",
+            f"--model={tmp_deploy}",
+            f"--listen=127.0.0.1:{port}",
+        ]
+    else:
+        cmd = [
             str(LOOM_SERVE),
             "--device=rdna://0",
             f"--model={ROOT / 'model'}",
             f"--preset={preset}",
             f"--listen=127.0.0.1:{port}",
-        ],
+        ]
+    proc = subprocess.Popen(
+        cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -106,8 +161,8 @@ def run_loom(preset: str, port: int) -> dict[str, str]:
     try:
         mid = wait_loom_ready(port, proc)
         out = {}
-        for name, prompt, max_tok in PROMPTS:
-            out[name] = query_chat(port, mid, prompt, max_tok)
+        for name, prompt, max_tok in prompts:
+            out[name] = query_chat_full(port, mid, prompt, max_tok)
         return out
     finally:
         proc.terminate()
@@ -115,6 +170,11 @@ def run_loom(preset: str, port: int) -> dict[str, str]:
             proc.wait(timeout=5)
         except Exception:
             proc.kill()
+        if tmp_deploy is not None:
+            try:
+                tmp_deploy.unlink()
+            except OSError:
+                pass
 
 
 def run_yah(port: int) -> dict[str, str]:
@@ -163,10 +223,60 @@ def common_prefix_ratio(a: str, b: str) -> float:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--preset", default="target-only")
+    ap.add_argument("--compare-npu", action="store_true", help="Compare GPU+NPU preset vs GPU-only preset including >=10K prompt")
+    ap.add_argument("--npu-preset", default="target-only-npu")
+    ap.add_argument("--require-auto-dpm", action="store_true")
     args = ap.parse_args()
 
+    dpm_before = read_dpm()
+    if args.require_auto_dpm and dpm_before != "auto":
+        print(f"FAIL: DPM before parity is '{dpm_before}', expected 'auto'", file=sys.stderr)
+        return 1
+
+    if args.compare_npu:
+        prompts = list(PROMPTS) + [LONG_10K_PROMPT]
+        print(f"Running GPU-only ({args.preset})...")
+        gpu_out = run_loom(args.preset, 18082, prompts)
+        print(f"Running GPU+NPU ({args.npu_preset})...")
+        npu_out = run_loom(args.npu_preset, 18083, prompts)
+
+        failures = 0
+        for name, _, _ in prompts:
+            ga, gu = gpu_out[name]
+            na, nu = npu_out[name]
+            ptoks = nu.get("prompt_tokens", 0)
+            n = min(len(ga), len(na))
+            cp = 0
+            while cp < n and ga[cp] == na[cp]:
+                cp += 1
+            ratio = cp / max(len(ga), len(na), 1)
+            exact = (ga == na)
+            if name == "long_10k":
+                # Verify >= 10,000 tokens AND exact needle retrieval + coherent overlap
+                ok = (ptoks >= 10000) and ("4096" in na) and ("SHA-256" in na) and (cp >= 20 or ratio >= 0.3)
+            elif name == "long_2k":
+                ok = (cp >= 24) or (ratio >= 0.4)
+            else:
+                ok = exact
+            print(f"[{'PASS' if ok else 'FAIL'}] {name:10s} ptoks={ptoks:5d} exact={exact} common_prefix={cp} chars ({ratio:.2f})")
+            print(f"  gpu : {ga!r}")
+            print(f"  npu : {na!r}")
+            if not ok:
+                failures += 1
+
+        dpm_after = read_dpm()
+        if args.require_auto_dpm and dpm_after != "auto":
+            print(f"FAIL: DPM after parity is '{dpm_after}', expected 'auto'", file=sys.stderr)
+            return 1
+        if failures:
+            print(f"FAILED: {failures}/{len(prompts)} GPU+NPU parity checks failed.", file=sys.stderr)
+            return 1
+        print(f"ALL {len(prompts)} GPU+NPU parity checks PASSED (incl. >=10K prompt, DPM={dpm_after}).")
+        return 0
+
     print("Running loom-serve 0.3.0...")
-    loom_out = run_loom(args.preset, 18082)
+    loom_raw = run_loom(args.preset, 18082, PROMPTS)
+    loom_out = {k: v[0] for k, v in loom_raw.items()}
     print("Running frozen origin/main yah_server (fp16 KV)...")
     yah_out = run_yah(18083)
 
@@ -180,8 +290,6 @@ def main() -> int:
             cp += 1
         ratio = cp / max(len(la), len(ya), 1)
         exact = (la == ya)
-        # Require exact match on short/code prompts, and >=32-char exact greedy prefix
-        # on 2K-token prefill prompts (tolerates benign F16 vs F32 tie-breaks deep in decode).
         ok = exact if name != "long_2k" else (cp >= 32)
         print(f"[{'PASS' if ok else 'FAIL'}] {name:10s} exact={exact} common_prefix={cp} chars ({ratio:.2f})")
         print(f"  loom: {la!r}")

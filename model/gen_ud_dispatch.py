@@ -119,20 +119,48 @@ def main() -> None:
     # Collect fused ffn_gate + ffn_up -> F16 SwiGLU pairs across all layers
     gate_by_layer = {e[0]: e for e in by_role["ffn_gate"]}
     up_by_layer = {e[0]: e for e in by_role["ffn_up"]}
+    down_by_layer = {e[0]: e for e in by_role["ffn_down"]}
     used_pairs = set()
     pair_items = []
+    used_pack_gu = set()
+    used_pack_dn = set()
+    used_wmma_kstride = set()
     for layer in sorted(gate_by_layer.keys() & up_by_layer.keys()):
         _, gname, gtype, gbytes, _, _ = gate_by_layer[layer]
         _, uname, utype, ubytes, _, _ = up_by_layer[layer]
         pk = f"ggml_linear_{gtype.lower()}_{utype.lower()}_f16_wmma_swiglu_pair"
         used_pairs.add(pk)
         pair_items.append((layer, gname, gbytes, uname, ubytes, pk))
+        used_pack_gu.add(f"gpu_pack_w_gu_half_{gtype.lower()}")
+        used_pack_gu.add(f"gpu_pack_w_gu_half_{utype.lower()}")
+    for layer, (_, dname, dtype, dbytes, _, _) in sorted(down_by_layer.items()):
+        used_pack_dn.add(f"gpu_pack_w_down_{dtype.lower()}")
+        used_wmma_kstride.add(f"ggml_linear_{dtype.lower()}_f16_wmma_residual_kstride")
     lines.append("")
     for pk in sorted(used_pairs):
         lines.append(
             f"kernel.decl @{pk}(%token_count: index, %input_size: index, %output_size: index) "
             f"launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, "
             f"%input: buffer, %w_gate: buffer, %w_up: buffer, %output: buffer)"
+        )
+    lines.append("")
+    for ks in sorted(used_wmma_kstride):
+        lines.append(
+            f"kernel.decl @{ks}(%token_count: index, %input_size: index, %output_size: index) "
+            f"launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, "
+            f"%input: buffer, %weight: buffer, %output: buffer)"
+        )
+    lines.append("")
+    for pg in sorted(used_pack_gu):
+        lines.append(
+            f"kernel.decl @{pg}(%k: index, %i_npu: index) "
+            f"launch(%k_arg: index, %i_npu_arg: index, %row_start: index, %is_up: index, %w: buffer, %out: buffer)"
+        )
+    lines.append("")
+    for pd in sorted(used_pack_dn):
+        lines.append(
+            f"kernel.decl @{pd}(%k_npu: index, %n_out: index) "
+            f"launch(%k_total: index, %k_start: index, %k_npu_arg: index, %n_out_arg: index, %w: buffer, %out: buffer)"
         )
 
     for role in ROLES:
@@ -232,6 +260,78 @@ def main() -> None:
             f'      %wg = command.parameter %parameters, "{gname}" : view<{gbytes}xi8>',
             f'      %wu = command.parameter %parameters, "{uname}" : view<{ubytes}xi8>',
             f"      kernel.launch @{pk}[%tok_cap, %k, %n](%control, %k, %n, %x, %wg, %wu, %y) : [index, index, index](buffer, index, index, buffer, view<{gbytes}xi8>, view<{ubytes}xi8>, buffer)",
+            "    }",
+        ]
+    lines += [
+        "    default {}",
+        "  }",
+        "  command.return",
+        "}",
+    ]
+
+    # Strided-K FFN down residual-add prefill (GPU half of hybrid GPU+NPU FFN split)
+    lines += [
+        "",
+        "command.def public target(@qwen38_execution) @ud_proj_ffn_down_prefill_res_kstride(%layer: index, %tok_cap: index, %k: index, %w_k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)] {",
+        "  scf.switch %layer {",
+    ]
+    for layer, (_, dname, dtype, dbytes, _, _) in sorted(down_by_layer.items()):
+        ks = f"ggml_linear_{dtype.lower()}_f16_wmma_residual_kstride"
+        lines += [
+            f"    case {layer} {{",
+            f'      %w = command.parameter %parameters, "{dname}" : view<{dbytes}xi8>',
+            f"      kernel.launch @{ks}[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, index, buffer, view<{dbytes}xi8>, buffer)",
+            "    }",
+        ]
+    lines += [
+        "    default {}",
+        "  }",
+        "  command.return",
+        "}",
+    ]
+
+    # GPU GGML -> BFP16EBS8 carrier for NPU FFN Gate+Up weights (rows [row_start .. row_start+i_npu))
+    lines += [
+        "",
+        "command.def public target(@qwen38_execution) @ud_pack_ffn_gu_bfp16(%layer: index, %k: index, %i_npu: index, %row_start: index) launch(%parameters: buffer, %w_bfp16: buffer) where [range(%layer, 0, 64)] {",
+        "  %c0 = index.constant 0 : index",
+        "  %c1 = index.constant 1 : index",
+        "  scf.switch %layer {",
+    ]
+    for layer in sorted(gate_by_layer.keys() & up_by_layer.keys()):
+        _, gname, gtype, gbytes, _, _ = gate_by_layer[layer]
+        _, uname, utype, ubytes, _, _ = up_by_layer[layer]
+        pg = f"gpu_pack_w_gu_half_{gtype.lower()}"
+        pu = f"gpu_pack_w_gu_half_{utype.lower()}"
+        lines += [
+            f"    case {layer} {{",
+            f'      %wg = command.parameter %parameters, "{gname}" : view<{gbytes}xi8>',
+            f'      %wu = command.parameter %parameters, "{uname}" : view<{ubytes}xi8>',
+            "      command.concurrent {",
+            f"        kernel.launch @{pg}[%k, %i_npu](%k, %i_npu, %row_start, %c0, %wg, %w_bfp16) : [index, index](index, index, index, index, view<{gbytes}xi8>, buffer)",
+            f"        kernel.launch @{pu}[%k, %i_npu](%k, %i_npu, %row_start, %c1, %wu, %w_bfp16) : [index, index](index, index, index, index, view<{ubytes}xi8>, buffer)",
+            "      }",
+            "    }",
+        ]
+    lines += [
+        "    default {}",
+        "  }",
+        "  command.return",
+        "}",
+    ]
+
+    # GPU GGML -> BFP16EBS8 carrier for NPU FFN Down weights (cols [k_start .. k_start+k_npu))
+    lines += [
+        "",
+        "command.def public target(@qwen38_execution) @ud_pack_ffn_down_bfp16(%layer: index, %k_total: index, %k_start: index, %k_npu: index, %n_out: index) launch(%parameters: buffer, %w_bfp16: buffer) where [range(%layer, 0, 64)] {",
+        "  scf.switch %layer {",
+    ]
+    for layer, (_, dname, dtype, dbytes, _, _) in sorted(down_by_layer.items()):
+        pd = f"gpu_pack_w_down_{dtype.lower()}"
+        lines += [
+            f"    case {layer} {{",
+            f'      %wd = command.parameter %parameters, "{dname}" : view<{dbytes}xi8>',
+            f"      kernel.launch @{pd}[%k_npu, %n_out](%k_total, %k_start, %k_npu, %n_out, %wd, %w_bfp16) : [index, index](index, index, index, index, view<{dbytes}xi8>, buffer)",
             "    }",
         ]
     lines += [

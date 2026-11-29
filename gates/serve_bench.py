@@ -13,14 +13,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LOOM_SERVE = pathlib.Path("/home/q/Development/Scratch/loom-0.3/venv/bin/loom-serve")
+_PATCHED_LOOM_SERVE = pathlib.Path("/home/q/Development/Scratch/loom-0.3/build/loom/src/loom/tools/loom-serve/loom-serve")
+LOOM_SERVE = _PATCHED_LOOM_SERVE if _PATCHED_LOOM_SERVE.exists() else pathlib.Path("/home/q/Development/Scratch/loom-0.3/venv/bin/loom-serve")
+DEVICES_NPU = ROOT / "model" / "devices-npu.json"
 POWERCFG = pathlib.Path("/home/q/Development/Scratch/tools/powercfg.py")
 FANMAX = pathlib.Path("/home/q/Development/Scratch/tools/fanmax.py")
 DPM_PATH = pathlib.Path("/sys/class/drm/card1/device/power_dpm_force_performance_level")
@@ -195,6 +199,7 @@ def main() -> int:
 
     sys.stdout.reconfigure(line_buffering=True)
     proc = None
+    tmp_deploy = None
     try:
         dpm_before = read_dpm()
         print(f"DPM before: {dpm_before}")
@@ -202,14 +207,38 @@ def main() -> int:
             print(f"FAIL: DPM is '{dpm_before}', expected 'auto'", file=sys.stderr)
             return 1
 
-        proc = subprocess.Popen(
-            [
+        if args.preset.endswith("-npu"):
+            deploy_doc = {
+                "name": "Qwen/Qwen3.8-27B-UD-IQ4_XS",
+                "device": "gpu",
+                "pool": "gpu_fast",
+                "model": {
+                    "path": str((ROOT / "model" / "model.json").resolve()),
+                    "preset": args.preset,
+                },
+                "definition": {"kind": "text"},
+            }
+            fd, tmp_name = tempfile.mkstemp(prefix="yah_bench_deploy_", suffix=".json")
+            os.close(fd)
+            tmp_deploy = pathlib.Path(tmp_name)
+            tmp_deploy.write_text(json.dumps(deploy_doc, indent=2))
+            cmd = [
+                str(LOOM_SERVE),
+                f"--devices={DEVICES_NPU}",
+                f"--model={tmp_deploy}",
+                f"--listen=127.0.0.1:{args.port}",
+            ]
+        else:
+            cmd = [
                 str(LOOM_SERVE),
                 "--device=rdna://0",
                 f"--model={ROOT / 'model'}",
                 f"--preset={args.preset}",
                 f"--listen=127.0.0.1:{args.port}",
-            ],
+            ]
+
+        proc = subprocess.Popen(
+            cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -257,7 +286,12 @@ def main() -> int:
                 proc.wait(timeout=5)
             except Exception:
                 proc.kill()
-        if args.power_work:
+        if tmp_deploy is not None:
+            try:
+                tmp_deploy.unlink()
+            except OSError:
+                pass
+        if args.power_work or args.power_limits:
             restore_power()
 
 

@@ -1,0 +1,1558 @@
+aie2p.target<array> @npu_ffn_swiglu_512_array
+aie2p.target<core> @npu_ffn_swiglu_512_core
+
+low.func.def inline target<amd.xdna.aie2p.core>(@npu_ffn_swiglu_512_core) @npu_ffn_swiglu_512_mma_row(
+    %a_buf: reg<aie2p.ep>, %a_off: reg<aie2p.er>,
+    %w_buf: reg<aie2p.ep>, %w_off: reg<aie2p.er>,
+    %c_buf: reg<aie2p.ep>, %c_off: reg<aie2p.er>) asm {
+  %ctrl = mova.i32 780
+  %m256 = mova.modifier 256
+  %a_mod = mov.modifier %a_off
+  %a_base = padda.modifier %a_buf, %a_mod
+  %w_mod = mov.modifier %w_off
+  %w_base = padda.modifier %w_buf, %w_mod
+  %c_mod = mov.modifier %c_off
+  %c_ld0 = padda.modifier %c_buf, %c_mod
+  %c_st0 = copy %c_ld0 : reg<aie2p.ep> -> reg<aie2p.ep>
+  %wp_init = mov.load-fifo.pointer %w_base
+  %wpos_init = mova.fifo.position 0
+  %n0_c00_q0 = vlda.acc %c_ld0, 0
+  %n0_c00_q1 = vlda.acc %c_ld0, 64
+  %n0_c00_q2 = vlda.acc %c_ld0, 128
+  %n0_c00_q3 = vlda.acc %c_ld0, 192
+  %n0_c00_0 = concat(%n0_c00_q0, %n0_c00_q1, %n0_c00_q2, %n0_c00_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_0_0 = padda.modifier %c_ld0, %m256
+  %n0_c01_q0 = vlda.acc %c_ld_0_0, 0
+  %n0_c01_q1 = vlda.acc %c_ld_0_0, 64
+  %n0_c01_q2 = vlda.acc %c_ld_0_0, 128
+  %n0_c01_q3 = vlda.acc %c_ld_0_0, 192
+  %n0_c01_0 = concat(%n0_c01_q0, %n0_c01_q1, %n0_c01_q2, %n0_c01_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_0_1 = padda.modifier %c_ld_0_0, %m256
+  %n0_c10_q0 = vlda.acc %c_ld_0_1, 0
+  %n0_c10_q1 = vlda.acc %c_ld_0_1, 64
+  %n0_c10_q2 = vlda.acc %c_ld_0_1, 128
+  %n0_c10_q3 = vlda.acc %c_ld_0_1, 192
+  %n0_c10_0 = concat(%n0_c10_q0, %n0_c10_q1, %n0_c10_q2, %n0_c10_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_0_2 = padda.modifier %c_ld_0_1, %m256
+  %n0_c11_q0 = vlda.acc %c_ld_0_2, 0
+  %n0_c11_q1 = vlda.acc %c_ld_0_2, 64
+  %n0_c11_q2 = vlda.acc %c_ld_0_2, 128
+  %n0_c11_q3 = vlda.acc %c_ld_0_2, 192
+  %n0_c11_0 = concat(%n0_c11_q0, %n0_c11_q1, %n0_c11_q2, %n0_c11_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_0_3 = padda.modifier %c_ld_0_2, %m256
+  %ap_n0_init = mov.load-fifo.pointer %a_base
+  %apos_n0_init = mova.fifo.position 0
+  %afp_n0_g0, %aff_n0_g0, %afpos_n0_g0 = vlda.fill.512.empty %ap_n0_init, %apos_n0_init
+  %wfp_n0_g0, %wff_n0_g0, %wfpos_n0_g0 = vldb.fill.512.empty %wp_init, %wpos_init
+  %a0_n0_s0, %ap0_n0_s0, %af0_n0_s0, %apos0_n0_s0 = vlda.pop.bfp16ebs8.buffered64 %afp_n0_g0, %aff_n0_g0, %afpos_n0_g0
+  %w0_n0_s0, %wp0_n0_s0, %wf0_n0_s0, %wpos0_n0_s0 = vldb.pop.bfp16ebs8.buffered64 %wfp_n0_g0, %wff_n0_g0, %wfpos_n0_g0
+  %a1_n0_s0, %ap1_n0_s0, %af1_n0_s0, %apos1_n0_s0 = vlda.pop.bfp16ebs8 %ap0_n0_s0, %af0_n0_s0, %apos0_n0_s0
+  %w1_n0_s0, %wp1_n0_s0, %wf1_n0_s0, %wpos1_n0_s0 = vldb.pop.bfp16ebs8 %wp0_n0_s0, %wf0_n0_s0, %wpos0_n0_s0
+  %c00_n0_s0 = mma.bfp16ebs8.m8n8k8 %n0_c00_0, %a0_n0_s0, %w0_n0_s0, %ctrl
+  %c01_n0_s0 = mma.bfp16ebs8.m8n8k8 %n0_c01_0, %a0_n0_s0, %w1_n0_s0, %ctrl
+  %c10_n0_s0 = mma.bfp16ebs8.m8n8k8 %n0_c10_0, %a1_n0_s0, %w0_n0_s0, %ctrl
+  %c11_n0_s0 = mma.bfp16ebs8.m8n8k8 %n0_c11_0, %a1_n0_s0, %w1_n0_s0, %ctrl
+  %a0_n0_s1, %ap0_n0_s1, %af0_n0_s1, %apos0_n0_s1 = vlda.pop.bfp16ebs8 %ap1_n0_s0, %af1_n0_s0, %apos1_n0_s0
+  %w0_n0_s1, %wp0_n0_s1, %wf0_n0_s1, %wpos0_n0_s1 = vldb.pop.bfp16ebs8 %wp1_n0_s0, %wf1_n0_s0, %wpos1_n0_s0
+  %a1_n0_s1, %ap1_n0_s1, %af1_n0_s1, %apos1_n0_s1 = vlda.pop.bfp16ebs8 %ap0_n0_s1, %af0_n0_s1, %apos0_n0_s1
+  %w1_n0_s1, %wp1_n0_s1, %wf1_n0_s1, %wpos1_n0_s1 = vldb.pop.bfp16ebs8 %wp0_n0_s1, %wf0_n0_s1, %wpos0_n0_s1
+  %c00_n0_s1 = mma.bfp16ebs8.m8n8k8 %c00_n0_s0, %a0_n0_s1, %w0_n0_s1, %ctrl
+  %c01_n0_s1 = mma.bfp16ebs8.m8n8k8 %c01_n0_s0, %a0_n0_s1, %w1_n0_s1, %ctrl
+  %c10_n0_s1 = mma.bfp16ebs8.m8n8k8 %c10_n0_s0, %a1_n0_s1, %w0_n0_s1, %ctrl
+  %c11_n0_s1 = mma.bfp16ebs8.m8n8k8 %c11_n0_s0, %a1_n0_s1, %w1_n0_s1, %ctrl
+  %a0_n0_s2, %ap0_n0_s2, %af0_n0_s2, %apos0_n0_s2 = vlda.pop.bfp16ebs8 %ap1_n0_s1, %af1_n0_s1, %apos1_n0_s1
+  %w0_n0_s2, %wp0_n0_s2, %wf0_n0_s2, %wpos0_n0_s2 = vldb.pop.bfp16ebs8 %wp1_n0_s1, %wf1_n0_s1, %wpos1_n0_s1
+  %a1_n0_s2, %ap1_n0_s2, %af1_n0_s2, %apos1_n0_s2 = vlda.pop.bfp16ebs8 %ap0_n0_s2, %af0_n0_s2, %apos0_n0_s2
+  %w1_n0_s2, %wp1_n0_s2, %wf1_n0_s2, %wpos1_n0_s2 = vldb.pop.bfp16ebs8 %wp0_n0_s2, %wf0_n0_s2, %wpos0_n0_s2
+  %c00_n0_s2 = mma.bfp16ebs8.m8n8k8 %c00_n0_s1, %a0_n0_s2, %w0_n0_s2, %ctrl
+  %c01_n0_s2 = mma.bfp16ebs8.m8n8k8 %c01_n0_s1, %a0_n0_s2, %w1_n0_s2, %ctrl
+  %c10_n0_s2 = mma.bfp16ebs8.m8n8k8 %c10_n0_s1, %a1_n0_s2, %w0_n0_s2, %ctrl
+  %c11_n0_s2 = mma.bfp16ebs8.m8n8k8 %c11_n0_s1, %a1_n0_s2, %w1_n0_s2, %ctrl
+  %a0_n0_s3, %ap0_n0_s3, %af0_n0_s3, %apos0_n0_s3 = vlda.pop.bfp16ebs8 %ap1_n0_s2, %af1_n0_s2, %apos1_n0_s2
+  %w0_n0_s3, %wp0_n0_s3, %wf0_n0_s3, %wpos0_n0_s3 = vldb.pop.bfp16ebs8 %wp1_n0_s2, %wf1_n0_s2, %wpos1_n0_s2
+  %a1_n0_s3, %ap1_n0_s3, %af1_n0_s3, %apos1_n0_s3 = vlda.pop.bfp16ebs8 %ap0_n0_s3, %af0_n0_s3, %apos0_n0_s3
+  %w1_n0_s3, %wp1_n0_s3, %wf1_n0_s3, %wpos1_n0_s3 = vldb.pop.bfp16ebs8 %wp0_n0_s3, %wf0_n0_s3, %wpos0_n0_s3
+  %c00_n0_s3 = mma.bfp16ebs8.m8n8k8 %c00_n0_s2, %a0_n0_s3, %w0_n0_s3, %ctrl
+  %c01_n0_s3 = mma.bfp16ebs8.m8n8k8 %c01_n0_s2, %a0_n0_s3, %w1_n0_s3, %ctrl
+  %c10_n0_s3 = mma.bfp16ebs8.m8n8k8 %c10_n0_s2, %a1_n0_s3, %w0_n0_s3, %ctrl
+  %c11_n0_s3 = mma.bfp16ebs8.m8n8k8 %c11_n0_s2, %a1_n0_s3, %w1_n0_s3, %ctrl
+  %afp_n0_g1, %aff_n0_g1, %afpos_n0_g1 = vlda.fill.512 %ap1_n0_s3, %af1_n0_s3, %apos1_n0_s3
+  %wfp_n0_g1, %wff_n0_g1, %wfpos_n0_g1 = vldb.fill.512 %wp1_n0_s3, %wf1_n0_s3, %wpos1_n0_s3
+  %a0_n0_s4, %ap0_n0_s4, %af0_n0_s4, %apos0_n0_s4 = vlda.pop.bfp16ebs8.buffered64 %afp_n0_g1, %aff_n0_g1, %afpos_n0_g1
+  %w0_n0_s4, %wp0_n0_s4, %wf0_n0_s4, %wpos0_n0_s4 = vldb.pop.bfp16ebs8.buffered64 %wfp_n0_g1, %wff_n0_g1, %wfpos_n0_g1
+  %a1_n0_s4, %ap1_n0_s4, %af1_n0_s4, %apos1_n0_s4 = vlda.pop.bfp16ebs8 %ap0_n0_s4, %af0_n0_s4, %apos0_n0_s4
+  %w1_n0_s4, %wp1_n0_s4, %wf1_n0_s4, %wpos1_n0_s4 = vldb.pop.bfp16ebs8 %wp0_n0_s4, %wf0_n0_s4, %wpos0_n0_s4
+  %c00_n0_s4 = mma.bfp16ebs8.m8n8k8 %c00_n0_s3, %a0_n0_s4, %w0_n0_s4, %ctrl
+  %c01_n0_s4 = mma.bfp16ebs8.m8n8k8 %c01_n0_s3, %a0_n0_s4, %w1_n0_s4, %ctrl
+  %c10_n0_s4 = mma.bfp16ebs8.m8n8k8 %c10_n0_s3, %a1_n0_s4, %w0_n0_s4, %ctrl
+  %c11_n0_s4 = mma.bfp16ebs8.m8n8k8 %c11_n0_s3, %a1_n0_s4, %w1_n0_s4, %ctrl
+  %a0_n0_s5, %ap0_n0_s5, %af0_n0_s5, %apos0_n0_s5 = vlda.pop.bfp16ebs8 %ap1_n0_s4, %af1_n0_s4, %apos1_n0_s4
+  %w0_n0_s5, %wp0_n0_s5, %wf0_n0_s5, %wpos0_n0_s5 = vldb.pop.bfp16ebs8 %wp1_n0_s4, %wf1_n0_s4, %wpos1_n0_s4
+  %a1_n0_s5, %ap1_n0_s5, %af1_n0_s5, %apos1_n0_s5 = vlda.pop.bfp16ebs8 %ap0_n0_s5, %af0_n0_s5, %apos0_n0_s5
+  %w1_n0_s5, %wp1_n0_s5, %wf1_n0_s5, %wpos1_n0_s5 = vldb.pop.bfp16ebs8 %wp0_n0_s5, %wf0_n0_s5, %wpos0_n0_s5
+  %c00_n0_s5 = mma.bfp16ebs8.m8n8k8 %c00_n0_s4, %a0_n0_s5, %w0_n0_s5, %ctrl
+  %c01_n0_s5 = mma.bfp16ebs8.m8n8k8 %c01_n0_s4, %a0_n0_s5, %w1_n0_s5, %ctrl
+  %c10_n0_s5 = mma.bfp16ebs8.m8n8k8 %c10_n0_s4, %a1_n0_s5, %w0_n0_s5, %ctrl
+  %c11_n0_s5 = mma.bfp16ebs8.m8n8k8 %c11_n0_s4, %a1_n0_s5, %w1_n0_s5, %ctrl
+  %a0_n0_s6, %ap0_n0_s6, %af0_n0_s6, %apos0_n0_s6 = vlda.pop.bfp16ebs8 %ap1_n0_s5, %af1_n0_s5, %apos1_n0_s5
+  %w0_n0_s6, %wp0_n0_s6, %wf0_n0_s6, %wpos0_n0_s6 = vldb.pop.bfp16ebs8 %wp1_n0_s5, %wf1_n0_s5, %wpos1_n0_s5
+  %a1_n0_s6, %ap1_n0_s6, %af1_n0_s6, %apos1_n0_s6 = vlda.pop.bfp16ebs8 %ap0_n0_s6, %af0_n0_s6, %apos0_n0_s6
+  %w1_n0_s6, %wp1_n0_s6, %wf1_n0_s6, %wpos1_n0_s6 = vldb.pop.bfp16ebs8 %wp0_n0_s6, %wf0_n0_s6, %wpos0_n0_s6
+  %c00_n0_s6 = mma.bfp16ebs8.m8n8k8 %c00_n0_s5, %a0_n0_s6, %w0_n0_s6, %ctrl
+  %c01_n0_s6 = mma.bfp16ebs8.m8n8k8 %c01_n0_s5, %a0_n0_s6, %w1_n0_s6, %ctrl
+  %c10_n0_s6 = mma.bfp16ebs8.m8n8k8 %c10_n0_s5, %a1_n0_s6, %w0_n0_s6, %ctrl
+  %c11_n0_s6 = mma.bfp16ebs8.m8n8k8 %c11_n0_s5, %a1_n0_s6, %w1_n0_s6, %ctrl
+  %a0_n0_s7, %ap0_n0_s7, %af0_n0_s7, %apos0_n0_s7 = vlda.pop.bfp16ebs8 %ap1_n0_s6, %af1_n0_s6, %apos1_n0_s6
+  %w0_n0_s7, %wp0_n0_s7, %wf0_n0_s7, %wpos0_n0_s7 = vldb.pop.bfp16ebs8 %wp1_n0_s6, %wf1_n0_s6, %wpos1_n0_s6
+  %a1_n0_s7, %ap1_n0_s7, %af1_n0_s7, %apos1_n0_s7 = vlda.pop.bfp16ebs8 %ap0_n0_s7, %af0_n0_s7, %apos0_n0_s7
+  %w1_n0_s7, %wp1_n0_s7, %wf1_n0_s7, %wpos1_n0_s7 = vldb.pop.bfp16ebs8 %wp0_n0_s7, %wf0_n0_s7, %wpos0_n0_s7
+  %c00_n0_s7 = mma.bfp16ebs8.m8n8k8 %c00_n0_s6, %a0_n0_s7, %w0_n0_s7, %ctrl
+  %c01_n0_s7 = mma.bfp16ebs8.m8n8k8 %c01_n0_s6, %a0_n0_s7, %w1_n0_s7, %ctrl
+  %c10_n0_s7 = mma.bfp16ebs8.m8n8k8 %c10_n0_s6, %a1_n0_s7, %w0_n0_s7, %ctrl
+  %c11_n0_s7 = mma.bfp16ebs8.m8n8k8 %c11_n0_s6, %a1_n0_s7, %w1_n0_s7, %ctrl
+  %afp_n0_g2, %aff_n0_g2, %afpos_n0_g2 = vlda.fill.512 %ap1_n0_s7, %af1_n0_s7, %apos1_n0_s7
+  %wfp_n0_g2, %wff_n0_g2, %wfpos_n0_g2 = vldb.fill.512 %wp1_n0_s7, %wf1_n0_s7, %wpos1_n0_s7
+  %a0_n0_s8, %ap0_n0_s8, %af0_n0_s8, %apos0_n0_s8 = vlda.pop.bfp16ebs8.buffered64 %afp_n0_g2, %aff_n0_g2, %afpos_n0_g2
+  %w0_n0_s8, %wp0_n0_s8, %wf0_n0_s8, %wpos0_n0_s8 = vldb.pop.bfp16ebs8.buffered64 %wfp_n0_g2, %wff_n0_g2, %wfpos_n0_g2
+  %a1_n0_s8, %ap1_n0_s8, %af1_n0_s8, %apos1_n0_s8 = vlda.pop.bfp16ebs8 %ap0_n0_s8, %af0_n0_s8, %apos0_n0_s8
+  %w1_n0_s8, %wp1_n0_s8, %wf1_n0_s8, %wpos1_n0_s8 = vldb.pop.bfp16ebs8 %wp0_n0_s8, %wf0_n0_s8, %wpos0_n0_s8
+  %c00_n0_s8 = mma.bfp16ebs8.m8n8k8 %c00_n0_s7, %a0_n0_s8, %w0_n0_s8, %ctrl
+  %c01_n0_s8 = mma.bfp16ebs8.m8n8k8 %c01_n0_s7, %a0_n0_s8, %w1_n0_s8, %ctrl
+  %c10_n0_s8 = mma.bfp16ebs8.m8n8k8 %c10_n0_s7, %a1_n0_s8, %w0_n0_s8, %ctrl
+  %c11_n0_s8 = mma.bfp16ebs8.m8n8k8 %c11_n0_s7, %a1_n0_s8, %w1_n0_s8, %ctrl
+  %a0_n0_s9, %ap0_n0_s9, %af0_n0_s9, %apos0_n0_s9 = vlda.pop.bfp16ebs8 %ap1_n0_s8, %af1_n0_s8, %apos1_n0_s8
+  %w0_n0_s9, %wp0_n0_s9, %wf0_n0_s9, %wpos0_n0_s9 = vldb.pop.bfp16ebs8 %wp1_n0_s8, %wf1_n0_s8, %wpos1_n0_s8
+  %a1_n0_s9, %ap1_n0_s9, %af1_n0_s9, %apos1_n0_s9 = vlda.pop.bfp16ebs8 %ap0_n0_s9, %af0_n0_s9, %apos0_n0_s9
+  %w1_n0_s9, %wp1_n0_s9, %wf1_n0_s9, %wpos1_n0_s9 = vldb.pop.bfp16ebs8 %wp0_n0_s9, %wf0_n0_s9, %wpos0_n0_s9
+  %c00_n0_s9 = mma.bfp16ebs8.m8n8k8 %c00_n0_s8, %a0_n0_s9, %w0_n0_s9, %ctrl
+  %c01_n0_s9 = mma.bfp16ebs8.m8n8k8 %c01_n0_s8, %a0_n0_s9, %w1_n0_s9, %ctrl
+  %c10_n0_s9 = mma.bfp16ebs8.m8n8k8 %c10_n0_s8, %a1_n0_s9, %w0_n0_s9, %ctrl
+  %c11_n0_s9 = mma.bfp16ebs8.m8n8k8 %c11_n0_s8, %a1_n0_s9, %w1_n0_s9, %ctrl
+  %a0_n0_s10, %ap0_n0_s10, %af0_n0_s10, %apos0_n0_s10 = vlda.pop.bfp16ebs8 %ap1_n0_s9, %af1_n0_s9, %apos1_n0_s9
+  %w0_n0_s10, %wp0_n0_s10, %wf0_n0_s10, %wpos0_n0_s10 = vldb.pop.bfp16ebs8 %wp1_n0_s9, %wf1_n0_s9, %wpos1_n0_s9
+  %a1_n0_s10, %ap1_n0_s10, %af1_n0_s10, %apos1_n0_s10 = vlda.pop.bfp16ebs8 %ap0_n0_s10, %af0_n0_s10, %apos0_n0_s10
+  %w1_n0_s10, %wp1_n0_s10, %wf1_n0_s10, %wpos1_n0_s10 = vldb.pop.bfp16ebs8 %wp0_n0_s10, %wf0_n0_s10, %wpos0_n0_s10
+  %c00_n0_s10 = mma.bfp16ebs8.m8n8k8 %c00_n0_s9, %a0_n0_s10, %w0_n0_s10, %ctrl
+  %c01_n0_s10 = mma.bfp16ebs8.m8n8k8 %c01_n0_s9, %a0_n0_s10, %w1_n0_s10, %ctrl
+  %c10_n0_s10 = mma.bfp16ebs8.m8n8k8 %c10_n0_s9, %a1_n0_s10, %w0_n0_s10, %ctrl
+  %c11_n0_s10 = mma.bfp16ebs8.m8n8k8 %c11_n0_s9, %a1_n0_s10, %w1_n0_s10, %ctrl
+  %a0_n0_s11, %ap0_n0_s11, %af0_n0_s11, %apos0_n0_s11 = vlda.pop.bfp16ebs8 %ap1_n0_s10, %af1_n0_s10, %apos1_n0_s10
+  %w0_n0_s11, %wp0_n0_s11, %wf0_n0_s11, %wpos0_n0_s11 = vldb.pop.bfp16ebs8 %wp1_n0_s10, %wf1_n0_s10, %wpos1_n0_s10
+  %a1_n0_s11, %ap1_n0_s11, %af1_n0_s11, %apos1_n0_s11 = vlda.pop.bfp16ebs8 %ap0_n0_s11, %af0_n0_s11, %apos0_n0_s11
+  %w1_n0_s11, %wp1_n0_s11, %wf1_n0_s11, %wpos1_n0_s11 = vldb.pop.bfp16ebs8 %wp0_n0_s11, %wf0_n0_s11, %wpos0_n0_s11
+  %c00_n0_s11 = mma.bfp16ebs8.m8n8k8 %c00_n0_s10, %a0_n0_s11, %w0_n0_s11, %ctrl
+  %c01_n0_s11 = mma.bfp16ebs8.m8n8k8 %c01_n0_s10, %a0_n0_s11, %w1_n0_s11, %ctrl
+  %c10_n0_s11 = mma.bfp16ebs8.m8n8k8 %c10_n0_s10, %a1_n0_s11, %w0_n0_s11, %ctrl
+  %c11_n0_s11 = mma.bfp16ebs8.m8n8k8 %c11_n0_s10, %a1_n0_s11, %w1_n0_s11, %ctrl
+  %afp_n0_g3, %aff_n0_g3, %afpos_n0_g3 = vlda.fill.512 %ap1_n0_s11, %af1_n0_s11, %apos1_n0_s11
+  %wfp_n0_g3, %wff_n0_g3, %wfpos_n0_g3 = vldb.fill.512 %wp1_n0_s11, %wf1_n0_s11, %wpos1_n0_s11
+  %a0_n0_s12, %ap0_n0_s12, %af0_n0_s12, %apos0_n0_s12 = vlda.pop.bfp16ebs8.buffered64 %afp_n0_g3, %aff_n0_g3, %afpos_n0_g3
+  %w0_n0_s12, %wp0_n0_s12, %wf0_n0_s12, %wpos0_n0_s12 = vldb.pop.bfp16ebs8.buffered64 %wfp_n0_g3, %wff_n0_g3, %wfpos_n0_g3
+  %a1_n0_s12, %ap1_n0_s12, %af1_n0_s12, %apos1_n0_s12 = vlda.pop.bfp16ebs8 %ap0_n0_s12, %af0_n0_s12, %apos0_n0_s12
+  %w1_n0_s12, %wp1_n0_s12, %wf1_n0_s12, %wpos1_n0_s12 = vldb.pop.bfp16ebs8 %wp0_n0_s12, %wf0_n0_s12, %wpos0_n0_s12
+  %c00_n0_s12 = mma.bfp16ebs8.m8n8k8 %c00_n0_s11, %a0_n0_s12, %w0_n0_s12, %ctrl
+  %c01_n0_s12 = mma.bfp16ebs8.m8n8k8 %c01_n0_s11, %a0_n0_s12, %w1_n0_s12, %ctrl
+  %c10_n0_s12 = mma.bfp16ebs8.m8n8k8 %c10_n0_s11, %a1_n0_s12, %w0_n0_s12, %ctrl
+  %c11_n0_s12 = mma.bfp16ebs8.m8n8k8 %c11_n0_s11, %a1_n0_s12, %w1_n0_s12, %ctrl
+  %a0_n0_s13, %ap0_n0_s13, %af0_n0_s13, %apos0_n0_s13 = vlda.pop.bfp16ebs8 %ap1_n0_s12, %af1_n0_s12, %apos1_n0_s12
+  %w0_n0_s13, %wp0_n0_s13, %wf0_n0_s13, %wpos0_n0_s13 = vldb.pop.bfp16ebs8 %wp1_n0_s12, %wf1_n0_s12, %wpos1_n0_s12
+  %a1_n0_s13, %ap1_n0_s13, %af1_n0_s13, %apos1_n0_s13 = vlda.pop.bfp16ebs8 %ap0_n0_s13, %af0_n0_s13, %apos0_n0_s13
+  %w1_n0_s13, %wp1_n0_s13, %wf1_n0_s13, %wpos1_n0_s13 = vldb.pop.bfp16ebs8 %wp0_n0_s13, %wf0_n0_s13, %wpos0_n0_s13
+  %c00_n0_s13 = mma.bfp16ebs8.m8n8k8 %c00_n0_s12, %a0_n0_s13, %w0_n0_s13, %ctrl
+  %c01_n0_s13 = mma.bfp16ebs8.m8n8k8 %c01_n0_s12, %a0_n0_s13, %w1_n0_s13, %ctrl
+  %c10_n0_s13 = mma.bfp16ebs8.m8n8k8 %c10_n0_s12, %a1_n0_s13, %w0_n0_s13, %ctrl
+  %c11_n0_s13 = mma.bfp16ebs8.m8n8k8 %c11_n0_s12, %a1_n0_s13, %w1_n0_s13, %ctrl
+  %a0_n0_s14, %ap0_n0_s14, %af0_n0_s14, %apos0_n0_s14 = vlda.pop.bfp16ebs8 %ap1_n0_s13, %af1_n0_s13, %apos1_n0_s13
+  %w0_n0_s14, %wp0_n0_s14, %wf0_n0_s14, %wpos0_n0_s14 = vldb.pop.bfp16ebs8 %wp1_n0_s13, %wf1_n0_s13, %wpos1_n0_s13
+  %a1_n0_s14, %ap1_n0_s14, %af1_n0_s14, %apos1_n0_s14 = vlda.pop.bfp16ebs8 %ap0_n0_s14, %af0_n0_s14, %apos0_n0_s14
+  %w1_n0_s14, %wp1_n0_s14, %wf1_n0_s14, %wpos1_n0_s14 = vldb.pop.bfp16ebs8 %wp0_n0_s14, %wf0_n0_s14, %wpos0_n0_s14
+  %c00_n0_s14 = mma.bfp16ebs8.m8n8k8 %c00_n0_s13, %a0_n0_s14, %w0_n0_s14, %ctrl
+  %c01_n0_s14 = mma.bfp16ebs8.m8n8k8 %c01_n0_s13, %a0_n0_s14, %w1_n0_s14, %ctrl
+  %c10_n0_s14 = mma.bfp16ebs8.m8n8k8 %c10_n0_s13, %a1_n0_s14, %w0_n0_s14, %ctrl
+  %c11_n0_s14 = mma.bfp16ebs8.m8n8k8 %c11_n0_s13, %a1_n0_s14, %w1_n0_s14, %ctrl
+  %a0_n0_s15, %ap0_n0_s15, %af0_n0_s15, %apos0_n0_s15 = vlda.pop.bfp16ebs8 %ap1_n0_s14, %af1_n0_s14, %apos1_n0_s14
+  %w0_n0_s15, %wp0_n0_s15, %wf0_n0_s15, %wpos0_n0_s15 = vldb.pop.bfp16ebs8 %wp1_n0_s14, %wf1_n0_s14, %wpos1_n0_s14
+  %a1_n0_s15, %ap1_n0_s15, %af1_n0_s15, %apos1_n0_s15 = vlda.pop.bfp16ebs8 %ap0_n0_s15, %af0_n0_s15, %apos0_n0_s15
+  %w1_n0_s15, %wp1_n0_s15, %wf1_n0_s15, %wpos1_n0_s15 = vldb.pop.bfp16ebs8 %wp0_n0_s15, %wf0_n0_s15, %wpos0_n0_s15
+  %c00_n0_s15 = mma.bfp16ebs8.m8n8k8 %c00_n0_s14, %a0_n0_s15, %w0_n0_s15, %ctrl
+  %c01_n0_s15 = mma.bfp16ebs8.m8n8k8 %c01_n0_s14, %a0_n0_s15, %w1_n0_s15, %ctrl
+  %c10_n0_s15 = mma.bfp16ebs8.m8n8k8 %c10_n0_s14, %a1_n0_s15, %w0_n0_s15, %ctrl
+  %c11_n0_s15 = mma.bfp16ebs8.m8n8k8 %c11_n0_s14, %a1_n0_s15, %w1_n0_s15, %ctrl
+  %n0_c00_s0 = slice %c00_n0_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c00_s0, %c_st0, 0
+  %n0_c00_s1 = slice %c00_n0_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c00_s1, %c_st0, 64
+  %n0_c00_s2 = slice %c00_n0_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c00_s2, %c_st0, 128
+  %n0_c00_s3 = slice %c00_n0_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c00_s3, %c_st0, 192
+  %c_st_0_0 = padda.modifier %c_st0, %m256
+  %n0_c01_s0 = slice %c01_n0_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c01_s0, %c_st_0_0, 0
+  %n0_c01_s1 = slice %c01_n0_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c01_s1, %c_st_0_0, 64
+  %n0_c01_s2 = slice %c01_n0_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c01_s2, %c_st_0_0, 128
+  %n0_c01_s3 = slice %c01_n0_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c01_s3, %c_st_0_0, 192
+  %c_st_0_1 = padda.modifier %c_st_0_0, %m256
+  %n0_c10_s0 = slice %c10_n0_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c10_s0, %c_st_0_1, 0
+  %n0_c10_s1 = slice %c10_n0_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c10_s1, %c_st_0_1, 64
+  %n0_c10_s2 = slice %c10_n0_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c10_s2, %c_st_0_1, 128
+  %n0_c10_s3 = slice %c10_n0_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c10_s3, %c_st_0_1, 192
+  %c_st_0_2 = padda.modifier %c_st_0_1, %m256
+  %n0_c11_s0 = slice %c11_n0_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c11_s0, %c_st_0_2, 0
+  %n0_c11_s1 = slice %c11_n0_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c11_s1, %c_st_0_2, 64
+  %n0_c11_s2 = slice %c11_n0_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c11_s2, %c_st_0_2, 128
+  %n0_c11_s3 = slice %c11_n0_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n0_c11_s3, %c_st_0_2, 192
+  %c_st_0_3 = padda.modifier %c_st_0_2, %m256
+  %n1_c00_q0 = vlda.acc %c_ld_0_3, 0
+  %n1_c00_q1 = vlda.acc %c_ld_0_3, 64
+  %n1_c00_q2 = vlda.acc %c_ld_0_3, 128
+  %n1_c00_q3 = vlda.acc %c_ld_0_3, 192
+  %n1_c00_0 = concat(%n1_c00_q0, %n1_c00_q1, %n1_c00_q2, %n1_c00_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_1_0 = padda.modifier %c_ld_0_3, %m256
+  %n1_c01_q0 = vlda.acc %c_ld_1_0, 0
+  %n1_c01_q1 = vlda.acc %c_ld_1_0, 64
+  %n1_c01_q2 = vlda.acc %c_ld_1_0, 128
+  %n1_c01_q3 = vlda.acc %c_ld_1_0, 192
+  %n1_c01_0 = concat(%n1_c01_q0, %n1_c01_q1, %n1_c01_q2, %n1_c01_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_1_1 = padda.modifier %c_ld_1_0, %m256
+  %n1_c10_q0 = vlda.acc %c_ld_1_1, 0
+  %n1_c10_q1 = vlda.acc %c_ld_1_1, 64
+  %n1_c10_q2 = vlda.acc %c_ld_1_1, 128
+  %n1_c10_q3 = vlda.acc %c_ld_1_1, 192
+  %n1_c10_0 = concat(%n1_c10_q0, %n1_c10_q1, %n1_c10_q2, %n1_c10_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_1_2 = padda.modifier %c_ld_1_1, %m256
+  %n1_c11_q0 = vlda.acc %c_ld_1_2, 0
+  %n1_c11_q1 = vlda.acc %c_ld_1_2, 64
+  %n1_c11_q2 = vlda.acc %c_ld_1_2, 128
+  %n1_c11_q3 = vlda.acc %c_ld_1_2, 192
+  %n1_c11_0 = concat(%n1_c11_q0, %n1_c11_q1, %n1_c11_q2, %n1_c11_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_1_3 = padda.modifier %c_ld_1_2, %m256
+  %ap_n1_init = mov.load-fifo.pointer %a_base
+  %apos_n1_init = mova.fifo.position 0
+  %afp_n1_g0, %aff_n1_g0, %afpos_n1_g0 = vlda.fill.512.empty %ap_n1_init, %apos_n1_init
+  %wfp_n1_g0, %wff_n1_g0, %wfpos_n1_g0 = vldb.fill.512 %wp1_n0_s15, %wf1_n0_s15, %wpos1_n0_s15
+  %a0_n1_s0, %ap0_n1_s0, %af0_n1_s0, %apos0_n1_s0 = vlda.pop.bfp16ebs8.buffered64 %afp_n1_g0, %aff_n1_g0, %afpos_n1_g0
+  %w0_n1_s0, %wp0_n1_s0, %wf0_n1_s0, %wpos0_n1_s0 = vldb.pop.bfp16ebs8.buffered64 %wfp_n1_g0, %wff_n1_g0, %wfpos_n1_g0
+  %a1_n1_s0, %ap1_n1_s0, %af1_n1_s0, %apos1_n1_s0 = vlda.pop.bfp16ebs8 %ap0_n1_s0, %af0_n1_s0, %apos0_n1_s0
+  %w1_n1_s0, %wp1_n1_s0, %wf1_n1_s0, %wpos1_n1_s0 = vldb.pop.bfp16ebs8 %wp0_n1_s0, %wf0_n1_s0, %wpos0_n1_s0
+  %c00_n1_s0 = mma.bfp16ebs8.m8n8k8 %n1_c00_0, %a0_n1_s0, %w0_n1_s0, %ctrl
+  %c01_n1_s0 = mma.bfp16ebs8.m8n8k8 %n1_c01_0, %a0_n1_s0, %w1_n1_s0, %ctrl
+  %c10_n1_s0 = mma.bfp16ebs8.m8n8k8 %n1_c10_0, %a1_n1_s0, %w0_n1_s0, %ctrl
+  %c11_n1_s0 = mma.bfp16ebs8.m8n8k8 %n1_c11_0, %a1_n1_s0, %w1_n1_s0, %ctrl
+  %a0_n1_s1, %ap0_n1_s1, %af0_n1_s1, %apos0_n1_s1 = vlda.pop.bfp16ebs8 %ap1_n1_s0, %af1_n1_s0, %apos1_n1_s0
+  %w0_n1_s1, %wp0_n1_s1, %wf0_n1_s1, %wpos0_n1_s1 = vldb.pop.bfp16ebs8 %wp1_n1_s0, %wf1_n1_s0, %wpos1_n1_s0
+  %a1_n1_s1, %ap1_n1_s1, %af1_n1_s1, %apos1_n1_s1 = vlda.pop.bfp16ebs8 %ap0_n1_s1, %af0_n1_s1, %apos0_n1_s1
+  %w1_n1_s1, %wp1_n1_s1, %wf1_n1_s1, %wpos1_n1_s1 = vldb.pop.bfp16ebs8 %wp0_n1_s1, %wf0_n1_s1, %wpos0_n1_s1
+  %c00_n1_s1 = mma.bfp16ebs8.m8n8k8 %c00_n1_s0, %a0_n1_s1, %w0_n1_s1, %ctrl
+  %c01_n1_s1 = mma.bfp16ebs8.m8n8k8 %c01_n1_s0, %a0_n1_s1, %w1_n1_s1, %ctrl
+  %c10_n1_s1 = mma.bfp16ebs8.m8n8k8 %c10_n1_s0, %a1_n1_s1, %w0_n1_s1, %ctrl
+  %c11_n1_s1 = mma.bfp16ebs8.m8n8k8 %c11_n1_s0, %a1_n1_s1, %w1_n1_s1, %ctrl
+  %a0_n1_s2, %ap0_n1_s2, %af0_n1_s2, %apos0_n1_s2 = vlda.pop.bfp16ebs8 %ap1_n1_s1, %af1_n1_s1, %apos1_n1_s1
+  %w0_n1_s2, %wp0_n1_s2, %wf0_n1_s2, %wpos0_n1_s2 = vldb.pop.bfp16ebs8 %wp1_n1_s1, %wf1_n1_s1, %wpos1_n1_s1
+  %a1_n1_s2, %ap1_n1_s2, %af1_n1_s2, %apos1_n1_s2 = vlda.pop.bfp16ebs8 %ap0_n1_s2, %af0_n1_s2, %apos0_n1_s2
+  %w1_n1_s2, %wp1_n1_s2, %wf1_n1_s2, %wpos1_n1_s2 = vldb.pop.bfp16ebs8 %wp0_n1_s2, %wf0_n1_s2, %wpos0_n1_s2
+  %c00_n1_s2 = mma.bfp16ebs8.m8n8k8 %c00_n1_s1, %a0_n1_s2, %w0_n1_s2, %ctrl
+  %c01_n1_s2 = mma.bfp16ebs8.m8n8k8 %c01_n1_s1, %a0_n1_s2, %w1_n1_s2, %ctrl
+  %c10_n1_s2 = mma.bfp16ebs8.m8n8k8 %c10_n1_s1, %a1_n1_s2, %w0_n1_s2, %ctrl
+  %c11_n1_s2 = mma.bfp16ebs8.m8n8k8 %c11_n1_s1, %a1_n1_s2, %w1_n1_s2, %ctrl
+  %a0_n1_s3, %ap0_n1_s3, %af0_n1_s3, %apos0_n1_s3 = vlda.pop.bfp16ebs8 %ap1_n1_s2, %af1_n1_s2, %apos1_n1_s2
+  %w0_n1_s3, %wp0_n1_s3, %wf0_n1_s3, %wpos0_n1_s3 = vldb.pop.bfp16ebs8 %wp1_n1_s2, %wf1_n1_s2, %wpos1_n1_s2
+  %a1_n1_s3, %ap1_n1_s3, %af1_n1_s3, %apos1_n1_s3 = vlda.pop.bfp16ebs8 %ap0_n1_s3, %af0_n1_s3, %apos0_n1_s3
+  %w1_n1_s3, %wp1_n1_s3, %wf1_n1_s3, %wpos1_n1_s3 = vldb.pop.bfp16ebs8 %wp0_n1_s3, %wf0_n1_s3, %wpos0_n1_s3
+  %c00_n1_s3 = mma.bfp16ebs8.m8n8k8 %c00_n1_s2, %a0_n1_s3, %w0_n1_s3, %ctrl
+  %c01_n1_s3 = mma.bfp16ebs8.m8n8k8 %c01_n1_s2, %a0_n1_s3, %w1_n1_s3, %ctrl
+  %c10_n1_s3 = mma.bfp16ebs8.m8n8k8 %c10_n1_s2, %a1_n1_s3, %w0_n1_s3, %ctrl
+  %c11_n1_s3 = mma.bfp16ebs8.m8n8k8 %c11_n1_s2, %a1_n1_s3, %w1_n1_s3, %ctrl
+  %afp_n1_g1, %aff_n1_g1, %afpos_n1_g1 = vlda.fill.512 %ap1_n1_s3, %af1_n1_s3, %apos1_n1_s3
+  %wfp_n1_g1, %wff_n1_g1, %wfpos_n1_g1 = vldb.fill.512 %wp1_n1_s3, %wf1_n1_s3, %wpos1_n1_s3
+  %a0_n1_s4, %ap0_n1_s4, %af0_n1_s4, %apos0_n1_s4 = vlda.pop.bfp16ebs8.buffered64 %afp_n1_g1, %aff_n1_g1, %afpos_n1_g1
+  %w0_n1_s4, %wp0_n1_s4, %wf0_n1_s4, %wpos0_n1_s4 = vldb.pop.bfp16ebs8.buffered64 %wfp_n1_g1, %wff_n1_g1, %wfpos_n1_g1
+  %a1_n1_s4, %ap1_n1_s4, %af1_n1_s4, %apos1_n1_s4 = vlda.pop.bfp16ebs8 %ap0_n1_s4, %af0_n1_s4, %apos0_n1_s4
+  %w1_n1_s4, %wp1_n1_s4, %wf1_n1_s4, %wpos1_n1_s4 = vldb.pop.bfp16ebs8 %wp0_n1_s4, %wf0_n1_s4, %wpos0_n1_s4
+  %c00_n1_s4 = mma.bfp16ebs8.m8n8k8 %c00_n1_s3, %a0_n1_s4, %w0_n1_s4, %ctrl
+  %c01_n1_s4 = mma.bfp16ebs8.m8n8k8 %c01_n1_s3, %a0_n1_s4, %w1_n1_s4, %ctrl
+  %c10_n1_s4 = mma.bfp16ebs8.m8n8k8 %c10_n1_s3, %a1_n1_s4, %w0_n1_s4, %ctrl
+  %c11_n1_s4 = mma.bfp16ebs8.m8n8k8 %c11_n1_s3, %a1_n1_s4, %w1_n1_s4, %ctrl
+  %a0_n1_s5, %ap0_n1_s5, %af0_n1_s5, %apos0_n1_s5 = vlda.pop.bfp16ebs8 %ap1_n1_s4, %af1_n1_s4, %apos1_n1_s4
+  %w0_n1_s5, %wp0_n1_s5, %wf0_n1_s5, %wpos0_n1_s5 = vldb.pop.bfp16ebs8 %wp1_n1_s4, %wf1_n1_s4, %wpos1_n1_s4
+  %a1_n1_s5, %ap1_n1_s5, %af1_n1_s5, %apos1_n1_s5 = vlda.pop.bfp16ebs8 %ap0_n1_s5, %af0_n1_s5, %apos0_n1_s5
+  %w1_n1_s5, %wp1_n1_s5, %wf1_n1_s5, %wpos1_n1_s5 = vldb.pop.bfp16ebs8 %wp0_n1_s5, %wf0_n1_s5, %wpos0_n1_s5
+  %c00_n1_s5 = mma.bfp16ebs8.m8n8k8 %c00_n1_s4, %a0_n1_s5, %w0_n1_s5, %ctrl
+  %c01_n1_s5 = mma.bfp16ebs8.m8n8k8 %c01_n1_s4, %a0_n1_s5, %w1_n1_s5, %ctrl
+  %c10_n1_s5 = mma.bfp16ebs8.m8n8k8 %c10_n1_s4, %a1_n1_s5, %w0_n1_s5, %ctrl
+  %c11_n1_s5 = mma.bfp16ebs8.m8n8k8 %c11_n1_s4, %a1_n1_s5, %w1_n1_s5, %ctrl
+  %a0_n1_s6, %ap0_n1_s6, %af0_n1_s6, %apos0_n1_s6 = vlda.pop.bfp16ebs8 %ap1_n1_s5, %af1_n1_s5, %apos1_n1_s5
+  %w0_n1_s6, %wp0_n1_s6, %wf0_n1_s6, %wpos0_n1_s6 = vldb.pop.bfp16ebs8 %wp1_n1_s5, %wf1_n1_s5, %wpos1_n1_s5
+  %a1_n1_s6, %ap1_n1_s6, %af1_n1_s6, %apos1_n1_s6 = vlda.pop.bfp16ebs8 %ap0_n1_s6, %af0_n1_s6, %apos0_n1_s6
+  %w1_n1_s6, %wp1_n1_s6, %wf1_n1_s6, %wpos1_n1_s6 = vldb.pop.bfp16ebs8 %wp0_n1_s6, %wf0_n1_s6, %wpos0_n1_s6
+  %c00_n1_s6 = mma.bfp16ebs8.m8n8k8 %c00_n1_s5, %a0_n1_s6, %w0_n1_s6, %ctrl
+  %c01_n1_s6 = mma.bfp16ebs8.m8n8k8 %c01_n1_s5, %a0_n1_s6, %w1_n1_s6, %ctrl
+  %c10_n1_s6 = mma.bfp16ebs8.m8n8k8 %c10_n1_s5, %a1_n1_s6, %w0_n1_s6, %ctrl
+  %c11_n1_s6 = mma.bfp16ebs8.m8n8k8 %c11_n1_s5, %a1_n1_s6, %w1_n1_s6, %ctrl
+  %a0_n1_s7, %ap0_n1_s7, %af0_n1_s7, %apos0_n1_s7 = vlda.pop.bfp16ebs8 %ap1_n1_s6, %af1_n1_s6, %apos1_n1_s6
+  %w0_n1_s7, %wp0_n1_s7, %wf0_n1_s7, %wpos0_n1_s7 = vldb.pop.bfp16ebs8 %wp1_n1_s6, %wf1_n1_s6, %wpos1_n1_s6
+  %a1_n1_s7, %ap1_n1_s7, %af1_n1_s7, %apos1_n1_s7 = vlda.pop.bfp16ebs8 %ap0_n1_s7, %af0_n1_s7, %apos0_n1_s7
+  %w1_n1_s7, %wp1_n1_s7, %wf1_n1_s7, %wpos1_n1_s7 = vldb.pop.bfp16ebs8 %wp0_n1_s7, %wf0_n1_s7, %wpos0_n1_s7
+  %c00_n1_s7 = mma.bfp16ebs8.m8n8k8 %c00_n1_s6, %a0_n1_s7, %w0_n1_s7, %ctrl
+  %c01_n1_s7 = mma.bfp16ebs8.m8n8k8 %c01_n1_s6, %a0_n1_s7, %w1_n1_s7, %ctrl
+  %c10_n1_s7 = mma.bfp16ebs8.m8n8k8 %c10_n1_s6, %a1_n1_s7, %w0_n1_s7, %ctrl
+  %c11_n1_s7 = mma.bfp16ebs8.m8n8k8 %c11_n1_s6, %a1_n1_s7, %w1_n1_s7, %ctrl
+  %afp_n1_g2, %aff_n1_g2, %afpos_n1_g2 = vlda.fill.512 %ap1_n1_s7, %af1_n1_s7, %apos1_n1_s7
+  %wfp_n1_g2, %wff_n1_g2, %wfpos_n1_g2 = vldb.fill.512 %wp1_n1_s7, %wf1_n1_s7, %wpos1_n1_s7
+  %a0_n1_s8, %ap0_n1_s8, %af0_n1_s8, %apos0_n1_s8 = vlda.pop.bfp16ebs8.buffered64 %afp_n1_g2, %aff_n1_g2, %afpos_n1_g2
+  %w0_n1_s8, %wp0_n1_s8, %wf0_n1_s8, %wpos0_n1_s8 = vldb.pop.bfp16ebs8.buffered64 %wfp_n1_g2, %wff_n1_g2, %wfpos_n1_g2
+  %a1_n1_s8, %ap1_n1_s8, %af1_n1_s8, %apos1_n1_s8 = vlda.pop.bfp16ebs8 %ap0_n1_s8, %af0_n1_s8, %apos0_n1_s8
+  %w1_n1_s8, %wp1_n1_s8, %wf1_n1_s8, %wpos1_n1_s8 = vldb.pop.bfp16ebs8 %wp0_n1_s8, %wf0_n1_s8, %wpos0_n1_s8
+  %c00_n1_s8 = mma.bfp16ebs8.m8n8k8 %c00_n1_s7, %a0_n1_s8, %w0_n1_s8, %ctrl
+  %c01_n1_s8 = mma.bfp16ebs8.m8n8k8 %c01_n1_s7, %a0_n1_s8, %w1_n1_s8, %ctrl
+  %c10_n1_s8 = mma.bfp16ebs8.m8n8k8 %c10_n1_s7, %a1_n1_s8, %w0_n1_s8, %ctrl
+  %c11_n1_s8 = mma.bfp16ebs8.m8n8k8 %c11_n1_s7, %a1_n1_s8, %w1_n1_s8, %ctrl
+  %a0_n1_s9, %ap0_n1_s9, %af0_n1_s9, %apos0_n1_s9 = vlda.pop.bfp16ebs8 %ap1_n1_s8, %af1_n1_s8, %apos1_n1_s8
+  %w0_n1_s9, %wp0_n1_s9, %wf0_n1_s9, %wpos0_n1_s9 = vldb.pop.bfp16ebs8 %wp1_n1_s8, %wf1_n1_s8, %wpos1_n1_s8
+  %a1_n1_s9, %ap1_n1_s9, %af1_n1_s9, %apos1_n1_s9 = vlda.pop.bfp16ebs8 %ap0_n1_s9, %af0_n1_s9, %apos0_n1_s9
+  %w1_n1_s9, %wp1_n1_s9, %wf1_n1_s9, %wpos1_n1_s9 = vldb.pop.bfp16ebs8 %wp0_n1_s9, %wf0_n1_s9, %wpos0_n1_s9
+  %c00_n1_s9 = mma.bfp16ebs8.m8n8k8 %c00_n1_s8, %a0_n1_s9, %w0_n1_s9, %ctrl
+  %c01_n1_s9 = mma.bfp16ebs8.m8n8k8 %c01_n1_s8, %a0_n1_s9, %w1_n1_s9, %ctrl
+  %c10_n1_s9 = mma.bfp16ebs8.m8n8k8 %c10_n1_s8, %a1_n1_s9, %w0_n1_s9, %ctrl
+  %c11_n1_s9 = mma.bfp16ebs8.m8n8k8 %c11_n1_s8, %a1_n1_s9, %w1_n1_s9, %ctrl
+  %a0_n1_s10, %ap0_n1_s10, %af0_n1_s10, %apos0_n1_s10 = vlda.pop.bfp16ebs8 %ap1_n1_s9, %af1_n1_s9, %apos1_n1_s9
+  %w0_n1_s10, %wp0_n1_s10, %wf0_n1_s10, %wpos0_n1_s10 = vldb.pop.bfp16ebs8 %wp1_n1_s9, %wf1_n1_s9, %wpos1_n1_s9
+  %a1_n1_s10, %ap1_n1_s10, %af1_n1_s10, %apos1_n1_s10 = vlda.pop.bfp16ebs8 %ap0_n1_s10, %af0_n1_s10, %apos0_n1_s10
+  %w1_n1_s10, %wp1_n1_s10, %wf1_n1_s10, %wpos1_n1_s10 = vldb.pop.bfp16ebs8 %wp0_n1_s10, %wf0_n1_s10, %wpos0_n1_s10
+  %c00_n1_s10 = mma.bfp16ebs8.m8n8k8 %c00_n1_s9, %a0_n1_s10, %w0_n1_s10, %ctrl
+  %c01_n1_s10 = mma.bfp16ebs8.m8n8k8 %c01_n1_s9, %a0_n1_s10, %w1_n1_s10, %ctrl
+  %c10_n1_s10 = mma.bfp16ebs8.m8n8k8 %c10_n1_s9, %a1_n1_s10, %w0_n1_s10, %ctrl
+  %c11_n1_s10 = mma.bfp16ebs8.m8n8k8 %c11_n1_s9, %a1_n1_s10, %w1_n1_s10, %ctrl
+  %a0_n1_s11, %ap0_n1_s11, %af0_n1_s11, %apos0_n1_s11 = vlda.pop.bfp16ebs8 %ap1_n1_s10, %af1_n1_s10, %apos1_n1_s10
+  %w0_n1_s11, %wp0_n1_s11, %wf0_n1_s11, %wpos0_n1_s11 = vldb.pop.bfp16ebs8 %wp1_n1_s10, %wf1_n1_s10, %wpos1_n1_s10
+  %a1_n1_s11, %ap1_n1_s11, %af1_n1_s11, %apos1_n1_s11 = vlda.pop.bfp16ebs8 %ap0_n1_s11, %af0_n1_s11, %apos0_n1_s11
+  %w1_n1_s11, %wp1_n1_s11, %wf1_n1_s11, %wpos1_n1_s11 = vldb.pop.bfp16ebs8 %wp0_n1_s11, %wf0_n1_s11, %wpos0_n1_s11
+  %c00_n1_s11 = mma.bfp16ebs8.m8n8k8 %c00_n1_s10, %a0_n1_s11, %w0_n1_s11, %ctrl
+  %c01_n1_s11 = mma.bfp16ebs8.m8n8k8 %c01_n1_s10, %a0_n1_s11, %w1_n1_s11, %ctrl
+  %c10_n1_s11 = mma.bfp16ebs8.m8n8k8 %c10_n1_s10, %a1_n1_s11, %w0_n1_s11, %ctrl
+  %c11_n1_s11 = mma.bfp16ebs8.m8n8k8 %c11_n1_s10, %a1_n1_s11, %w1_n1_s11, %ctrl
+  %afp_n1_g3, %aff_n1_g3, %afpos_n1_g3 = vlda.fill.512 %ap1_n1_s11, %af1_n1_s11, %apos1_n1_s11
+  %wfp_n1_g3, %wff_n1_g3, %wfpos_n1_g3 = vldb.fill.512 %wp1_n1_s11, %wf1_n1_s11, %wpos1_n1_s11
+  %a0_n1_s12, %ap0_n1_s12, %af0_n1_s12, %apos0_n1_s12 = vlda.pop.bfp16ebs8.buffered64 %afp_n1_g3, %aff_n1_g3, %afpos_n1_g3
+  %w0_n1_s12, %wp0_n1_s12, %wf0_n1_s12, %wpos0_n1_s12 = vldb.pop.bfp16ebs8.buffered64 %wfp_n1_g3, %wff_n1_g3, %wfpos_n1_g3
+  %a1_n1_s12, %ap1_n1_s12, %af1_n1_s12, %apos1_n1_s12 = vlda.pop.bfp16ebs8 %ap0_n1_s12, %af0_n1_s12, %apos0_n1_s12
+  %w1_n1_s12, %wp1_n1_s12, %wf1_n1_s12, %wpos1_n1_s12 = vldb.pop.bfp16ebs8 %wp0_n1_s12, %wf0_n1_s12, %wpos0_n1_s12
+  %c00_n1_s12 = mma.bfp16ebs8.m8n8k8 %c00_n1_s11, %a0_n1_s12, %w0_n1_s12, %ctrl
+  %c01_n1_s12 = mma.bfp16ebs8.m8n8k8 %c01_n1_s11, %a0_n1_s12, %w1_n1_s12, %ctrl
+  %c10_n1_s12 = mma.bfp16ebs8.m8n8k8 %c10_n1_s11, %a1_n1_s12, %w0_n1_s12, %ctrl
+  %c11_n1_s12 = mma.bfp16ebs8.m8n8k8 %c11_n1_s11, %a1_n1_s12, %w1_n1_s12, %ctrl
+  %a0_n1_s13, %ap0_n1_s13, %af0_n1_s13, %apos0_n1_s13 = vlda.pop.bfp16ebs8 %ap1_n1_s12, %af1_n1_s12, %apos1_n1_s12
+  %w0_n1_s13, %wp0_n1_s13, %wf0_n1_s13, %wpos0_n1_s13 = vldb.pop.bfp16ebs8 %wp1_n1_s12, %wf1_n1_s12, %wpos1_n1_s12
+  %a1_n1_s13, %ap1_n1_s13, %af1_n1_s13, %apos1_n1_s13 = vlda.pop.bfp16ebs8 %ap0_n1_s13, %af0_n1_s13, %apos0_n1_s13
+  %w1_n1_s13, %wp1_n1_s13, %wf1_n1_s13, %wpos1_n1_s13 = vldb.pop.bfp16ebs8 %wp0_n1_s13, %wf0_n1_s13, %wpos0_n1_s13
+  %c00_n1_s13 = mma.bfp16ebs8.m8n8k8 %c00_n1_s12, %a0_n1_s13, %w0_n1_s13, %ctrl
+  %c01_n1_s13 = mma.bfp16ebs8.m8n8k8 %c01_n1_s12, %a0_n1_s13, %w1_n1_s13, %ctrl
+  %c10_n1_s13 = mma.bfp16ebs8.m8n8k8 %c10_n1_s12, %a1_n1_s13, %w0_n1_s13, %ctrl
+  %c11_n1_s13 = mma.bfp16ebs8.m8n8k8 %c11_n1_s12, %a1_n1_s13, %w1_n1_s13, %ctrl
+  %a0_n1_s14, %ap0_n1_s14, %af0_n1_s14, %apos0_n1_s14 = vlda.pop.bfp16ebs8 %ap1_n1_s13, %af1_n1_s13, %apos1_n1_s13
+  %w0_n1_s14, %wp0_n1_s14, %wf0_n1_s14, %wpos0_n1_s14 = vldb.pop.bfp16ebs8 %wp1_n1_s13, %wf1_n1_s13, %wpos1_n1_s13
+  %a1_n1_s14, %ap1_n1_s14, %af1_n1_s14, %apos1_n1_s14 = vlda.pop.bfp16ebs8 %ap0_n1_s14, %af0_n1_s14, %apos0_n1_s14
+  %w1_n1_s14, %wp1_n1_s14, %wf1_n1_s14, %wpos1_n1_s14 = vldb.pop.bfp16ebs8 %wp0_n1_s14, %wf0_n1_s14, %wpos0_n1_s14
+  %c00_n1_s14 = mma.bfp16ebs8.m8n8k8 %c00_n1_s13, %a0_n1_s14, %w0_n1_s14, %ctrl
+  %c01_n1_s14 = mma.bfp16ebs8.m8n8k8 %c01_n1_s13, %a0_n1_s14, %w1_n1_s14, %ctrl
+  %c10_n1_s14 = mma.bfp16ebs8.m8n8k8 %c10_n1_s13, %a1_n1_s14, %w0_n1_s14, %ctrl
+  %c11_n1_s14 = mma.bfp16ebs8.m8n8k8 %c11_n1_s13, %a1_n1_s14, %w1_n1_s14, %ctrl
+  %a0_n1_s15, %ap0_n1_s15, %af0_n1_s15, %apos0_n1_s15 = vlda.pop.bfp16ebs8 %ap1_n1_s14, %af1_n1_s14, %apos1_n1_s14
+  %w0_n1_s15, %wp0_n1_s15, %wf0_n1_s15, %wpos0_n1_s15 = vldb.pop.bfp16ebs8 %wp1_n1_s14, %wf1_n1_s14, %wpos1_n1_s14
+  %a1_n1_s15, %ap1_n1_s15, %af1_n1_s15, %apos1_n1_s15 = vlda.pop.bfp16ebs8 %ap0_n1_s15, %af0_n1_s15, %apos0_n1_s15
+  %w1_n1_s15, %wp1_n1_s15, %wf1_n1_s15, %wpos1_n1_s15 = vldb.pop.bfp16ebs8 %wp0_n1_s15, %wf0_n1_s15, %wpos0_n1_s15
+  %c00_n1_s15 = mma.bfp16ebs8.m8n8k8 %c00_n1_s14, %a0_n1_s15, %w0_n1_s15, %ctrl
+  %c01_n1_s15 = mma.bfp16ebs8.m8n8k8 %c01_n1_s14, %a0_n1_s15, %w1_n1_s15, %ctrl
+  %c10_n1_s15 = mma.bfp16ebs8.m8n8k8 %c10_n1_s14, %a1_n1_s15, %w0_n1_s15, %ctrl
+  %c11_n1_s15 = mma.bfp16ebs8.m8n8k8 %c11_n1_s14, %a1_n1_s15, %w1_n1_s15, %ctrl
+  %n1_c00_s0 = slice %c00_n1_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c00_s0, %c_st_0_3, 0
+  %n1_c00_s1 = slice %c00_n1_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c00_s1, %c_st_0_3, 64
+  %n1_c00_s2 = slice %c00_n1_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c00_s2, %c_st_0_3, 128
+  %n1_c00_s3 = slice %c00_n1_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c00_s3, %c_st_0_3, 192
+  %c_st_1_0 = padda.modifier %c_st_0_3, %m256
+  %n1_c01_s0 = slice %c01_n1_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c01_s0, %c_st_1_0, 0
+  %n1_c01_s1 = slice %c01_n1_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c01_s1, %c_st_1_0, 64
+  %n1_c01_s2 = slice %c01_n1_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c01_s2, %c_st_1_0, 128
+  %n1_c01_s3 = slice %c01_n1_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c01_s3, %c_st_1_0, 192
+  %c_st_1_1 = padda.modifier %c_st_1_0, %m256
+  %n1_c10_s0 = slice %c10_n1_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c10_s0, %c_st_1_1, 0
+  %n1_c10_s1 = slice %c10_n1_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c10_s1, %c_st_1_1, 64
+  %n1_c10_s2 = slice %c10_n1_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c10_s2, %c_st_1_1, 128
+  %n1_c10_s3 = slice %c10_n1_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c10_s3, %c_st_1_1, 192
+  %c_st_1_2 = padda.modifier %c_st_1_1, %m256
+  %n1_c11_s0 = slice %c11_n1_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c11_s0, %c_st_1_2, 0
+  %n1_c11_s1 = slice %c11_n1_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c11_s1, %c_st_1_2, 64
+  %n1_c11_s2 = slice %c11_n1_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c11_s2, %c_st_1_2, 128
+  %n1_c11_s3 = slice %c11_n1_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n1_c11_s3, %c_st_1_2, 192
+  %c_st_1_3 = padda.modifier %c_st_1_2, %m256
+  %n2_c00_q0 = vlda.acc %c_ld_1_3, 0
+  %n2_c00_q1 = vlda.acc %c_ld_1_3, 64
+  %n2_c00_q2 = vlda.acc %c_ld_1_3, 128
+  %n2_c00_q3 = vlda.acc %c_ld_1_3, 192
+  %n2_c00_0 = concat(%n2_c00_q0, %n2_c00_q1, %n2_c00_q2, %n2_c00_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_2_0 = padda.modifier %c_ld_1_3, %m256
+  %n2_c01_q0 = vlda.acc %c_ld_2_0, 0
+  %n2_c01_q1 = vlda.acc %c_ld_2_0, 64
+  %n2_c01_q2 = vlda.acc %c_ld_2_0, 128
+  %n2_c01_q3 = vlda.acc %c_ld_2_0, 192
+  %n2_c01_0 = concat(%n2_c01_q0, %n2_c01_q1, %n2_c01_q2, %n2_c01_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_2_1 = padda.modifier %c_ld_2_0, %m256
+  %n2_c10_q0 = vlda.acc %c_ld_2_1, 0
+  %n2_c10_q1 = vlda.acc %c_ld_2_1, 64
+  %n2_c10_q2 = vlda.acc %c_ld_2_1, 128
+  %n2_c10_q3 = vlda.acc %c_ld_2_1, 192
+  %n2_c10_0 = concat(%n2_c10_q0, %n2_c10_q1, %n2_c10_q2, %n2_c10_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_2_2 = padda.modifier %c_ld_2_1, %m256
+  %n2_c11_q0 = vlda.acc %c_ld_2_2, 0
+  %n2_c11_q1 = vlda.acc %c_ld_2_2, 64
+  %n2_c11_q2 = vlda.acc %c_ld_2_2, 128
+  %n2_c11_q3 = vlda.acc %c_ld_2_2, 192
+  %n2_c11_0 = concat(%n2_c11_q0, %n2_c11_q1, %n2_c11_q2, %n2_c11_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_2_3 = padda.modifier %c_ld_2_2, %m256
+  %ap_n2_init = mov.load-fifo.pointer %a_base
+  %apos_n2_init = mova.fifo.position 0
+  %afp_n2_g0, %aff_n2_g0, %afpos_n2_g0 = vlda.fill.512.empty %ap_n2_init, %apos_n2_init
+  %wfp_n2_g0, %wff_n2_g0, %wfpos_n2_g0 = vldb.fill.512 %wp1_n1_s15, %wf1_n1_s15, %wpos1_n1_s15
+  %a0_n2_s0, %ap0_n2_s0, %af0_n2_s0, %apos0_n2_s0 = vlda.pop.bfp16ebs8.buffered64 %afp_n2_g0, %aff_n2_g0, %afpos_n2_g0
+  %w0_n2_s0, %wp0_n2_s0, %wf0_n2_s0, %wpos0_n2_s0 = vldb.pop.bfp16ebs8.buffered64 %wfp_n2_g0, %wff_n2_g0, %wfpos_n2_g0
+  %a1_n2_s0, %ap1_n2_s0, %af1_n2_s0, %apos1_n2_s0 = vlda.pop.bfp16ebs8 %ap0_n2_s0, %af0_n2_s0, %apos0_n2_s0
+  %w1_n2_s0, %wp1_n2_s0, %wf1_n2_s0, %wpos1_n2_s0 = vldb.pop.bfp16ebs8 %wp0_n2_s0, %wf0_n2_s0, %wpos0_n2_s0
+  %c00_n2_s0 = mma.bfp16ebs8.m8n8k8 %n2_c00_0, %a0_n2_s0, %w0_n2_s0, %ctrl
+  %c01_n2_s0 = mma.bfp16ebs8.m8n8k8 %n2_c01_0, %a0_n2_s0, %w1_n2_s0, %ctrl
+  %c10_n2_s0 = mma.bfp16ebs8.m8n8k8 %n2_c10_0, %a1_n2_s0, %w0_n2_s0, %ctrl
+  %c11_n2_s0 = mma.bfp16ebs8.m8n8k8 %n2_c11_0, %a1_n2_s0, %w1_n2_s0, %ctrl
+  %a0_n2_s1, %ap0_n2_s1, %af0_n2_s1, %apos0_n2_s1 = vlda.pop.bfp16ebs8 %ap1_n2_s0, %af1_n2_s0, %apos1_n2_s0
+  %w0_n2_s1, %wp0_n2_s1, %wf0_n2_s1, %wpos0_n2_s1 = vldb.pop.bfp16ebs8 %wp1_n2_s0, %wf1_n2_s0, %wpos1_n2_s0
+  %a1_n2_s1, %ap1_n2_s1, %af1_n2_s1, %apos1_n2_s1 = vlda.pop.bfp16ebs8 %ap0_n2_s1, %af0_n2_s1, %apos0_n2_s1
+  %w1_n2_s1, %wp1_n2_s1, %wf1_n2_s1, %wpos1_n2_s1 = vldb.pop.bfp16ebs8 %wp0_n2_s1, %wf0_n2_s1, %wpos0_n2_s1
+  %c00_n2_s1 = mma.bfp16ebs8.m8n8k8 %c00_n2_s0, %a0_n2_s1, %w0_n2_s1, %ctrl
+  %c01_n2_s1 = mma.bfp16ebs8.m8n8k8 %c01_n2_s0, %a0_n2_s1, %w1_n2_s1, %ctrl
+  %c10_n2_s1 = mma.bfp16ebs8.m8n8k8 %c10_n2_s0, %a1_n2_s1, %w0_n2_s1, %ctrl
+  %c11_n2_s1 = mma.bfp16ebs8.m8n8k8 %c11_n2_s0, %a1_n2_s1, %w1_n2_s1, %ctrl
+  %a0_n2_s2, %ap0_n2_s2, %af0_n2_s2, %apos0_n2_s2 = vlda.pop.bfp16ebs8 %ap1_n2_s1, %af1_n2_s1, %apos1_n2_s1
+  %w0_n2_s2, %wp0_n2_s2, %wf0_n2_s2, %wpos0_n2_s2 = vldb.pop.bfp16ebs8 %wp1_n2_s1, %wf1_n2_s1, %wpos1_n2_s1
+  %a1_n2_s2, %ap1_n2_s2, %af1_n2_s2, %apos1_n2_s2 = vlda.pop.bfp16ebs8 %ap0_n2_s2, %af0_n2_s2, %apos0_n2_s2
+  %w1_n2_s2, %wp1_n2_s2, %wf1_n2_s2, %wpos1_n2_s2 = vldb.pop.bfp16ebs8 %wp0_n2_s2, %wf0_n2_s2, %wpos0_n2_s2
+  %c00_n2_s2 = mma.bfp16ebs8.m8n8k8 %c00_n2_s1, %a0_n2_s2, %w0_n2_s2, %ctrl
+  %c01_n2_s2 = mma.bfp16ebs8.m8n8k8 %c01_n2_s1, %a0_n2_s2, %w1_n2_s2, %ctrl
+  %c10_n2_s2 = mma.bfp16ebs8.m8n8k8 %c10_n2_s1, %a1_n2_s2, %w0_n2_s2, %ctrl
+  %c11_n2_s2 = mma.bfp16ebs8.m8n8k8 %c11_n2_s1, %a1_n2_s2, %w1_n2_s2, %ctrl
+  %a0_n2_s3, %ap0_n2_s3, %af0_n2_s3, %apos0_n2_s3 = vlda.pop.bfp16ebs8 %ap1_n2_s2, %af1_n2_s2, %apos1_n2_s2
+  %w0_n2_s3, %wp0_n2_s3, %wf0_n2_s3, %wpos0_n2_s3 = vldb.pop.bfp16ebs8 %wp1_n2_s2, %wf1_n2_s2, %wpos1_n2_s2
+  %a1_n2_s3, %ap1_n2_s3, %af1_n2_s3, %apos1_n2_s3 = vlda.pop.bfp16ebs8 %ap0_n2_s3, %af0_n2_s3, %apos0_n2_s3
+  %w1_n2_s3, %wp1_n2_s3, %wf1_n2_s3, %wpos1_n2_s3 = vldb.pop.bfp16ebs8 %wp0_n2_s3, %wf0_n2_s3, %wpos0_n2_s3
+  %c00_n2_s3 = mma.bfp16ebs8.m8n8k8 %c00_n2_s2, %a0_n2_s3, %w0_n2_s3, %ctrl
+  %c01_n2_s3 = mma.bfp16ebs8.m8n8k8 %c01_n2_s2, %a0_n2_s3, %w1_n2_s3, %ctrl
+  %c10_n2_s3 = mma.bfp16ebs8.m8n8k8 %c10_n2_s2, %a1_n2_s3, %w0_n2_s3, %ctrl
+  %c11_n2_s3 = mma.bfp16ebs8.m8n8k8 %c11_n2_s2, %a1_n2_s3, %w1_n2_s3, %ctrl
+  %afp_n2_g1, %aff_n2_g1, %afpos_n2_g1 = vlda.fill.512 %ap1_n2_s3, %af1_n2_s3, %apos1_n2_s3
+  %wfp_n2_g1, %wff_n2_g1, %wfpos_n2_g1 = vldb.fill.512 %wp1_n2_s3, %wf1_n2_s3, %wpos1_n2_s3
+  %a0_n2_s4, %ap0_n2_s4, %af0_n2_s4, %apos0_n2_s4 = vlda.pop.bfp16ebs8.buffered64 %afp_n2_g1, %aff_n2_g1, %afpos_n2_g1
+  %w0_n2_s4, %wp0_n2_s4, %wf0_n2_s4, %wpos0_n2_s4 = vldb.pop.bfp16ebs8.buffered64 %wfp_n2_g1, %wff_n2_g1, %wfpos_n2_g1
+  %a1_n2_s4, %ap1_n2_s4, %af1_n2_s4, %apos1_n2_s4 = vlda.pop.bfp16ebs8 %ap0_n2_s4, %af0_n2_s4, %apos0_n2_s4
+  %w1_n2_s4, %wp1_n2_s4, %wf1_n2_s4, %wpos1_n2_s4 = vldb.pop.bfp16ebs8 %wp0_n2_s4, %wf0_n2_s4, %wpos0_n2_s4
+  %c00_n2_s4 = mma.bfp16ebs8.m8n8k8 %c00_n2_s3, %a0_n2_s4, %w0_n2_s4, %ctrl
+  %c01_n2_s4 = mma.bfp16ebs8.m8n8k8 %c01_n2_s3, %a0_n2_s4, %w1_n2_s4, %ctrl
+  %c10_n2_s4 = mma.bfp16ebs8.m8n8k8 %c10_n2_s3, %a1_n2_s4, %w0_n2_s4, %ctrl
+  %c11_n2_s4 = mma.bfp16ebs8.m8n8k8 %c11_n2_s3, %a1_n2_s4, %w1_n2_s4, %ctrl
+  %a0_n2_s5, %ap0_n2_s5, %af0_n2_s5, %apos0_n2_s5 = vlda.pop.bfp16ebs8 %ap1_n2_s4, %af1_n2_s4, %apos1_n2_s4
+  %w0_n2_s5, %wp0_n2_s5, %wf0_n2_s5, %wpos0_n2_s5 = vldb.pop.bfp16ebs8 %wp1_n2_s4, %wf1_n2_s4, %wpos1_n2_s4
+  %a1_n2_s5, %ap1_n2_s5, %af1_n2_s5, %apos1_n2_s5 = vlda.pop.bfp16ebs8 %ap0_n2_s5, %af0_n2_s5, %apos0_n2_s5
+  %w1_n2_s5, %wp1_n2_s5, %wf1_n2_s5, %wpos1_n2_s5 = vldb.pop.bfp16ebs8 %wp0_n2_s5, %wf0_n2_s5, %wpos0_n2_s5
+  %c00_n2_s5 = mma.bfp16ebs8.m8n8k8 %c00_n2_s4, %a0_n2_s5, %w0_n2_s5, %ctrl
+  %c01_n2_s5 = mma.bfp16ebs8.m8n8k8 %c01_n2_s4, %a0_n2_s5, %w1_n2_s5, %ctrl
+  %c10_n2_s5 = mma.bfp16ebs8.m8n8k8 %c10_n2_s4, %a1_n2_s5, %w0_n2_s5, %ctrl
+  %c11_n2_s5 = mma.bfp16ebs8.m8n8k8 %c11_n2_s4, %a1_n2_s5, %w1_n2_s5, %ctrl
+  %a0_n2_s6, %ap0_n2_s6, %af0_n2_s6, %apos0_n2_s6 = vlda.pop.bfp16ebs8 %ap1_n2_s5, %af1_n2_s5, %apos1_n2_s5
+  %w0_n2_s6, %wp0_n2_s6, %wf0_n2_s6, %wpos0_n2_s6 = vldb.pop.bfp16ebs8 %wp1_n2_s5, %wf1_n2_s5, %wpos1_n2_s5
+  %a1_n2_s6, %ap1_n2_s6, %af1_n2_s6, %apos1_n2_s6 = vlda.pop.bfp16ebs8 %ap0_n2_s6, %af0_n2_s6, %apos0_n2_s6
+  %w1_n2_s6, %wp1_n2_s6, %wf1_n2_s6, %wpos1_n2_s6 = vldb.pop.bfp16ebs8 %wp0_n2_s6, %wf0_n2_s6, %wpos0_n2_s6
+  %c00_n2_s6 = mma.bfp16ebs8.m8n8k8 %c00_n2_s5, %a0_n2_s6, %w0_n2_s6, %ctrl
+  %c01_n2_s6 = mma.bfp16ebs8.m8n8k8 %c01_n2_s5, %a0_n2_s6, %w1_n2_s6, %ctrl
+  %c10_n2_s6 = mma.bfp16ebs8.m8n8k8 %c10_n2_s5, %a1_n2_s6, %w0_n2_s6, %ctrl
+  %c11_n2_s6 = mma.bfp16ebs8.m8n8k8 %c11_n2_s5, %a1_n2_s6, %w1_n2_s6, %ctrl
+  %a0_n2_s7, %ap0_n2_s7, %af0_n2_s7, %apos0_n2_s7 = vlda.pop.bfp16ebs8 %ap1_n2_s6, %af1_n2_s6, %apos1_n2_s6
+  %w0_n2_s7, %wp0_n2_s7, %wf0_n2_s7, %wpos0_n2_s7 = vldb.pop.bfp16ebs8 %wp1_n2_s6, %wf1_n2_s6, %wpos1_n2_s6
+  %a1_n2_s7, %ap1_n2_s7, %af1_n2_s7, %apos1_n2_s7 = vlda.pop.bfp16ebs8 %ap0_n2_s7, %af0_n2_s7, %apos0_n2_s7
+  %w1_n2_s7, %wp1_n2_s7, %wf1_n2_s7, %wpos1_n2_s7 = vldb.pop.bfp16ebs8 %wp0_n2_s7, %wf0_n2_s7, %wpos0_n2_s7
+  %c00_n2_s7 = mma.bfp16ebs8.m8n8k8 %c00_n2_s6, %a0_n2_s7, %w0_n2_s7, %ctrl
+  %c01_n2_s7 = mma.bfp16ebs8.m8n8k8 %c01_n2_s6, %a0_n2_s7, %w1_n2_s7, %ctrl
+  %c10_n2_s7 = mma.bfp16ebs8.m8n8k8 %c10_n2_s6, %a1_n2_s7, %w0_n2_s7, %ctrl
+  %c11_n2_s7 = mma.bfp16ebs8.m8n8k8 %c11_n2_s6, %a1_n2_s7, %w1_n2_s7, %ctrl
+  %afp_n2_g2, %aff_n2_g2, %afpos_n2_g2 = vlda.fill.512 %ap1_n2_s7, %af1_n2_s7, %apos1_n2_s7
+  %wfp_n2_g2, %wff_n2_g2, %wfpos_n2_g2 = vldb.fill.512 %wp1_n2_s7, %wf1_n2_s7, %wpos1_n2_s7
+  %a0_n2_s8, %ap0_n2_s8, %af0_n2_s8, %apos0_n2_s8 = vlda.pop.bfp16ebs8.buffered64 %afp_n2_g2, %aff_n2_g2, %afpos_n2_g2
+  %w0_n2_s8, %wp0_n2_s8, %wf0_n2_s8, %wpos0_n2_s8 = vldb.pop.bfp16ebs8.buffered64 %wfp_n2_g2, %wff_n2_g2, %wfpos_n2_g2
+  %a1_n2_s8, %ap1_n2_s8, %af1_n2_s8, %apos1_n2_s8 = vlda.pop.bfp16ebs8 %ap0_n2_s8, %af0_n2_s8, %apos0_n2_s8
+  %w1_n2_s8, %wp1_n2_s8, %wf1_n2_s8, %wpos1_n2_s8 = vldb.pop.bfp16ebs8 %wp0_n2_s8, %wf0_n2_s8, %wpos0_n2_s8
+  %c00_n2_s8 = mma.bfp16ebs8.m8n8k8 %c00_n2_s7, %a0_n2_s8, %w0_n2_s8, %ctrl
+  %c01_n2_s8 = mma.bfp16ebs8.m8n8k8 %c01_n2_s7, %a0_n2_s8, %w1_n2_s8, %ctrl
+  %c10_n2_s8 = mma.bfp16ebs8.m8n8k8 %c10_n2_s7, %a1_n2_s8, %w0_n2_s8, %ctrl
+  %c11_n2_s8 = mma.bfp16ebs8.m8n8k8 %c11_n2_s7, %a1_n2_s8, %w1_n2_s8, %ctrl
+  %a0_n2_s9, %ap0_n2_s9, %af0_n2_s9, %apos0_n2_s9 = vlda.pop.bfp16ebs8 %ap1_n2_s8, %af1_n2_s8, %apos1_n2_s8
+  %w0_n2_s9, %wp0_n2_s9, %wf0_n2_s9, %wpos0_n2_s9 = vldb.pop.bfp16ebs8 %wp1_n2_s8, %wf1_n2_s8, %wpos1_n2_s8
+  %a1_n2_s9, %ap1_n2_s9, %af1_n2_s9, %apos1_n2_s9 = vlda.pop.bfp16ebs8 %ap0_n2_s9, %af0_n2_s9, %apos0_n2_s9
+  %w1_n2_s9, %wp1_n2_s9, %wf1_n2_s9, %wpos1_n2_s9 = vldb.pop.bfp16ebs8 %wp0_n2_s9, %wf0_n2_s9, %wpos0_n2_s9
+  %c00_n2_s9 = mma.bfp16ebs8.m8n8k8 %c00_n2_s8, %a0_n2_s9, %w0_n2_s9, %ctrl
+  %c01_n2_s9 = mma.bfp16ebs8.m8n8k8 %c01_n2_s8, %a0_n2_s9, %w1_n2_s9, %ctrl
+  %c10_n2_s9 = mma.bfp16ebs8.m8n8k8 %c10_n2_s8, %a1_n2_s9, %w0_n2_s9, %ctrl
+  %c11_n2_s9 = mma.bfp16ebs8.m8n8k8 %c11_n2_s8, %a1_n2_s9, %w1_n2_s9, %ctrl
+  %a0_n2_s10, %ap0_n2_s10, %af0_n2_s10, %apos0_n2_s10 = vlda.pop.bfp16ebs8 %ap1_n2_s9, %af1_n2_s9, %apos1_n2_s9
+  %w0_n2_s10, %wp0_n2_s10, %wf0_n2_s10, %wpos0_n2_s10 = vldb.pop.bfp16ebs8 %wp1_n2_s9, %wf1_n2_s9, %wpos1_n2_s9
+  %a1_n2_s10, %ap1_n2_s10, %af1_n2_s10, %apos1_n2_s10 = vlda.pop.bfp16ebs8 %ap0_n2_s10, %af0_n2_s10, %apos0_n2_s10
+  %w1_n2_s10, %wp1_n2_s10, %wf1_n2_s10, %wpos1_n2_s10 = vldb.pop.bfp16ebs8 %wp0_n2_s10, %wf0_n2_s10, %wpos0_n2_s10
+  %c00_n2_s10 = mma.bfp16ebs8.m8n8k8 %c00_n2_s9, %a0_n2_s10, %w0_n2_s10, %ctrl
+  %c01_n2_s10 = mma.bfp16ebs8.m8n8k8 %c01_n2_s9, %a0_n2_s10, %w1_n2_s10, %ctrl
+  %c10_n2_s10 = mma.bfp16ebs8.m8n8k8 %c10_n2_s9, %a1_n2_s10, %w0_n2_s10, %ctrl
+  %c11_n2_s10 = mma.bfp16ebs8.m8n8k8 %c11_n2_s9, %a1_n2_s10, %w1_n2_s10, %ctrl
+  %a0_n2_s11, %ap0_n2_s11, %af0_n2_s11, %apos0_n2_s11 = vlda.pop.bfp16ebs8 %ap1_n2_s10, %af1_n2_s10, %apos1_n2_s10
+  %w0_n2_s11, %wp0_n2_s11, %wf0_n2_s11, %wpos0_n2_s11 = vldb.pop.bfp16ebs8 %wp1_n2_s10, %wf1_n2_s10, %wpos1_n2_s10
+  %a1_n2_s11, %ap1_n2_s11, %af1_n2_s11, %apos1_n2_s11 = vlda.pop.bfp16ebs8 %ap0_n2_s11, %af0_n2_s11, %apos0_n2_s11
+  %w1_n2_s11, %wp1_n2_s11, %wf1_n2_s11, %wpos1_n2_s11 = vldb.pop.bfp16ebs8 %wp0_n2_s11, %wf0_n2_s11, %wpos0_n2_s11
+  %c00_n2_s11 = mma.bfp16ebs8.m8n8k8 %c00_n2_s10, %a0_n2_s11, %w0_n2_s11, %ctrl
+  %c01_n2_s11 = mma.bfp16ebs8.m8n8k8 %c01_n2_s10, %a0_n2_s11, %w1_n2_s11, %ctrl
+  %c10_n2_s11 = mma.bfp16ebs8.m8n8k8 %c10_n2_s10, %a1_n2_s11, %w0_n2_s11, %ctrl
+  %c11_n2_s11 = mma.bfp16ebs8.m8n8k8 %c11_n2_s10, %a1_n2_s11, %w1_n2_s11, %ctrl
+  %afp_n2_g3, %aff_n2_g3, %afpos_n2_g3 = vlda.fill.512 %ap1_n2_s11, %af1_n2_s11, %apos1_n2_s11
+  %wfp_n2_g3, %wff_n2_g3, %wfpos_n2_g3 = vldb.fill.512 %wp1_n2_s11, %wf1_n2_s11, %wpos1_n2_s11
+  %a0_n2_s12, %ap0_n2_s12, %af0_n2_s12, %apos0_n2_s12 = vlda.pop.bfp16ebs8.buffered64 %afp_n2_g3, %aff_n2_g3, %afpos_n2_g3
+  %w0_n2_s12, %wp0_n2_s12, %wf0_n2_s12, %wpos0_n2_s12 = vldb.pop.bfp16ebs8.buffered64 %wfp_n2_g3, %wff_n2_g3, %wfpos_n2_g3
+  %a1_n2_s12, %ap1_n2_s12, %af1_n2_s12, %apos1_n2_s12 = vlda.pop.bfp16ebs8 %ap0_n2_s12, %af0_n2_s12, %apos0_n2_s12
+  %w1_n2_s12, %wp1_n2_s12, %wf1_n2_s12, %wpos1_n2_s12 = vldb.pop.bfp16ebs8 %wp0_n2_s12, %wf0_n2_s12, %wpos0_n2_s12
+  %c00_n2_s12 = mma.bfp16ebs8.m8n8k8 %c00_n2_s11, %a0_n2_s12, %w0_n2_s12, %ctrl
+  %c01_n2_s12 = mma.bfp16ebs8.m8n8k8 %c01_n2_s11, %a0_n2_s12, %w1_n2_s12, %ctrl
+  %c10_n2_s12 = mma.bfp16ebs8.m8n8k8 %c10_n2_s11, %a1_n2_s12, %w0_n2_s12, %ctrl
+  %c11_n2_s12 = mma.bfp16ebs8.m8n8k8 %c11_n2_s11, %a1_n2_s12, %w1_n2_s12, %ctrl
+  %a0_n2_s13, %ap0_n2_s13, %af0_n2_s13, %apos0_n2_s13 = vlda.pop.bfp16ebs8 %ap1_n2_s12, %af1_n2_s12, %apos1_n2_s12
+  %w0_n2_s13, %wp0_n2_s13, %wf0_n2_s13, %wpos0_n2_s13 = vldb.pop.bfp16ebs8 %wp1_n2_s12, %wf1_n2_s12, %wpos1_n2_s12
+  %a1_n2_s13, %ap1_n2_s13, %af1_n2_s13, %apos1_n2_s13 = vlda.pop.bfp16ebs8 %ap0_n2_s13, %af0_n2_s13, %apos0_n2_s13
+  %w1_n2_s13, %wp1_n2_s13, %wf1_n2_s13, %wpos1_n2_s13 = vldb.pop.bfp16ebs8 %wp0_n2_s13, %wf0_n2_s13, %wpos0_n2_s13
+  %c00_n2_s13 = mma.bfp16ebs8.m8n8k8 %c00_n2_s12, %a0_n2_s13, %w0_n2_s13, %ctrl
+  %c01_n2_s13 = mma.bfp16ebs8.m8n8k8 %c01_n2_s12, %a0_n2_s13, %w1_n2_s13, %ctrl
+  %c10_n2_s13 = mma.bfp16ebs8.m8n8k8 %c10_n2_s12, %a1_n2_s13, %w0_n2_s13, %ctrl
+  %c11_n2_s13 = mma.bfp16ebs8.m8n8k8 %c11_n2_s12, %a1_n2_s13, %w1_n2_s13, %ctrl
+  %a0_n2_s14, %ap0_n2_s14, %af0_n2_s14, %apos0_n2_s14 = vlda.pop.bfp16ebs8 %ap1_n2_s13, %af1_n2_s13, %apos1_n2_s13
+  %w0_n2_s14, %wp0_n2_s14, %wf0_n2_s14, %wpos0_n2_s14 = vldb.pop.bfp16ebs8 %wp1_n2_s13, %wf1_n2_s13, %wpos1_n2_s13
+  %a1_n2_s14, %ap1_n2_s14, %af1_n2_s14, %apos1_n2_s14 = vlda.pop.bfp16ebs8 %ap0_n2_s14, %af0_n2_s14, %apos0_n2_s14
+  %w1_n2_s14, %wp1_n2_s14, %wf1_n2_s14, %wpos1_n2_s14 = vldb.pop.bfp16ebs8 %wp0_n2_s14, %wf0_n2_s14, %wpos0_n2_s14
+  %c00_n2_s14 = mma.bfp16ebs8.m8n8k8 %c00_n2_s13, %a0_n2_s14, %w0_n2_s14, %ctrl
+  %c01_n2_s14 = mma.bfp16ebs8.m8n8k8 %c01_n2_s13, %a0_n2_s14, %w1_n2_s14, %ctrl
+  %c10_n2_s14 = mma.bfp16ebs8.m8n8k8 %c10_n2_s13, %a1_n2_s14, %w0_n2_s14, %ctrl
+  %c11_n2_s14 = mma.bfp16ebs8.m8n8k8 %c11_n2_s13, %a1_n2_s14, %w1_n2_s14, %ctrl
+  %a0_n2_s15, %ap0_n2_s15, %af0_n2_s15, %apos0_n2_s15 = vlda.pop.bfp16ebs8 %ap1_n2_s14, %af1_n2_s14, %apos1_n2_s14
+  %w0_n2_s15, %wp0_n2_s15, %wf0_n2_s15, %wpos0_n2_s15 = vldb.pop.bfp16ebs8 %wp1_n2_s14, %wf1_n2_s14, %wpos1_n2_s14
+  %a1_n2_s15, %ap1_n2_s15, %af1_n2_s15, %apos1_n2_s15 = vlda.pop.bfp16ebs8 %ap0_n2_s15, %af0_n2_s15, %apos0_n2_s15
+  %w1_n2_s15, %wp1_n2_s15, %wf1_n2_s15, %wpos1_n2_s15 = vldb.pop.bfp16ebs8 %wp0_n2_s15, %wf0_n2_s15, %wpos0_n2_s15
+  %c00_n2_s15 = mma.bfp16ebs8.m8n8k8 %c00_n2_s14, %a0_n2_s15, %w0_n2_s15, %ctrl
+  %c01_n2_s15 = mma.bfp16ebs8.m8n8k8 %c01_n2_s14, %a0_n2_s15, %w1_n2_s15, %ctrl
+  %c10_n2_s15 = mma.bfp16ebs8.m8n8k8 %c10_n2_s14, %a1_n2_s15, %w0_n2_s15, %ctrl
+  %c11_n2_s15 = mma.bfp16ebs8.m8n8k8 %c11_n2_s14, %a1_n2_s15, %w1_n2_s15, %ctrl
+  %n2_c00_s0 = slice %c00_n2_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c00_s0, %c_st_1_3, 0
+  %n2_c00_s1 = slice %c00_n2_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c00_s1, %c_st_1_3, 64
+  %n2_c00_s2 = slice %c00_n2_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c00_s2, %c_st_1_3, 128
+  %n2_c00_s3 = slice %c00_n2_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c00_s3, %c_st_1_3, 192
+  %c_st_2_0 = padda.modifier %c_st_1_3, %m256
+  %n2_c01_s0 = slice %c01_n2_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c01_s0, %c_st_2_0, 0
+  %n2_c01_s1 = slice %c01_n2_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c01_s1, %c_st_2_0, 64
+  %n2_c01_s2 = slice %c01_n2_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c01_s2, %c_st_2_0, 128
+  %n2_c01_s3 = slice %c01_n2_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c01_s3, %c_st_2_0, 192
+  %c_st_2_1 = padda.modifier %c_st_2_0, %m256
+  %n2_c10_s0 = slice %c10_n2_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c10_s0, %c_st_2_1, 0
+  %n2_c10_s1 = slice %c10_n2_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c10_s1, %c_st_2_1, 64
+  %n2_c10_s2 = slice %c10_n2_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c10_s2, %c_st_2_1, 128
+  %n2_c10_s3 = slice %c10_n2_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c10_s3, %c_st_2_1, 192
+  %c_st_2_2 = padda.modifier %c_st_2_1, %m256
+  %n2_c11_s0 = slice %c11_n2_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c11_s0, %c_st_2_2, 0
+  %n2_c11_s1 = slice %c11_n2_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c11_s1, %c_st_2_2, 64
+  %n2_c11_s2 = slice %c11_n2_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c11_s2, %c_st_2_2, 128
+  %n2_c11_s3 = slice %c11_n2_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n2_c11_s3, %c_st_2_2, 192
+  %c_st_2_3 = padda.modifier %c_st_2_2, %m256
+  %n3_c00_q0 = vlda.acc %c_ld_2_3, 0
+  %n3_c00_q1 = vlda.acc %c_ld_2_3, 64
+  %n3_c00_q2 = vlda.acc %c_ld_2_3, 128
+  %n3_c00_q3 = vlda.acc %c_ld_2_3, 192
+  %n3_c00_0 = concat(%n3_c00_q0, %n3_c00_q1, %n3_c00_q2, %n3_c00_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_3_0 = padda.modifier %c_ld_2_3, %m256
+  %n3_c01_q0 = vlda.acc %c_ld_3_0, 0
+  %n3_c01_q1 = vlda.acc %c_ld_3_0, 64
+  %n3_c01_q2 = vlda.acc %c_ld_3_0, 128
+  %n3_c01_q3 = vlda.acc %c_ld_3_0, 192
+  %n3_c01_0 = concat(%n3_c01_q0, %n3_c01_q1, %n3_c01_q2, %n3_c01_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_3_1 = padda.modifier %c_ld_3_0, %m256
+  %n3_c10_q0 = vlda.acc %c_ld_3_1, 0
+  %n3_c10_q1 = vlda.acc %c_ld_3_1, 64
+  %n3_c10_q2 = vlda.acc %c_ld_3_1, 128
+  %n3_c10_q3 = vlda.acc %c_ld_3_1, 192
+  %n3_c10_0 = concat(%n3_c10_q0, %n3_c10_q1, %n3_c10_q2, %n3_c10_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %c_ld_3_2 = padda.modifier %c_ld_3_1, %m256
+  %n3_c11_q0 = vlda.acc %c_ld_3_2, 0
+  %n3_c11_q1 = vlda.acc %c_ld_3_2, 64
+  %n3_c11_q2 = vlda.acc %c_ld_3_2, 128
+  %n3_c11_q3 = vlda.acc %c_ld_3_2, 192
+  %n3_c11_0 = concat(%n3_c11_q0, %n3_c11_q1, %n3_c11_q2, %n3_c11_q3) : (reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>, reg<aie2p.mbms>) -> reg<aie2p.mbms x4>
+  %ap_n3_init = mov.load-fifo.pointer %a_base
+  %apos_n3_init = mova.fifo.position 0
+  %afp_n3_g0, %aff_n3_g0, %afpos_n3_g0 = vlda.fill.512.empty %ap_n3_init, %apos_n3_init
+  %wfp_n3_g0, %wff_n3_g0, %wfpos_n3_g0 = vldb.fill.512 %wp1_n2_s15, %wf1_n2_s15, %wpos1_n2_s15
+  %a0_n3_s0, %ap0_n3_s0, %af0_n3_s0, %apos0_n3_s0 = vlda.pop.bfp16ebs8.buffered64 %afp_n3_g0, %aff_n3_g0, %afpos_n3_g0
+  %w0_n3_s0, %wp0_n3_s0, %wf0_n3_s0, %wpos0_n3_s0 = vldb.pop.bfp16ebs8.buffered64 %wfp_n3_g0, %wff_n3_g0, %wfpos_n3_g0
+  %a1_n3_s0, %ap1_n3_s0, %af1_n3_s0, %apos1_n3_s0 = vlda.pop.bfp16ebs8 %ap0_n3_s0, %af0_n3_s0, %apos0_n3_s0
+  %w1_n3_s0, %wp1_n3_s0, %wf1_n3_s0, %wpos1_n3_s0 = vldb.pop.bfp16ebs8 %wp0_n3_s0, %wf0_n3_s0, %wpos0_n3_s0
+  %c00_n3_s0 = mma.bfp16ebs8.m8n8k8 %n3_c00_0, %a0_n3_s0, %w0_n3_s0, %ctrl
+  %c01_n3_s0 = mma.bfp16ebs8.m8n8k8 %n3_c01_0, %a0_n3_s0, %w1_n3_s0, %ctrl
+  %c10_n3_s0 = mma.bfp16ebs8.m8n8k8 %n3_c10_0, %a1_n3_s0, %w0_n3_s0, %ctrl
+  %c11_n3_s0 = mma.bfp16ebs8.m8n8k8 %n3_c11_0, %a1_n3_s0, %w1_n3_s0, %ctrl
+  %a0_n3_s1, %ap0_n3_s1, %af0_n3_s1, %apos0_n3_s1 = vlda.pop.bfp16ebs8 %ap1_n3_s0, %af1_n3_s0, %apos1_n3_s0
+  %w0_n3_s1, %wp0_n3_s1, %wf0_n3_s1, %wpos0_n3_s1 = vldb.pop.bfp16ebs8 %wp1_n3_s0, %wf1_n3_s0, %wpos1_n3_s0
+  %a1_n3_s1, %ap1_n3_s1, %af1_n3_s1, %apos1_n3_s1 = vlda.pop.bfp16ebs8 %ap0_n3_s1, %af0_n3_s1, %apos0_n3_s1
+  %w1_n3_s1, %wp1_n3_s1, %wf1_n3_s1, %wpos1_n3_s1 = vldb.pop.bfp16ebs8 %wp0_n3_s1, %wf0_n3_s1, %wpos0_n3_s1
+  %c00_n3_s1 = mma.bfp16ebs8.m8n8k8 %c00_n3_s0, %a0_n3_s1, %w0_n3_s1, %ctrl
+  %c01_n3_s1 = mma.bfp16ebs8.m8n8k8 %c01_n3_s0, %a0_n3_s1, %w1_n3_s1, %ctrl
+  %c10_n3_s1 = mma.bfp16ebs8.m8n8k8 %c10_n3_s0, %a1_n3_s1, %w0_n3_s1, %ctrl
+  %c11_n3_s1 = mma.bfp16ebs8.m8n8k8 %c11_n3_s0, %a1_n3_s1, %w1_n3_s1, %ctrl
+  %a0_n3_s2, %ap0_n3_s2, %af0_n3_s2, %apos0_n3_s2 = vlda.pop.bfp16ebs8 %ap1_n3_s1, %af1_n3_s1, %apos1_n3_s1
+  %w0_n3_s2, %wp0_n3_s2, %wf0_n3_s2, %wpos0_n3_s2 = vldb.pop.bfp16ebs8 %wp1_n3_s1, %wf1_n3_s1, %wpos1_n3_s1
+  %a1_n3_s2, %ap1_n3_s2, %af1_n3_s2, %apos1_n3_s2 = vlda.pop.bfp16ebs8 %ap0_n3_s2, %af0_n3_s2, %apos0_n3_s2
+  %w1_n3_s2, %wp1_n3_s2, %wf1_n3_s2, %wpos1_n3_s2 = vldb.pop.bfp16ebs8 %wp0_n3_s2, %wf0_n3_s2, %wpos0_n3_s2
+  %c00_n3_s2 = mma.bfp16ebs8.m8n8k8 %c00_n3_s1, %a0_n3_s2, %w0_n3_s2, %ctrl
+  %c01_n3_s2 = mma.bfp16ebs8.m8n8k8 %c01_n3_s1, %a0_n3_s2, %w1_n3_s2, %ctrl
+  %c10_n3_s2 = mma.bfp16ebs8.m8n8k8 %c10_n3_s1, %a1_n3_s2, %w0_n3_s2, %ctrl
+  %c11_n3_s2 = mma.bfp16ebs8.m8n8k8 %c11_n3_s1, %a1_n3_s2, %w1_n3_s2, %ctrl
+  %a0_n3_s3, %ap0_n3_s3, %af0_n3_s3, %apos0_n3_s3 = vlda.pop.bfp16ebs8 %ap1_n3_s2, %af1_n3_s2, %apos1_n3_s2
+  %w0_n3_s3, %wp0_n3_s3, %wf0_n3_s3, %wpos0_n3_s3 = vldb.pop.bfp16ebs8 %wp1_n3_s2, %wf1_n3_s2, %wpos1_n3_s2
+  %a1_n3_s3, %ap1_n3_s3, %af1_n3_s3, %apos1_n3_s3 = vlda.pop.bfp16ebs8 %ap0_n3_s3, %af0_n3_s3, %apos0_n3_s3
+  %w1_n3_s3, %wp1_n3_s3, %wf1_n3_s3, %wpos1_n3_s3 = vldb.pop.bfp16ebs8 %wp0_n3_s3, %wf0_n3_s3, %wpos0_n3_s3
+  %c00_n3_s3 = mma.bfp16ebs8.m8n8k8 %c00_n3_s2, %a0_n3_s3, %w0_n3_s3, %ctrl
+  %c01_n3_s3 = mma.bfp16ebs8.m8n8k8 %c01_n3_s2, %a0_n3_s3, %w1_n3_s3, %ctrl
+  %c10_n3_s3 = mma.bfp16ebs8.m8n8k8 %c10_n3_s2, %a1_n3_s3, %w0_n3_s3, %ctrl
+  %c11_n3_s3 = mma.bfp16ebs8.m8n8k8 %c11_n3_s2, %a1_n3_s3, %w1_n3_s3, %ctrl
+  %afp_n3_g1, %aff_n3_g1, %afpos_n3_g1 = vlda.fill.512 %ap1_n3_s3, %af1_n3_s3, %apos1_n3_s3
+  %wfp_n3_g1, %wff_n3_g1, %wfpos_n3_g1 = vldb.fill.512 %wp1_n3_s3, %wf1_n3_s3, %wpos1_n3_s3
+  %a0_n3_s4, %ap0_n3_s4, %af0_n3_s4, %apos0_n3_s4 = vlda.pop.bfp16ebs8.buffered64 %afp_n3_g1, %aff_n3_g1, %afpos_n3_g1
+  %w0_n3_s4, %wp0_n3_s4, %wf0_n3_s4, %wpos0_n3_s4 = vldb.pop.bfp16ebs8.buffered64 %wfp_n3_g1, %wff_n3_g1, %wfpos_n3_g1
+  %a1_n3_s4, %ap1_n3_s4, %af1_n3_s4, %apos1_n3_s4 = vlda.pop.bfp16ebs8 %ap0_n3_s4, %af0_n3_s4, %apos0_n3_s4
+  %w1_n3_s4, %wp1_n3_s4, %wf1_n3_s4, %wpos1_n3_s4 = vldb.pop.bfp16ebs8 %wp0_n3_s4, %wf0_n3_s4, %wpos0_n3_s4
+  %c00_n3_s4 = mma.bfp16ebs8.m8n8k8 %c00_n3_s3, %a0_n3_s4, %w0_n3_s4, %ctrl
+  %c01_n3_s4 = mma.bfp16ebs8.m8n8k8 %c01_n3_s3, %a0_n3_s4, %w1_n3_s4, %ctrl
+  %c10_n3_s4 = mma.bfp16ebs8.m8n8k8 %c10_n3_s3, %a1_n3_s4, %w0_n3_s4, %ctrl
+  %c11_n3_s4 = mma.bfp16ebs8.m8n8k8 %c11_n3_s3, %a1_n3_s4, %w1_n3_s4, %ctrl
+  %a0_n3_s5, %ap0_n3_s5, %af0_n3_s5, %apos0_n3_s5 = vlda.pop.bfp16ebs8 %ap1_n3_s4, %af1_n3_s4, %apos1_n3_s4
+  %w0_n3_s5, %wp0_n3_s5, %wf0_n3_s5, %wpos0_n3_s5 = vldb.pop.bfp16ebs8 %wp1_n3_s4, %wf1_n3_s4, %wpos1_n3_s4
+  %a1_n3_s5, %ap1_n3_s5, %af1_n3_s5, %apos1_n3_s5 = vlda.pop.bfp16ebs8 %ap0_n3_s5, %af0_n3_s5, %apos0_n3_s5
+  %w1_n3_s5, %wp1_n3_s5, %wf1_n3_s5, %wpos1_n3_s5 = vldb.pop.bfp16ebs8 %wp0_n3_s5, %wf0_n3_s5, %wpos0_n3_s5
+  %c00_n3_s5 = mma.bfp16ebs8.m8n8k8 %c00_n3_s4, %a0_n3_s5, %w0_n3_s5, %ctrl
+  %c01_n3_s5 = mma.bfp16ebs8.m8n8k8 %c01_n3_s4, %a0_n3_s5, %w1_n3_s5, %ctrl
+  %c10_n3_s5 = mma.bfp16ebs8.m8n8k8 %c10_n3_s4, %a1_n3_s5, %w0_n3_s5, %ctrl
+  %c11_n3_s5 = mma.bfp16ebs8.m8n8k8 %c11_n3_s4, %a1_n3_s5, %w1_n3_s5, %ctrl
+  %a0_n3_s6, %ap0_n3_s6, %af0_n3_s6, %apos0_n3_s6 = vlda.pop.bfp16ebs8 %ap1_n3_s5, %af1_n3_s5, %apos1_n3_s5
+  %w0_n3_s6, %wp0_n3_s6, %wf0_n3_s6, %wpos0_n3_s6 = vldb.pop.bfp16ebs8 %wp1_n3_s5, %wf1_n3_s5, %wpos1_n3_s5
+  %a1_n3_s6, %ap1_n3_s6, %af1_n3_s6, %apos1_n3_s6 = vlda.pop.bfp16ebs8 %ap0_n3_s6, %af0_n3_s6, %apos0_n3_s6
+  %w1_n3_s6, %wp1_n3_s6, %wf1_n3_s6, %wpos1_n3_s6 = vldb.pop.bfp16ebs8 %wp0_n3_s6, %wf0_n3_s6, %wpos0_n3_s6
+  %c00_n3_s6 = mma.bfp16ebs8.m8n8k8 %c00_n3_s5, %a0_n3_s6, %w0_n3_s6, %ctrl
+  %c01_n3_s6 = mma.bfp16ebs8.m8n8k8 %c01_n3_s5, %a0_n3_s6, %w1_n3_s6, %ctrl
+  %c10_n3_s6 = mma.bfp16ebs8.m8n8k8 %c10_n3_s5, %a1_n3_s6, %w0_n3_s6, %ctrl
+  %c11_n3_s6 = mma.bfp16ebs8.m8n8k8 %c11_n3_s5, %a1_n3_s6, %w1_n3_s6, %ctrl
+  %a0_n3_s7, %ap0_n3_s7, %af0_n3_s7, %apos0_n3_s7 = vlda.pop.bfp16ebs8 %ap1_n3_s6, %af1_n3_s6, %apos1_n3_s6
+  %w0_n3_s7, %wp0_n3_s7, %wf0_n3_s7, %wpos0_n3_s7 = vldb.pop.bfp16ebs8 %wp1_n3_s6, %wf1_n3_s6, %wpos1_n3_s6
+  %a1_n3_s7, %ap1_n3_s7, %af1_n3_s7, %apos1_n3_s7 = vlda.pop.bfp16ebs8 %ap0_n3_s7, %af0_n3_s7, %apos0_n3_s7
+  %w1_n3_s7, %wp1_n3_s7, %wf1_n3_s7, %wpos1_n3_s7 = vldb.pop.bfp16ebs8 %wp0_n3_s7, %wf0_n3_s7, %wpos0_n3_s7
+  %c00_n3_s7 = mma.bfp16ebs8.m8n8k8 %c00_n3_s6, %a0_n3_s7, %w0_n3_s7, %ctrl
+  %c01_n3_s7 = mma.bfp16ebs8.m8n8k8 %c01_n3_s6, %a0_n3_s7, %w1_n3_s7, %ctrl
+  %c10_n3_s7 = mma.bfp16ebs8.m8n8k8 %c10_n3_s6, %a1_n3_s7, %w0_n3_s7, %ctrl
+  %c11_n3_s7 = mma.bfp16ebs8.m8n8k8 %c11_n3_s6, %a1_n3_s7, %w1_n3_s7, %ctrl
+  %afp_n3_g2, %aff_n3_g2, %afpos_n3_g2 = vlda.fill.512 %ap1_n3_s7, %af1_n3_s7, %apos1_n3_s7
+  %wfp_n3_g2, %wff_n3_g2, %wfpos_n3_g2 = vldb.fill.512 %wp1_n3_s7, %wf1_n3_s7, %wpos1_n3_s7
+  %a0_n3_s8, %ap0_n3_s8, %af0_n3_s8, %apos0_n3_s8 = vlda.pop.bfp16ebs8.buffered64 %afp_n3_g2, %aff_n3_g2, %afpos_n3_g2
+  %w0_n3_s8, %wp0_n3_s8, %wf0_n3_s8, %wpos0_n3_s8 = vldb.pop.bfp16ebs8.buffered64 %wfp_n3_g2, %wff_n3_g2, %wfpos_n3_g2
+  %a1_n3_s8, %ap1_n3_s8, %af1_n3_s8, %apos1_n3_s8 = vlda.pop.bfp16ebs8 %ap0_n3_s8, %af0_n3_s8, %apos0_n3_s8
+  %w1_n3_s8, %wp1_n3_s8, %wf1_n3_s8, %wpos1_n3_s8 = vldb.pop.bfp16ebs8 %wp0_n3_s8, %wf0_n3_s8, %wpos0_n3_s8
+  %c00_n3_s8 = mma.bfp16ebs8.m8n8k8 %c00_n3_s7, %a0_n3_s8, %w0_n3_s8, %ctrl
+  %c01_n3_s8 = mma.bfp16ebs8.m8n8k8 %c01_n3_s7, %a0_n3_s8, %w1_n3_s8, %ctrl
+  %c10_n3_s8 = mma.bfp16ebs8.m8n8k8 %c10_n3_s7, %a1_n3_s8, %w0_n3_s8, %ctrl
+  %c11_n3_s8 = mma.bfp16ebs8.m8n8k8 %c11_n3_s7, %a1_n3_s8, %w1_n3_s8, %ctrl
+  %a0_n3_s9, %ap0_n3_s9, %af0_n3_s9, %apos0_n3_s9 = vlda.pop.bfp16ebs8 %ap1_n3_s8, %af1_n3_s8, %apos1_n3_s8
+  %w0_n3_s9, %wp0_n3_s9, %wf0_n3_s9, %wpos0_n3_s9 = vldb.pop.bfp16ebs8 %wp1_n3_s8, %wf1_n3_s8, %wpos1_n3_s8
+  %a1_n3_s9, %ap1_n3_s9, %af1_n3_s9, %apos1_n3_s9 = vlda.pop.bfp16ebs8 %ap0_n3_s9, %af0_n3_s9, %apos0_n3_s9
+  %w1_n3_s9, %wp1_n3_s9, %wf1_n3_s9, %wpos1_n3_s9 = vldb.pop.bfp16ebs8 %wp0_n3_s9, %wf0_n3_s9, %wpos0_n3_s9
+  %c00_n3_s9 = mma.bfp16ebs8.m8n8k8 %c00_n3_s8, %a0_n3_s9, %w0_n3_s9, %ctrl
+  %c01_n3_s9 = mma.bfp16ebs8.m8n8k8 %c01_n3_s8, %a0_n3_s9, %w1_n3_s9, %ctrl
+  %c10_n3_s9 = mma.bfp16ebs8.m8n8k8 %c10_n3_s8, %a1_n3_s9, %w0_n3_s9, %ctrl
+  %c11_n3_s9 = mma.bfp16ebs8.m8n8k8 %c11_n3_s8, %a1_n3_s9, %w1_n3_s9, %ctrl
+  %a0_n3_s10, %ap0_n3_s10, %af0_n3_s10, %apos0_n3_s10 = vlda.pop.bfp16ebs8 %ap1_n3_s9, %af1_n3_s9, %apos1_n3_s9
+  %w0_n3_s10, %wp0_n3_s10, %wf0_n3_s10, %wpos0_n3_s10 = vldb.pop.bfp16ebs8 %wp1_n3_s9, %wf1_n3_s9, %wpos1_n3_s9
+  %a1_n3_s10, %ap1_n3_s10, %af1_n3_s10, %apos1_n3_s10 = vlda.pop.bfp16ebs8 %ap0_n3_s10, %af0_n3_s10, %apos0_n3_s10
+  %w1_n3_s10, %wp1_n3_s10, %wf1_n3_s10, %wpos1_n3_s10 = vldb.pop.bfp16ebs8 %wp0_n3_s10, %wf0_n3_s10, %wpos0_n3_s10
+  %c00_n3_s10 = mma.bfp16ebs8.m8n8k8 %c00_n3_s9, %a0_n3_s10, %w0_n3_s10, %ctrl
+  %c01_n3_s10 = mma.bfp16ebs8.m8n8k8 %c01_n3_s9, %a0_n3_s10, %w1_n3_s10, %ctrl
+  %c10_n3_s10 = mma.bfp16ebs8.m8n8k8 %c10_n3_s9, %a1_n3_s10, %w0_n3_s10, %ctrl
+  %c11_n3_s10 = mma.bfp16ebs8.m8n8k8 %c11_n3_s9, %a1_n3_s10, %w1_n3_s10, %ctrl
+  %a0_n3_s11, %ap0_n3_s11, %af0_n3_s11, %apos0_n3_s11 = vlda.pop.bfp16ebs8 %ap1_n3_s10, %af1_n3_s10, %apos1_n3_s10
+  %w0_n3_s11, %wp0_n3_s11, %wf0_n3_s11, %wpos0_n3_s11 = vldb.pop.bfp16ebs8 %wp1_n3_s10, %wf1_n3_s10, %wpos1_n3_s10
+  %a1_n3_s11, %ap1_n3_s11, %af1_n3_s11, %apos1_n3_s11 = vlda.pop.bfp16ebs8 %ap0_n3_s11, %af0_n3_s11, %apos0_n3_s11
+  %w1_n3_s11, %wp1_n3_s11, %wf1_n3_s11, %wpos1_n3_s11 = vldb.pop.bfp16ebs8 %wp0_n3_s11, %wf0_n3_s11, %wpos0_n3_s11
+  %c00_n3_s11 = mma.bfp16ebs8.m8n8k8 %c00_n3_s10, %a0_n3_s11, %w0_n3_s11, %ctrl
+  %c01_n3_s11 = mma.bfp16ebs8.m8n8k8 %c01_n3_s10, %a0_n3_s11, %w1_n3_s11, %ctrl
+  %c10_n3_s11 = mma.bfp16ebs8.m8n8k8 %c10_n3_s10, %a1_n3_s11, %w0_n3_s11, %ctrl
+  %c11_n3_s11 = mma.bfp16ebs8.m8n8k8 %c11_n3_s10, %a1_n3_s11, %w1_n3_s11, %ctrl
+  %afp_n3_g3, %aff_n3_g3, %afpos_n3_g3 = vlda.fill.512 %ap1_n3_s11, %af1_n3_s11, %apos1_n3_s11
+  %wfp_n3_g3, %wff_n3_g3, %wfpos_n3_g3 = vldb.fill.512 %wp1_n3_s11, %wf1_n3_s11, %wpos1_n3_s11
+  %a0_n3_s12, %ap0_n3_s12, %af0_n3_s12, %apos0_n3_s12 = vlda.pop.bfp16ebs8.buffered64 %afp_n3_g3, %aff_n3_g3, %afpos_n3_g3
+  %w0_n3_s12, %wp0_n3_s12, %wf0_n3_s12, %wpos0_n3_s12 = vldb.pop.bfp16ebs8.buffered64 %wfp_n3_g3, %wff_n3_g3, %wfpos_n3_g3
+  %a1_n3_s12, %ap1_n3_s12, %af1_n3_s12, %apos1_n3_s12 = vlda.pop.bfp16ebs8 %ap0_n3_s12, %af0_n3_s12, %apos0_n3_s12
+  %w1_n3_s12, %wp1_n3_s12, %wf1_n3_s12, %wpos1_n3_s12 = vldb.pop.bfp16ebs8 %wp0_n3_s12, %wf0_n3_s12, %wpos0_n3_s12
+  %c00_n3_s12 = mma.bfp16ebs8.m8n8k8 %c00_n3_s11, %a0_n3_s12, %w0_n3_s12, %ctrl
+  %c01_n3_s12 = mma.bfp16ebs8.m8n8k8 %c01_n3_s11, %a0_n3_s12, %w1_n3_s12, %ctrl
+  %c10_n3_s12 = mma.bfp16ebs8.m8n8k8 %c10_n3_s11, %a1_n3_s12, %w0_n3_s12, %ctrl
+  %c11_n3_s12 = mma.bfp16ebs8.m8n8k8 %c11_n3_s11, %a1_n3_s12, %w1_n3_s12, %ctrl
+  %a0_n3_s13, %ap0_n3_s13, %af0_n3_s13, %apos0_n3_s13 = vlda.pop.bfp16ebs8 %ap1_n3_s12, %af1_n3_s12, %apos1_n3_s12
+  %w0_n3_s13, %wp0_n3_s13, %wf0_n3_s13, %wpos0_n3_s13 = vldb.pop.bfp16ebs8 %wp1_n3_s12, %wf1_n3_s12, %wpos1_n3_s12
+  %a1_n3_s13, %ap1_n3_s13, %af1_n3_s13, %apos1_n3_s13 = vlda.pop.bfp16ebs8 %ap0_n3_s13, %af0_n3_s13, %apos0_n3_s13
+  %w1_n3_s13, %wp1_n3_s13, %wf1_n3_s13, %wpos1_n3_s13 = vldb.pop.bfp16ebs8 %wp0_n3_s13, %wf0_n3_s13, %wpos0_n3_s13
+  %c00_n3_s13 = mma.bfp16ebs8.m8n8k8 %c00_n3_s12, %a0_n3_s13, %w0_n3_s13, %ctrl
+  %c01_n3_s13 = mma.bfp16ebs8.m8n8k8 %c01_n3_s12, %a0_n3_s13, %w1_n3_s13, %ctrl
+  %c10_n3_s13 = mma.bfp16ebs8.m8n8k8 %c10_n3_s12, %a1_n3_s13, %w0_n3_s13, %ctrl
+  %c11_n3_s13 = mma.bfp16ebs8.m8n8k8 %c11_n3_s12, %a1_n3_s13, %w1_n3_s13, %ctrl
+  %a0_n3_s14, %ap0_n3_s14, %af0_n3_s14, %apos0_n3_s14 = vlda.pop.bfp16ebs8 %ap1_n3_s13, %af1_n3_s13, %apos1_n3_s13
+  %w0_n3_s14, %wp0_n3_s14, %wf0_n3_s14, %wpos0_n3_s14 = vldb.pop.bfp16ebs8 %wp1_n3_s13, %wf1_n3_s13, %wpos1_n3_s13
+  %a1_n3_s14, %ap1_n3_s14, %af1_n3_s14, %apos1_n3_s14 = vlda.pop.bfp16ebs8 %ap0_n3_s14, %af0_n3_s14, %apos0_n3_s14
+  %w1_n3_s14, %wp1_n3_s14, %wf1_n3_s14, %wpos1_n3_s14 = vldb.pop.bfp16ebs8 %wp0_n3_s14, %wf0_n3_s14, %wpos0_n3_s14
+  %c00_n3_s14 = mma.bfp16ebs8.m8n8k8 %c00_n3_s13, %a0_n3_s14, %w0_n3_s14, %ctrl
+  %c01_n3_s14 = mma.bfp16ebs8.m8n8k8 %c01_n3_s13, %a0_n3_s14, %w1_n3_s14, %ctrl
+  %c10_n3_s14 = mma.bfp16ebs8.m8n8k8 %c10_n3_s13, %a1_n3_s14, %w0_n3_s14, %ctrl
+  %c11_n3_s14 = mma.bfp16ebs8.m8n8k8 %c11_n3_s13, %a1_n3_s14, %w1_n3_s14, %ctrl
+  %a0_n3_s15, %ap0_n3_s15, %af0_n3_s15, %apos0_n3_s15 = vlda.pop.bfp16ebs8 %ap1_n3_s14, %af1_n3_s14, %apos1_n3_s14
+  %w0_n3_s15, %wp0_n3_s15, %wf0_n3_s15, %wpos0_n3_s15 = vldb.pop.bfp16ebs8 %wp1_n3_s14, %wf1_n3_s14, %wpos1_n3_s14
+  %a1_n3_s15, %ap1_n3_s15, %af1_n3_s15, %apos1_n3_s15 = vlda.pop.bfp16ebs8 %ap0_n3_s15, %af0_n3_s15, %apos0_n3_s15
+  %w1_n3_s15, %wp1_n3_s15, %wf1_n3_s15, %wpos1_n3_s15 = vldb.pop.bfp16ebs8 %wp0_n3_s15, %wf0_n3_s15, %wpos0_n3_s15
+  %c00_n3_s15 = mma.bfp16ebs8.m8n8k8 %c00_n3_s14, %a0_n3_s15, %w0_n3_s15, %ctrl
+  %c01_n3_s15 = mma.bfp16ebs8.m8n8k8 %c01_n3_s14, %a0_n3_s15, %w1_n3_s15, %ctrl
+  %c10_n3_s15 = mma.bfp16ebs8.m8n8k8 %c10_n3_s14, %a1_n3_s15, %w0_n3_s15, %ctrl
+  %c11_n3_s15 = mma.bfp16ebs8.m8n8k8 %c11_n3_s14, %a1_n3_s15, %w1_n3_s15, %ctrl
+  %n3_c00_s0 = slice %c00_n3_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c00_s0, %c_st_2_3, 0
+  %n3_c00_s1 = slice %c00_n3_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c00_s1, %c_st_2_3, 64
+  %n3_c00_s2 = slice %c00_n3_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c00_s2, %c_st_2_3, 128
+  %n3_c00_s3 = slice %c00_n3_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c00_s3, %c_st_2_3, 192
+  %c_st_3_0 = padda.modifier %c_st_2_3, %m256
+  %n3_c01_s0 = slice %c01_n3_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c01_s0, %c_st_3_0, 0
+  %n3_c01_s1 = slice %c01_n3_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c01_s1, %c_st_3_0, 64
+  %n3_c01_s2 = slice %c01_n3_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c01_s2, %c_st_3_0, 128
+  %n3_c01_s3 = slice %c01_n3_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c01_s3, %c_st_3_0, 192
+  %c_st_3_1 = padda.modifier %c_st_3_0, %m256
+  %n3_c10_s0 = slice %c10_n3_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c10_s0, %c_st_3_1, 0
+  %n3_c10_s1 = slice %c10_n3_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c10_s1, %c_st_3_1, 64
+  %n3_c10_s2 = slice %c10_n3_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c10_s2, %c_st_3_1, 128
+  %n3_c10_s3 = slice %c10_n3_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c10_s3, %c_st_3_1, 192
+  %c_st_3_2 = padda.modifier %c_st_3_1, %m256
+  %n3_c11_s0 = slice %c11_n3_s15[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c11_s0, %c_st_3_2, 0
+  %n3_c11_s1 = slice %c11_n3_s15[1] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c11_s1, %c_st_3_2, 64
+  %n3_c11_s2 = slice %c11_n3_s15[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c11_s2, %c_st_3_2, 128
+  %n3_c11_s3 = slice %c11_n3_s15[3] : reg<aie2p.mbms x4> -> reg<aie2p.mbms>
+  vst.acc %n3_c11_s3, %c_st_3_2, 192
+  return
+}
+
+low.func.def inline target<amd.xdna.aie2p.core>(@npu_ffn_swiglu_512_core) @npu_ffn_swiglu_512_vmul_bf16x64_f32(%a: reg<aie2p.vec256 x4>, %b: reg<aie2p.vec256 x4>) -> (reg<aie2p.mbms x4>) asm {
+  %ctrl = mova.i32 60
+  %alo = slice %a[0] : reg<aie2p.vec256 x4> -> reg<aie2p.vec256 x2>
+  %blo = slice %b[0] : reg<aie2p.vec256 x4> -> reg<aie2p.vec256 x2>
+  %plo4 = vmul.bf16x32 %alo, %blo, %ctrl
+  %plo = slice %plo4[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms x2>
+  %ahi = slice %a[2] : reg<aie2p.vec256 x4> -> reg<aie2p.vec256 x2>
+  %bhi = slice %b[2] : reg<aie2p.vec256 x4> -> reg<aie2p.vec256 x2>
+  %phi4 = vmul.bf16x32 %ahi, %bhi, %ctrl
+  %phi = slice %phi4[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms x2>
+  %res = concat(%plo, %phi) : (reg<aie2p.mbms x2>, reg<aie2p.mbms x2>) -> reg<aie2p.mbms x4>
+  return %res
+}
+
+func.def inline @npu_ffn_swiglu_512_make_ring_a(%memory: pool, %capacity: index) -> (buffer, channel<tile<1152xi32>>) {
+  %origin = index.constant 0 : offset
+  %rec_bytes = index.constant 4608 : index
+  %total_idx = index.mul %capacity, %rec_bytes : index
+  %total_bytes = index.cast %total_idx : index to offset
+  %storage = buffer.alloca<workgroup> pool(%memory) align(64) %total_bytes : buffer
+  %slots = buffer.view %storage[%origin] : buffer -> view<[%capacity]x1152xi32>
+  %ch = channel.bind<fifo> %slots, %capacity : view<[%capacity]x1152xi32>, index -> channel<tile<1152xi32>>
+  func.return %storage, %ch : buffer, channel<tile<1152xi32>>
+}
+
+func.def inline @npu_ffn_swiglu_512_make_ring_w(%memory: pool, %capacity: index) -> (buffer, channel<tile<2304xi32>>) {
+  %origin = index.constant 0 : offset
+  %rec_bytes = index.constant 9216 : index
+  %total_idx = index.mul %capacity, %rec_bytes : index
+  %total_bytes = index.cast %total_idx : index to offset
+  %storage = buffer.alloca<workgroup> pool(%memory) align(64) %total_bytes : buffer
+  %slots = buffer.view %storage[%origin] : buffer -> view<[%capacity]x2304xi32>
+  %ch = channel.bind<fifo> %slots, %capacity : view<[%capacity]x2304xi32>, index -> channel<tile<2304xi32>>
+  func.return %storage, %ch : buffer, channel<tile<2304xi32>>
+}
+
+func.def inline @npu_ffn_swiglu_512_make_ring_out(%memory: pool, %capacity: index) -> (buffer, channel<tile<144xi32>>) {
+  %origin = index.constant 0 : offset
+  %rec_bytes = index.constant 576 : index
+  %total_idx = index.mul %capacity, %rec_bytes : index
+  %total_bytes = index.cast %total_idx : index to offset
+  %storage = buffer.alloca<workgroup> pool(%memory) align(64) %total_bytes : buffer
+  %slots = buffer.view %storage[%origin] : buffer -> view<[%capacity]x144xi32>
+  %ch = channel.bind<fifo> %slots, %capacity : view<[%capacity]x144xi32>, index -> channel<tile<144xi32>>
+  func.return %storage, %ch : buffer, channel<tile<144xi32>>
+}
+
+func.def inline @npu_ffn_swiglu_512_ingress_a(%input: buffer, %records: channel<tile<1152xi32>>, %row: index) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %total = index.constant 5760 : index
+  %period = index.constant 160 : index
+  %rec_bytes = index.constant 4608 : index
+  %row_stride = index.constant 737280 : index
+  %row_base = index.mul %row, %row_stride : index
+  scf.for %rec = [%c0 to %total step %c1] {
+    %a_idx = index.rem %rec, %period : index
+    %rel = index.mul %a_idx, %rec_bytes : index
+    %byte_idx = index.add %row_base, %rel : index
+    %offset = index.cast %byte_idx : index to offset
+    %ext = buffer.view %input[%offset] : buffer -> view<1152xi32>
+    %wr, %dst = channel.reserve %records : channel<tile<1152xi32>> -> (write<tile<1152xi32>>, view<1152xi32>)
+    %cp = kernel.async.copy %ext to %dst {cache_scope = workgroup, cache_temporal = regular, direction = global_to_workgroup} : view<1152xi32> to view<1152xi32> -> kernel.async.token
+    %grp = kernel.async.group %cp : kernel.async.token -> kernel.async.group
+    kernel.async.wait %grp {newer_groups = 0} : kernel.async.group
+    channel.publish %wr : write<tile<1152xi32>>
+  }
+  func.return
+}
+
+func.def inline @npu_ffn_swiglu_512_ingress_w(%input: buffer, %records: channel<tile<2304xi32>>, %col: index) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %total = index.constant 1440 : index
+  %rec_bytes = index.constant 9216 : index
+  %col_stride = index.constant 13271040 : index
+  %col_base = index.mul %col, %col_stride : index
+  scf.for %rec = [%c0 to %total step %c1] {
+    %rel = index.mul %rec, %rec_bytes : index
+    %byte_idx = index.add %col_base, %rel : index
+    %offset = index.cast %byte_idx : index to offset
+    %ext = buffer.view %input[%offset] : buffer -> view<2304xi32>
+    %wr, %dst = channel.reserve %records : channel<tile<2304xi32>> -> (write<tile<2304xi32>>, view<2304xi32>)
+    %cp = kernel.async.copy %ext to %dst {cache_scope = workgroup, cache_temporal = regular, direction = global_to_workgroup} : view<2304xi32> to view<2304xi32> -> kernel.async.token
+    %grp = kernel.async.group %cp : kernel.async.token -> kernel.async.group
+    kernel.async.wait %grp {newer_groups = 0} : kernel.async.group
+    channel.publish %wr : write<tile<2304xi32>>
+  }
+  func.return
+}
+
+func.def inline @npu_ffn_swiglu_512_dist8_a(%src: channel<tile<1152xi32>>, %d0: channel<tile<1152xi32>>, %d1: channel<tile<1152xi32>>, %d2: channel<tile<1152xi32>>, %d3: channel<tile<1152xi32>>, %d4: channel<tile<1152xi32>>, %d5: channel<tile<1152xi32>>, %d6: channel<tile<1152xi32>>, %d7: channel<tile<1152xi32>>) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %total = index.constant 5760 : index
+  scf.for %rec = [%c0 to %total step %c1] {
+    %rd, %pay = channel.acquire %src : channel<tile<1152xi32>> -> (read<tile<1152xi32>>, view<1152xi32>)
+    %r0, %r1, %r2, %r3, %r4, %r5, %r6, %r7 = channel.fanout %rd : read<tile<1152xi32>> -> (read<tile<1152xi32>>, read<tile<1152xi32>>, read<tile<1152xi32>>, read<tile<1152xi32>>, read<tile<1152xi32>>, read<tile<1152xi32>>, read<tile<1152xi32>>, read<tile<1152xi32>>)
+    %w0, %p0 = channel.reserve %d0 : channel<tile<1152xi32>> -> (write<tile<1152xi32>>, view<1152xi32>)
+    %w1, %p1 = channel.reserve %d1 : channel<tile<1152xi32>> -> (write<tile<1152xi32>>, view<1152xi32>)
+    %w2, %p2 = channel.reserve %d2 : channel<tile<1152xi32>> -> (write<tile<1152xi32>>, view<1152xi32>)
+    %w3, %p3 = channel.reserve %d3 : channel<tile<1152xi32>> -> (write<tile<1152xi32>>, view<1152xi32>)
+    %w4, %p4 = channel.reserve %d4 : channel<tile<1152xi32>> -> (write<tile<1152xi32>>, view<1152xi32>)
+    %w5, %p5 = channel.reserve %d5 : channel<tile<1152xi32>> -> (write<tile<1152xi32>>, view<1152xi32>)
+    %w6, %p6 = channel.reserve %d6 : channel<tile<1152xi32>> -> (write<tile<1152xi32>>, view<1152xi32>)
+    %w7, %p7 = channel.reserve %d7 : channel<tile<1152xi32>> -> (write<tile<1152xi32>>, view<1152xi32>)
+    channel.copy %r0 -> %w0 : read<tile<1152xi32>>, write<tile<1152xi32>>
+    channel.copy %r1 -> %w1 : read<tile<1152xi32>>, write<tile<1152xi32>>
+    channel.copy %r2 -> %w2 : read<tile<1152xi32>>, write<tile<1152xi32>>
+    channel.copy %r3 -> %w3 : read<tile<1152xi32>>, write<tile<1152xi32>>
+    channel.copy %r4 -> %w4 : read<tile<1152xi32>>, write<tile<1152xi32>>
+    channel.copy %r5 -> %w5 : read<tile<1152xi32>>, write<tile<1152xi32>>
+    channel.copy %r6 -> %w6 : read<tile<1152xi32>>, write<tile<1152xi32>>
+    channel.copy %r7 -> %w7 : read<tile<1152xi32>>, write<tile<1152xi32>>
+  }
+  func.return
+}
+
+func.def inline @npu_ffn_swiglu_512_dist4_w(%src: channel<tile<2304xi32>>, %d0: channel<tile<2304xi32>>, %d1: channel<tile<2304xi32>>, %d2: channel<tile<2304xi32>>, %d3: channel<tile<2304xi32>>) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %total = index.constant 1440 : index
+  scf.for %rec = [%c0 to %total step %c1] {
+    %rd, %pay = channel.acquire %src : channel<tile<2304xi32>> -> (read<tile<2304xi32>>, view<2304xi32>)
+    %r0, %r1, %r2, %r3 = channel.fanout %rd : read<tile<2304xi32>> -> (read<tile<2304xi32>>, read<tile<2304xi32>>, read<tile<2304xi32>>, read<tile<2304xi32>>)
+    %w0, %p0 = channel.reserve %d0 : channel<tile<2304xi32>> -> (write<tile<2304xi32>>, view<2304xi32>)
+    %w1, %p1 = channel.reserve %d1 : channel<tile<2304xi32>> -> (write<tile<2304xi32>>, view<2304xi32>)
+    %w2, %p2 = channel.reserve %d2 : channel<tile<2304xi32>> -> (write<tile<2304xi32>>, view<2304xi32>)
+    %w3, %p3 = channel.reserve %d3 : channel<tile<2304xi32>> -> (write<tile<2304xi32>>, view<2304xi32>)
+    channel.copy %r0 -> %w0 : read<tile<2304xi32>>, write<tile<2304xi32>>
+    channel.copy %r1 -> %w1 : read<tile<2304xi32>>, write<tile<2304xi32>>
+    channel.copy %r2 -> %w2 : read<tile<2304xi32>>, write<tile<2304xi32>>
+    channel.copy %r3 -> %w3 : read<tile<2304xi32>>, write<tile<2304xi32>>
+  }
+  func.return
+}
+
+func.def inline @npu_ffn_swiglu_512_tile_egress(%a_buf: buffer, %a_ch: channel<tile<1152xi32>>, %w_buf: buffer, %w_ch: channel<tile<2304xi32>>, %c_own: channel<tile<144xi32>>, %c_nbr: channel<tile<144xi32>>, %c_out: buffer, %col: index, %row: index) {
+  %origin = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c64 = index.constant 64 : index
+  %pair_b = index.constant 2304 : index
+  %a_rec_b = index.constant 4608 : index
+  %w_rec_b = index.constant 9216 : index
+  %c_row_b = index.constant 4096 : index
+  %n_panels = index.constant 36 : index
+  %a_strips = index.constant 4 : index
+  %mp_cnt = index.constant 2 : index
+  %k_chunks = index.constant 40 : index
+  %c_bytes = index.constant 32768 : offset
+  %half_b = vector.splatf 0.5 : vector<64xbf16>
+  %one_v = vector.splatf 1.0 : vector<64xf32>
+  %schema = encoding.define #encoding.operand<element_format=bfp16ebs8, payload_elements=64, payload_packing=target_fragment, payload_registers=18, rounding=flush_subnormal> : encoding<schema>
+  %m16_cnt = index.constant 8 : index
+  %c1024 = index.constant 1024 : index
+  %h_m16_stride = index.constant 2304 : index
+  %h_kc_stride = index.constant 18432 : index
+  %h_row_stride = index.constant 1327104 : index
+  %c576 = index.constant 576 : index
+  %col_kc_hi = index.div %col, %c4 : index
+  %col_in_kc = index.rem %col, %c4 : index
+  %col_sub_b = index.mul %col_in_kc, %c576 : index
+  %row_base0 = index.mul %row, %h_row_stride : index
+  %tile_base = index.add %row_base0, %col_sub_b : index
+  %nbr_base = index.add %tile_base, %h_row_stride : index
+  %c_storage = buffer.alloca<private> align(64) %c_bytes : buffer
+  %c_flat_view = buffer.view %c_storage[%origin] : buffer -> view<8192xf32>
+  %z64 = vector.splatf 0.0 : vector<64xf32>
+  %c_zero_cnt = index.constant 128 : index
+  %final_wslot, %final_aslot = scf.for %panel = [%c0 to %n_panels step %c1](%wslot_p = %c0 : index, %aslot_p = %c0 : index) -> (index, index) {
+    %p2 = index.mul %panel, %c2 : index
+    %kc_out = index.add %p2, %col_kc_hi : index
+    %kc_out_b = index.mul %kc_out, %h_kc_stride : index
+    %p_base0 = index.add %tile_base, %kc_out_b : index
+    %p_base1 = index.add %nbr_base, %kc_out_b : index
+    scf.for %zi = [%c0 to %c_zero_cnt step %c1] {
+      %zoff = index.mul %zi, %c64 : index
+      vector.store %z64, %c_flat_view[%zoff] : vector<64xf32>, view<8192xf32>
+    }
+    %wslot_end, %aslot_end = scf.for %kc = [%c0 to %k_chunks step %c1](%wslot = %wslot_p : index, %aslot_k = %aslot_p : index) -> (index, index) {
+      %w_rd, %w_i32 = channel.acquire %w_ch : channel<tile<2304xi32>> -> (read<tile<2304xi32>>, view<2304xi32>)
+      %w_slot_b = index.mul %wslot, %w_rec_b : index
+      %w_off_i32 = index.cast %w_slot_b : index to i32
+      %aslot_next = scf.for %as = [%c0 to %a_strips step %c1](%aslot = %aslot_k : index) -> (index) {
+        %as_m0 = index.mul %as, %mp_cnt : index
+        %a_rd, %a_i32 = channel.acquire %a_ch : channel<tile<1152xi32>> -> (read<tile<1152xi32>>, view<1152xi32>)
+        %a_slot_b = index.mul %aslot, %a_rec_b : index
+        scf.for %mp = [%c0 to %mp_cnt step %c1] {
+          %a_pair_off = index.mul %mp, %pair_b : index
+          %a_byte_off = index.add %a_slot_b, %a_pair_off : index
+          %a_off_i32 = index.cast %a_byte_off : index to i32
+          %m_idx = index.add %as_m0, %mp : index
+          %c_byte_off = index.mul %m_idx, %c_row_b : index
+          %c_off_i32 = index.cast %c_byte_off : index to i32
+          low.invoke @npu_ffn_swiglu_512_mma_row(%a_buf, %a_off_i32, %w_buf, %w_off_i32, %c_storage, %c_off_i32) : (buffer, i32, buffer, i32, buffer, i32)
+        }
+        channel.release %a_rd : read<tile<1152xi32>>
+        %aslot_p1 = index.add %aslot, %c1 : index
+        %aslot_mod = index.rem %aslot_p1, %c2 : index
+        scf.yield %aslot_mod : index
+      }
+      channel.release %w_rd : read<tile<2304xi32>>
+      %wslot_p1 = index.add %wslot, %c1 : index
+      %wslot_mod = index.rem %wslot_p1, %c2 : index
+      scf.yield %wslot_mod, %aslot_next : index, index
+    }
+    scf.for %m16 = [%c0 to %m16_cnt step %c1] {
+      %m16_f = index.mul %m16, %c1024 : index
+      %c_wr, %c_dst_i32 = channel.reserve %c_own : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+      %c_dst_i8 = view.bitcast %c_dst_i32 : view<144xi32> -> view<576xi8>
+      %go_0 = index.constant 0 : index
+      %uo_0 = index.constant 512 : index
+      %gi_0 = index.add %m16_f, %go_0 : index
+      %ui_0 = index.add %m16_f, %uo_0 : index
+      %vg_0 = vector.load %c_flat_view[%gi_0] : view<8192xf32> -> vector<64xf32>
+      %vu_0 = vector.load %c_flat_view[%ui_0] : view<8192xf32> -> vector<64xf32>
+      %vg_b_0 = vector.fptrunc<daz> %vg_0 : vector<64xf32> to vector<64xbf16>
+      %hg_0 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_0, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_0 = vector.tanhf<afn> %hg_0 : vector<64xf32>
+      %s0_0 = vector.addf %th_0, %one_v : vector<64xf32>
+      %hg_b_0 = vector.fptrunc<daz> %hg_0 : vector<64xf32> to vector<64xbf16>
+      %s0_b_0 = vector.fptrunc<daz> %s0_0 : vector<64xf32> to vector<64xbf16>
+      %vu_b_0 = vector.fptrunc<daz> %vu_0 : vector<64xf32> to vector<64xbf16>
+      %s1_0 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_0, %s0_b_0) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_0 = vector.fptrunc<daz> %s1_0 : vector<64xf32> to vector<64xbf16>
+      %vh_0 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_0, %vu_b_0) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_0 = vector.encode %vh_0 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %go_1 = index.constant 128 : index
+      %uo_1 = index.constant 640 : index
+      %gi_1 = index.add %m16_f, %go_1 : index
+      %ui_1 = index.add %m16_f, %uo_1 : index
+      %vg_1 = vector.load %c_flat_view[%gi_1] : view<8192xf32> -> vector<64xf32>
+      %vu_1 = vector.load %c_flat_view[%ui_1] : view<8192xf32> -> vector<64xf32>
+      %vg_b_1 = vector.fptrunc<daz> %vg_1 : vector<64xf32> to vector<64xbf16>
+      %hg_1 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_1, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_1 = vector.tanhf<afn> %hg_1 : vector<64xf32>
+      %s0_1 = vector.addf %th_1, %one_v : vector<64xf32>
+      %hg_b_1 = vector.fptrunc<daz> %hg_1 : vector<64xf32> to vector<64xbf16>
+      %s0_b_1 = vector.fptrunc<daz> %s0_1 : vector<64xf32> to vector<64xbf16>
+      %vu_b_1 = vector.fptrunc<daz> %vu_1 : vector<64xf32> to vector<64xbf16>
+      %s1_1 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_1, %s0_b_1) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_1 = vector.fptrunc<daz> %s1_1 : vector<64xf32> to vector<64xbf16>
+      %vh_1 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_1, %vu_b_1) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_1 = vector.encode %vh_1 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %p_0 = vector.concat<0> %eh_0, %eh_1 : vector<72xi8>, vector<72xi8> -> vector<144xi8>
+      vector.store %p_0, %c_dst_i8[0] : vector<144xi8>, view<576xi8>
+      %go_2 = index.constant 64 : index
+      %uo_2 = index.constant 576 : index
+      %gi_2 = index.add %m16_f, %go_2 : index
+      %ui_2 = index.add %m16_f, %uo_2 : index
+      %vg_2 = vector.load %c_flat_view[%gi_2] : view<8192xf32> -> vector<64xf32>
+      %vu_2 = vector.load %c_flat_view[%ui_2] : view<8192xf32> -> vector<64xf32>
+      %vg_b_2 = vector.fptrunc<daz> %vg_2 : vector<64xf32> to vector<64xbf16>
+      %hg_2 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_2, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_2 = vector.tanhf<afn> %hg_2 : vector<64xf32>
+      %s0_2 = vector.addf %th_2, %one_v : vector<64xf32>
+      %hg_b_2 = vector.fptrunc<daz> %hg_2 : vector<64xf32> to vector<64xbf16>
+      %s0_b_2 = vector.fptrunc<daz> %s0_2 : vector<64xf32> to vector<64xbf16>
+      %vu_b_2 = vector.fptrunc<daz> %vu_2 : vector<64xf32> to vector<64xbf16>
+      %s1_2 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_2, %s0_b_2) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_2 = vector.fptrunc<daz> %s1_2 : vector<64xf32> to vector<64xbf16>
+      %vh_2 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_2, %vu_b_2) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_2 = vector.encode %vh_2 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %go_3 = index.constant 192 : index
+      %uo_3 = index.constant 704 : index
+      %gi_3 = index.add %m16_f, %go_3 : index
+      %ui_3 = index.add %m16_f, %uo_3 : index
+      %vg_3 = vector.load %c_flat_view[%gi_3] : view<8192xf32> -> vector<64xf32>
+      %vu_3 = vector.load %c_flat_view[%ui_3] : view<8192xf32> -> vector<64xf32>
+      %vg_b_3 = vector.fptrunc<daz> %vg_3 : vector<64xf32> to vector<64xbf16>
+      %hg_3 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_3, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_3 = vector.tanhf<afn> %hg_3 : vector<64xf32>
+      %s0_3 = vector.addf %th_3, %one_v : vector<64xf32>
+      %hg_b_3 = vector.fptrunc<daz> %hg_3 : vector<64xf32> to vector<64xbf16>
+      %s0_b_3 = vector.fptrunc<daz> %s0_3 : vector<64xf32> to vector<64xbf16>
+      %vu_b_3 = vector.fptrunc<daz> %vu_3 : vector<64xf32> to vector<64xbf16>
+      %s1_3 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_3, %s0_b_3) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_3 = vector.fptrunc<daz> %s1_3 : vector<64xf32> to vector<64xbf16>
+      %vh_3 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_3, %vu_b_3) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_3 = vector.encode %vh_3 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %p_1 = vector.concat<0> %eh_2, %eh_3 : vector<72xi8>, vector<72xi8> -> vector<144xi8>
+      vector.store %p_1, %c_dst_i8[144] : vector<144xi8>, view<576xi8>
+      %go_4 = index.constant 256 : index
+      %uo_4 = index.constant 768 : index
+      %gi_4 = index.add %m16_f, %go_4 : index
+      %ui_4 = index.add %m16_f, %uo_4 : index
+      %vg_4 = vector.load %c_flat_view[%gi_4] : view<8192xf32> -> vector<64xf32>
+      %vu_4 = vector.load %c_flat_view[%ui_4] : view<8192xf32> -> vector<64xf32>
+      %vg_b_4 = vector.fptrunc<daz> %vg_4 : vector<64xf32> to vector<64xbf16>
+      %hg_4 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_4, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_4 = vector.tanhf<afn> %hg_4 : vector<64xf32>
+      %s0_4 = vector.addf %th_4, %one_v : vector<64xf32>
+      %hg_b_4 = vector.fptrunc<daz> %hg_4 : vector<64xf32> to vector<64xbf16>
+      %s0_b_4 = vector.fptrunc<daz> %s0_4 : vector<64xf32> to vector<64xbf16>
+      %vu_b_4 = vector.fptrunc<daz> %vu_4 : vector<64xf32> to vector<64xbf16>
+      %s1_4 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_4, %s0_b_4) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_4 = vector.fptrunc<daz> %s1_4 : vector<64xf32> to vector<64xbf16>
+      %vh_4 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_4, %vu_b_4) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_4 = vector.encode %vh_4 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %go_5 = index.constant 384 : index
+      %uo_5 = index.constant 896 : index
+      %gi_5 = index.add %m16_f, %go_5 : index
+      %ui_5 = index.add %m16_f, %uo_5 : index
+      %vg_5 = vector.load %c_flat_view[%gi_5] : view<8192xf32> -> vector<64xf32>
+      %vu_5 = vector.load %c_flat_view[%ui_5] : view<8192xf32> -> vector<64xf32>
+      %vg_b_5 = vector.fptrunc<daz> %vg_5 : vector<64xf32> to vector<64xbf16>
+      %hg_5 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_5, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_5 = vector.tanhf<afn> %hg_5 : vector<64xf32>
+      %s0_5 = vector.addf %th_5, %one_v : vector<64xf32>
+      %hg_b_5 = vector.fptrunc<daz> %hg_5 : vector<64xf32> to vector<64xbf16>
+      %s0_b_5 = vector.fptrunc<daz> %s0_5 : vector<64xf32> to vector<64xbf16>
+      %vu_b_5 = vector.fptrunc<daz> %vu_5 : vector<64xf32> to vector<64xbf16>
+      %s1_5 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_5, %s0_b_5) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_5 = vector.fptrunc<daz> %s1_5 : vector<64xf32> to vector<64xbf16>
+      %vh_5 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_5, %vu_b_5) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_5 = vector.encode %vh_5 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %p_2 = vector.concat<0> %eh_4, %eh_5 : vector<72xi8>, vector<72xi8> -> vector<144xi8>
+      vector.store %p_2, %c_dst_i8[288] : vector<144xi8>, view<576xi8>
+      %go_6 = index.constant 320 : index
+      %uo_6 = index.constant 832 : index
+      %gi_6 = index.add %m16_f, %go_6 : index
+      %ui_6 = index.add %m16_f, %uo_6 : index
+      %vg_6 = vector.load %c_flat_view[%gi_6] : view<8192xf32> -> vector<64xf32>
+      %vu_6 = vector.load %c_flat_view[%ui_6] : view<8192xf32> -> vector<64xf32>
+      %vg_b_6 = vector.fptrunc<daz> %vg_6 : vector<64xf32> to vector<64xbf16>
+      %hg_6 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_6, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_6 = vector.tanhf<afn> %hg_6 : vector<64xf32>
+      %s0_6 = vector.addf %th_6, %one_v : vector<64xf32>
+      %hg_b_6 = vector.fptrunc<daz> %hg_6 : vector<64xf32> to vector<64xbf16>
+      %s0_b_6 = vector.fptrunc<daz> %s0_6 : vector<64xf32> to vector<64xbf16>
+      %vu_b_6 = vector.fptrunc<daz> %vu_6 : vector<64xf32> to vector<64xbf16>
+      %s1_6 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_6, %s0_b_6) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_6 = vector.fptrunc<daz> %s1_6 : vector<64xf32> to vector<64xbf16>
+      %vh_6 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_6, %vu_b_6) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_6 = vector.encode %vh_6 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %go_7 = index.constant 448 : index
+      %uo_7 = index.constant 960 : index
+      %gi_7 = index.add %m16_f, %go_7 : index
+      %ui_7 = index.add %m16_f, %uo_7 : index
+      %vg_7 = vector.load %c_flat_view[%gi_7] : view<8192xf32> -> vector<64xf32>
+      %vu_7 = vector.load %c_flat_view[%ui_7] : view<8192xf32> -> vector<64xf32>
+      %vg_b_7 = vector.fptrunc<daz> %vg_7 : vector<64xf32> to vector<64xbf16>
+      %hg_7 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_7, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_7 = vector.tanhf<afn> %hg_7 : vector<64xf32>
+      %s0_7 = vector.addf %th_7, %one_v : vector<64xf32>
+      %hg_b_7 = vector.fptrunc<daz> %hg_7 : vector<64xf32> to vector<64xbf16>
+      %s0_b_7 = vector.fptrunc<daz> %s0_7 : vector<64xf32> to vector<64xbf16>
+      %vu_b_7 = vector.fptrunc<daz> %vu_7 : vector<64xf32> to vector<64xbf16>
+      %s1_7 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_7, %s0_b_7) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_7 = vector.fptrunc<daz> %s1_7 : vector<64xf32> to vector<64xbf16>
+      %vh_7 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_7, %vu_b_7) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_7 = vector.encode %vh_7 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %p_3 = vector.concat<0> %eh_6, %eh_7 : vector<72xi8>, vector<72xi8> -> vector<144xi8>
+      vector.store %p_3, %c_dst_i8[432] : vector<144xi8>, view<576xi8>
+      channel.publish %c_wr : write<tile<144xi32>>
+      %c_rd0, %c_src0 = channel.acquire %c_own : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+      %c_rd1, %c_src1 = channel.acquire %c_nbr : channel<tile<144xi32>> -> (read<tile<144xi32>>, view<144xi32>)
+      %m16_b = index.mul %m16, %h_m16_stride : index
+      %byte_b0 = index.add %p_base0, %m16_b : index
+      %off_b0 = index.cast %byte_b0 : index to offset
+      %ext_c0 = buffer.view %c_out[%off_b0] : buffer -> view<144xi32>
+      %cp_c0 = kernel.async.copy %c_src0 to %ext_c0 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+      %grp_c0 = kernel.async.group %cp_c0 : kernel.async.token -> kernel.async.group
+      kernel.async.wait %grp_c0 {newer_groups = 0} : kernel.async.group
+      %byte_b1 = index.add %p_base1, %m16_b : index
+      %off_b1 = index.cast %byte_b1 : index to offset
+      %ext_c1 = buffer.view %c_out[%off_b1] : buffer -> view<144xi32>
+      %cp_c1 = kernel.async.copy %c_src1 to %ext_c1 {cache_scope = workgroup, cache_temporal = regular, direction = workgroup_to_global} : view<144xi32> to view<144xi32> -> kernel.async.token
+      %grp_c1 = kernel.async.group %cp_c1 : kernel.async.token -> kernel.async.group
+      kernel.async.wait %grp_c1 {newer_groups = 0} : kernel.async.group
+      channel.release %c_rd0 : read<tile<144xi32>>
+      channel.release %c_rd1 : read<tile<144xi32>>
+    }
+    scf.yield %wslot_end, %aslot_end : index, index
+  }
+  func.return
+}
+
+func.def inline @npu_ffn_swiglu_512_tile_helper(%a_buf: buffer, %a_ch: channel<tile<1152xi32>>, %w_buf: buffer, %w_ch: channel<tile<2304xi32>>, %c_ch: channel<tile<144xi32>>) {
+  %origin = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c64 = index.constant 64 : index
+  %pair_b = index.constant 2304 : index
+  %a_rec_b = index.constant 4608 : index
+  %w_rec_b = index.constant 9216 : index
+  %c_row_b = index.constant 4096 : index
+  %n_panels = index.constant 36 : index
+  %a_strips = index.constant 4 : index
+  %mp_cnt = index.constant 2 : index
+  %k_chunks = index.constant 40 : index
+  %c_bytes = index.constant 32768 : offset
+  %half_b = vector.splatf 0.5 : vector<64xbf16>
+  %one_v = vector.splatf 1.0 : vector<64xf32>
+  %schema = encoding.define #encoding.operand<element_format=bfp16ebs8, payload_elements=64, payload_packing=target_fragment, payload_registers=18, rounding=flush_subnormal> : encoding<schema>
+  %m16_cnt = index.constant 8 : index
+  %c1024 = index.constant 1024 : index
+  %c_storage = buffer.alloca<private> align(64) %c_bytes : buffer
+  %c_flat_view = buffer.view %c_storage[%origin] : buffer -> view<8192xf32>
+  %z64 = vector.splatf 0.0 : vector<64xf32>
+  %c_zero_cnt = index.constant 128 : index
+  %final_wslot, %final_aslot = scf.for %panel = [%c0 to %n_panels step %c1](%wslot_p = %c0 : index, %aslot_p = %c0 : index) -> (index, index) {
+    scf.for %zi = [%c0 to %c_zero_cnt step %c1] {
+      %zoff = index.mul %zi, %c64 : index
+      vector.store %z64, %c_flat_view[%zoff] : vector<64xf32>, view<8192xf32>
+    }
+    %wslot_end, %aslot_end = scf.for %kc = [%c0 to %k_chunks step %c1](%wslot = %wslot_p : index, %aslot_k = %aslot_p : index) -> (index, index) {
+      %w_rd, %w_i32 = channel.acquire %w_ch : channel<tile<2304xi32>> -> (read<tile<2304xi32>>, view<2304xi32>)
+      %w_slot_b = index.mul %wslot, %w_rec_b : index
+      %w_off_i32 = index.cast %w_slot_b : index to i32
+      %aslot_next = scf.for %as = [%c0 to %a_strips step %c1](%aslot = %aslot_k : index) -> (index) {
+        %as_m0 = index.mul %as, %mp_cnt : index
+        %a_rd, %a_i32 = channel.acquire %a_ch : channel<tile<1152xi32>> -> (read<tile<1152xi32>>, view<1152xi32>)
+        %a_slot_b = index.mul %aslot, %a_rec_b : index
+        scf.for %mp = [%c0 to %mp_cnt step %c1] {
+          %a_pair_off = index.mul %mp, %pair_b : index
+          %a_byte_off = index.add %a_slot_b, %a_pair_off : index
+          %a_off_i32 = index.cast %a_byte_off : index to i32
+          %m_idx = index.add %as_m0, %mp : index
+          %c_byte_off = index.mul %m_idx, %c_row_b : index
+          %c_off_i32 = index.cast %c_byte_off : index to i32
+          low.invoke @npu_ffn_swiglu_512_mma_row(%a_buf, %a_off_i32, %w_buf, %w_off_i32, %c_storage, %c_off_i32) : (buffer, i32, buffer, i32, buffer, i32)
+        }
+        channel.release %a_rd : read<tile<1152xi32>>
+        %aslot_p1 = index.add %aslot, %c1 : index
+        %aslot_mod = index.rem %aslot_p1, %c2 : index
+        scf.yield %aslot_mod : index
+      }
+      channel.release %w_rd : read<tile<2304xi32>>
+      %wslot_p1 = index.add %wslot, %c1 : index
+      %wslot_mod = index.rem %wslot_p1, %c2 : index
+      scf.yield %wslot_mod, %aslot_next : index, index
+    }
+    scf.for %m16 = [%c0 to %m16_cnt step %c1] {
+      %m16_f = index.mul %m16, %c1024 : index
+      %c_wr, %c_dst_i32 = channel.reserve %c_ch : channel<tile<144xi32>> -> (write<tile<144xi32>>, view<144xi32>)
+      %c_dst_i8 = view.bitcast %c_dst_i32 : view<144xi32> -> view<576xi8>
+      %go_0 = index.constant 0 : index
+      %uo_0 = index.constant 512 : index
+      %gi_0 = index.add %m16_f, %go_0 : index
+      %ui_0 = index.add %m16_f, %uo_0 : index
+      %vg_0 = vector.load %c_flat_view[%gi_0] : view<8192xf32> -> vector<64xf32>
+      %vu_0 = vector.load %c_flat_view[%ui_0] : view<8192xf32> -> vector<64xf32>
+      %vg_b_0 = vector.fptrunc<daz> %vg_0 : vector<64xf32> to vector<64xbf16>
+      %hg_0 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_0, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_0 = vector.tanhf<afn> %hg_0 : vector<64xf32>
+      %s0_0 = vector.addf %th_0, %one_v : vector<64xf32>
+      %hg_b_0 = vector.fptrunc<daz> %hg_0 : vector<64xf32> to vector<64xbf16>
+      %s0_b_0 = vector.fptrunc<daz> %s0_0 : vector<64xf32> to vector<64xbf16>
+      %vu_b_0 = vector.fptrunc<daz> %vu_0 : vector<64xf32> to vector<64xbf16>
+      %s1_0 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_0, %s0_b_0) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_0 = vector.fptrunc<daz> %s1_0 : vector<64xf32> to vector<64xbf16>
+      %vh_0 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_0, %vu_b_0) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_0 = vector.encode %vh_0 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %go_1 = index.constant 128 : index
+      %uo_1 = index.constant 640 : index
+      %gi_1 = index.add %m16_f, %go_1 : index
+      %ui_1 = index.add %m16_f, %uo_1 : index
+      %vg_1 = vector.load %c_flat_view[%gi_1] : view<8192xf32> -> vector<64xf32>
+      %vu_1 = vector.load %c_flat_view[%ui_1] : view<8192xf32> -> vector<64xf32>
+      %vg_b_1 = vector.fptrunc<daz> %vg_1 : vector<64xf32> to vector<64xbf16>
+      %hg_1 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_1, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_1 = vector.tanhf<afn> %hg_1 : vector<64xf32>
+      %s0_1 = vector.addf %th_1, %one_v : vector<64xf32>
+      %hg_b_1 = vector.fptrunc<daz> %hg_1 : vector<64xf32> to vector<64xbf16>
+      %s0_b_1 = vector.fptrunc<daz> %s0_1 : vector<64xf32> to vector<64xbf16>
+      %vu_b_1 = vector.fptrunc<daz> %vu_1 : vector<64xf32> to vector<64xbf16>
+      %s1_1 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_1, %s0_b_1) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_1 = vector.fptrunc<daz> %s1_1 : vector<64xf32> to vector<64xbf16>
+      %vh_1 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_1, %vu_b_1) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_1 = vector.encode %vh_1 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %p_0 = vector.concat<0> %eh_0, %eh_1 : vector<72xi8>, vector<72xi8> -> vector<144xi8>
+      vector.store %p_0, %c_dst_i8[0] : vector<144xi8>, view<576xi8>
+      %go_2 = index.constant 64 : index
+      %uo_2 = index.constant 576 : index
+      %gi_2 = index.add %m16_f, %go_2 : index
+      %ui_2 = index.add %m16_f, %uo_2 : index
+      %vg_2 = vector.load %c_flat_view[%gi_2] : view<8192xf32> -> vector<64xf32>
+      %vu_2 = vector.load %c_flat_view[%ui_2] : view<8192xf32> -> vector<64xf32>
+      %vg_b_2 = vector.fptrunc<daz> %vg_2 : vector<64xf32> to vector<64xbf16>
+      %hg_2 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_2, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_2 = vector.tanhf<afn> %hg_2 : vector<64xf32>
+      %s0_2 = vector.addf %th_2, %one_v : vector<64xf32>
+      %hg_b_2 = vector.fptrunc<daz> %hg_2 : vector<64xf32> to vector<64xbf16>
+      %s0_b_2 = vector.fptrunc<daz> %s0_2 : vector<64xf32> to vector<64xbf16>
+      %vu_b_2 = vector.fptrunc<daz> %vu_2 : vector<64xf32> to vector<64xbf16>
+      %s1_2 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_2, %s0_b_2) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_2 = vector.fptrunc<daz> %s1_2 : vector<64xf32> to vector<64xbf16>
+      %vh_2 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_2, %vu_b_2) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_2 = vector.encode %vh_2 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %go_3 = index.constant 192 : index
+      %uo_3 = index.constant 704 : index
+      %gi_3 = index.add %m16_f, %go_3 : index
+      %ui_3 = index.add %m16_f, %uo_3 : index
+      %vg_3 = vector.load %c_flat_view[%gi_3] : view<8192xf32> -> vector<64xf32>
+      %vu_3 = vector.load %c_flat_view[%ui_3] : view<8192xf32> -> vector<64xf32>
+      %vg_b_3 = vector.fptrunc<daz> %vg_3 : vector<64xf32> to vector<64xbf16>
+      %hg_3 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_3, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_3 = vector.tanhf<afn> %hg_3 : vector<64xf32>
+      %s0_3 = vector.addf %th_3, %one_v : vector<64xf32>
+      %hg_b_3 = vector.fptrunc<daz> %hg_3 : vector<64xf32> to vector<64xbf16>
+      %s0_b_3 = vector.fptrunc<daz> %s0_3 : vector<64xf32> to vector<64xbf16>
+      %vu_b_3 = vector.fptrunc<daz> %vu_3 : vector<64xf32> to vector<64xbf16>
+      %s1_3 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_3, %s0_b_3) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_3 = vector.fptrunc<daz> %s1_3 : vector<64xf32> to vector<64xbf16>
+      %vh_3 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_3, %vu_b_3) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_3 = vector.encode %vh_3 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %p_1 = vector.concat<0> %eh_2, %eh_3 : vector<72xi8>, vector<72xi8> -> vector<144xi8>
+      vector.store %p_1, %c_dst_i8[144] : vector<144xi8>, view<576xi8>
+      %go_4 = index.constant 256 : index
+      %uo_4 = index.constant 768 : index
+      %gi_4 = index.add %m16_f, %go_4 : index
+      %ui_4 = index.add %m16_f, %uo_4 : index
+      %vg_4 = vector.load %c_flat_view[%gi_4] : view<8192xf32> -> vector<64xf32>
+      %vu_4 = vector.load %c_flat_view[%ui_4] : view<8192xf32> -> vector<64xf32>
+      %vg_b_4 = vector.fptrunc<daz> %vg_4 : vector<64xf32> to vector<64xbf16>
+      %hg_4 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_4, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_4 = vector.tanhf<afn> %hg_4 : vector<64xf32>
+      %s0_4 = vector.addf %th_4, %one_v : vector<64xf32>
+      %hg_b_4 = vector.fptrunc<daz> %hg_4 : vector<64xf32> to vector<64xbf16>
+      %s0_b_4 = vector.fptrunc<daz> %s0_4 : vector<64xf32> to vector<64xbf16>
+      %vu_b_4 = vector.fptrunc<daz> %vu_4 : vector<64xf32> to vector<64xbf16>
+      %s1_4 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_4, %s0_b_4) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_4 = vector.fptrunc<daz> %s1_4 : vector<64xf32> to vector<64xbf16>
+      %vh_4 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_4, %vu_b_4) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_4 = vector.encode %vh_4 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %go_5 = index.constant 384 : index
+      %uo_5 = index.constant 896 : index
+      %gi_5 = index.add %m16_f, %go_5 : index
+      %ui_5 = index.add %m16_f, %uo_5 : index
+      %vg_5 = vector.load %c_flat_view[%gi_5] : view<8192xf32> -> vector<64xf32>
+      %vu_5 = vector.load %c_flat_view[%ui_5] : view<8192xf32> -> vector<64xf32>
+      %vg_b_5 = vector.fptrunc<daz> %vg_5 : vector<64xf32> to vector<64xbf16>
+      %hg_5 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_5, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_5 = vector.tanhf<afn> %hg_5 : vector<64xf32>
+      %s0_5 = vector.addf %th_5, %one_v : vector<64xf32>
+      %hg_b_5 = vector.fptrunc<daz> %hg_5 : vector<64xf32> to vector<64xbf16>
+      %s0_b_5 = vector.fptrunc<daz> %s0_5 : vector<64xf32> to vector<64xbf16>
+      %vu_b_5 = vector.fptrunc<daz> %vu_5 : vector<64xf32> to vector<64xbf16>
+      %s1_5 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_5, %s0_b_5) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_5 = vector.fptrunc<daz> %s1_5 : vector<64xf32> to vector<64xbf16>
+      %vh_5 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_5, %vu_b_5) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_5 = vector.encode %vh_5 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %p_2 = vector.concat<0> %eh_4, %eh_5 : vector<72xi8>, vector<72xi8> -> vector<144xi8>
+      vector.store %p_2, %c_dst_i8[288] : vector<144xi8>, view<576xi8>
+      %go_6 = index.constant 320 : index
+      %uo_6 = index.constant 832 : index
+      %gi_6 = index.add %m16_f, %go_6 : index
+      %ui_6 = index.add %m16_f, %uo_6 : index
+      %vg_6 = vector.load %c_flat_view[%gi_6] : view<8192xf32> -> vector<64xf32>
+      %vu_6 = vector.load %c_flat_view[%ui_6] : view<8192xf32> -> vector<64xf32>
+      %vg_b_6 = vector.fptrunc<daz> %vg_6 : vector<64xf32> to vector<64xbf16>
+      %hg_6 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_6, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_6 = vector.tanhf<afn> %hg_6 : vector<64xf32>
+      %s0_6 = vector.addf %th_6, %one_v : vector<64xf32>
+      %hg_b_6 = vector.fptrunc<daz> %hg_6 : vector<64xf32> to vector<64xbf16>
+      %s0_b_6 = vector.fptrunc<daz> %s0_6 : vector<64xf32> to vector<64xbf16>
+      %vu_b_6 = vector.fptrunc<daz> %vu_6 : vector<64xf32> to vector<64xbf16>
+      %s1_6 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_6, %s0_b_6) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_6 = vector.fptrunc<daz> %s1_6 : vector<64xf32> to vector<64xbf16>
+      %vh_6 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_6, %vu_b_6) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_6 = vector.encode %vh_6 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %go_7 = index.constant 448 : index
+      %uo_7 = index.constant 960 : index
+      %gi_7 = index.add %m16_f, %go_7 : index
+      %ui_7 = index.add %m16_f, %uo_7 : index
+      %vg_7 = vector.load %c_flat_view[%gi_7] : view<8192xf32> -> vector<64xf32>
+      %vu_7 = vector.load %c_flat_view[%ui_7] : view<8192xf32> -> vector<64xf32>
+      %vg_b_7 = vector.fptrunc<daz> %vg_7 : vector<64xf32> to vector<64xbf16>
+      %hg_7 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%vg_b_7, %half_b) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %th_7 = vector.tanhf<afn> %hg_7 : vector<64xf32>
+      %s0_7 = vector.addf %th_7, %one_v : vector<64xf32>
+      %hg_b_7 = vector.fptrunc<daz> %hg_7 : vector<64xf32> to vector<64xbf16>
+      %s0_b_7 = vector.fptrunc<daz> %s0_7 : vector<64xf32> to vector<64xbf16>
+      %vu_b_7 = vector.fptrunc<daz> %vu_7 : vector<64xf32> to vector<64xbf16>
+      %s1_7 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%hg_b_7, %s0_b_7) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %s1_b_7 = vector.fptrunc<daz> %s1_7 : vector<64xf32> to vector<64xbf16>
+      %vh_7 = low.invoke @npu_ffn_swiglu_512_vmul_bf16x64_f32(%s1_b_7, %vu_b_7) : (vector<64xbf16>, vector<64xbf16>) -> (vector<64xf32>)
+      %eh_7 = vector.encode %vh_7 using %schema : vector<64xf32>, encoding<schema> -> vector<72xi8>
+      %p_3 = vector.concat<0> %eh_6, %eh_7 : vector<72xi8>, vector<72xi8> -> vector<144xi8>
+      vector.store %p_3, %c_dst_i8[432] : vector<144xi8>, view<576xi8>
+      channel.publish %c_wr : write<tile<144xi32>>
+    }
+    scf.yield %wslot_end, %aslot_end : index, index
+  }
+  func.return
+}
+
+pipeline.def<kernel> @npu_ffn_swiglu_512_col(%col: index) run(%w_buf: buffer, %c_buf: buffer, %ab0: buffer, %a0: channel<tile<1152xi32>>, %ab1: buffer, %a1: channel<tile<1152xi32>>, %ab2: buffer, %a2: channel<tile<1152xi32>>, %ab3: buffer, %a3: channel<tile<1152xi32>>) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %mem_sram = pipeline.memory<workgroup>[%col, 1] : pool
+  %mem_r0 = pipeline.memory<workgroup>[%col, 2] : pool
+  %mem_r1 = pipeline.memory<workgroup>[%col, 3] : pool
+  %mem_r2 = pipeline.memory<workgroup>[%col, 4] : pool
+  %mem_r3 = pipeline.memory<workgroup>[%col, 5] : pool
+  %ws_buf, %w_sram = func.call @npu_ffn_swiglu_512_make_ring_w(%mem_sram, %c2) : (pool, index) -> (buffer, channel<tile<2304xi32>>)
+  %wb_r0, %w_r0 = func.call @npu_ffn_swiglu_512_make_ring_w(%mem_r0, %c2) : (pool, index) -> (buffer, channel<tile<2304xi32>>)
+  %wb_r1, %w_r1 = func.call @npu_ffn_swiglu_512_make_ring_w(%mem_r1, %c2) : (pool, index) -> (buffer, channel<tile<2304xi32>>)
+  %wb_r2, %w_r2 = func.call @npu_ffn_swiglu_512_make_ring_w(%mem_r2, %c2) : (pool, index) -> (buffer, channel<tile<2304xi32>>)
+  %wb_r3, %w_r3 = func.call @npu_ffn_swiglu_512_make_ring_w(%mem_r3, %c2) : (pool, index) -> (buffer, channel<tile<2304xi32>>)
+  %co0_b, %c_own0 = func.call @npu_ffn_swiglu_512_make_ring_out(%mem_r0, %c1) : (pool, index) -> (buffer, channel<tile<144xi32>>)
+  %cn0_b, %c_nbr0 = func.call @npu_ffn_swiglu_512_make_ring_out(%mem_r0, %c1) : (pool, index) -> (buffer, channel<tile<144xi32>>)
+  %co2_b, %c_own2 = func.call @npu_ffn_swiglu_512_make_ring_out(%mem_r2, %c1) : (pool, index) -> (buffer, channel<tile<144xi32>>)
+  %cn2_b, %c_nbr2 = func.call @npu_ffn_swiglu_512_make_ring_out(%mem_r2, %c1) : (pool, index) -> (buffer, channel<tile<144xi32>>)
+  pipeline.strand workers([%col, 2], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_ingress_w(%w_buf, %w_sram, %col) : (buffer, channel<tile<2304xi32>>, index)
+  }
+  pipeline.strand workers([%col, 2], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_dist4_w(%w_sram, %w_r0, %w_r1, %w_r2, %w_r3) : (channel<tile<2304xi32>>, channel<tile<2304xi32>>, channel<tile<2304xi32>>, channel<tile<2304xi32>>, channel<tile<2304xi32>>)
+  }
+  pipeline.strand workers([%col, 2], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_tile_egress(%ab0, %a0, %wb_r0, %w_r0, %c_own0, %c_nbr0, %c_buf, %col, %c0) : (buffer, channel<tile<1152xi32>>, buffer, channel<tile<2304xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, index, index)
+  }
+  pipeline.strand workers([%col, 3], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_tile_helper(%ab1, %a1, %wb_r1, %w_r1, %c_nbr0) : (buffer, channel<tile<1152xi32>>, buffer, channel<tile<2304xi32>>, channel<tile<144xi32>>)
+  }
+  pipeline.strand workers([%col, 4], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_tile_egress(%ab2, %a2, %wb_r2, %w_r2, %c_own2, %c_nbr2, %c_buf, %col, %c2) : (buffer, channel<tile<1152xi32>>, buffer, channel<tile<2304xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, index, index)
+  }
+  pipeline.strand workers([%col, 5], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_tile_helper(%ab3, %a3, %wb_r3, %w_r3, %c_nbr2) : (buffer, channel<tile<1152xi32>>, buffer, channel<tile<2304xi32>>, channel<tile<144xi32>>)
+  }
+}
+
+pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_array) @npu_ffn_swiglu_512() run(%a_arg: buffer, %w_arg: buffer, %c_arg: buffer) {
+  %a_u, %w_u, %c_u = buffer.assume.noalias %a_arg, %w_arg, %c_arg : buffer, buffer, buffer
+  %a, %w, %c = buffer.assume.alignment %a_u, %w_u, %c_u {minimum_alignment = 64} : buffer, buffer, buffer
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c5 = index.constant 5 : index
+  %c6 = index.constant 6 : index
+  %c7 = index.constant 7 : index
+  %amem0 = pipeline.memory<workgroup>[0, 1] : pool
+  %asb0, %asrc0 = func.call @npu_ffn_swiglu_512_make_ring_a(%amem0, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %amem1 = pipeline.memory<workgroup>[1, 1] : pool
+  %asb1, %asrc1 = func.call @npu_ffn_swiglu_512_make_ring_a(%amem1, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %amem2 = pipeline.memory<workgroup>[2, 1] : pool
+  %asb2, %asrc2 = func.call @npu_ffn_swiglu_512_make_ring_a(%amem2, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %amem3 = pipeline.memory<workgroup>[3, 1] : pool
+  %asb3, %asrc3 = func.call @npu_ffn_swiglu_512_make_ring_a(%amem3, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_0_0 = pipeline.memory<workgroup>[0, 2] : pool
+  %ab_0_0, %a_0_0 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_0_0, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_0_1 = pipeline.memory<workgroup>[0, 3] : pool
+  %ab_0_1, %a_0_1 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_0_1, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_0_2 = pipeline.memory<workgroup>[0, 4] : pool
+  %ab_0_2, %a_0_2 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_0_2, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_0_3 = pipeline.memory<workgroup>[0, 5] : pool
+  %ab_0_3, %a_0_3 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_0_3, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  pipeline.compose @npu_ffn_swiglu_512_col[%c0](%w, %c, %ab_0_0, %a_0_0, %ab_0_1, %a_0_1, %ab_0_2, %a_0_2, %ab_0_3, %a_0_3) : [index](buffer, buffer, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>)
+  %m_1_0 = pipeline.memory<workgroup>[1, 2] : pool
+  %ab_1_0, %a_1_0 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_1_0, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_1_1 = pipeline.memory<workgroup>[1, 3] : pool
+  %ab_1_1, %a_1_1 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_1_1, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_1_2 = pipeline.memory<workgroup>[1, 4] : pool
+  %ab_1_2, %a_1_2 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_1_2, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_1_3 = pipeline.memory<workgroup>[1, 5] : pool
+  %ab_1_3, %a_1_3 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_1_3, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  pipeline.compose @npu_ffn_swiglu_512_col[%c1](%w, %c, %ab_1_0, %a_1_0, %ab_1_1, %a_1_1, %ab_1_2, %a_1_2, %ab_1_3, %a_1_3) : [index](buffer, buffer, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>)
+  %m_2_0 = pipeline.memory<workgroup>[2, 2] : pool
+  %ab_2_0, %a_2_0 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_2_0, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_2_1 = pipeline.memory<workgroup>[2, 3] : pool
+  %ab_2_1, %a_2_1 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_2_1, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_2_2 = pipeline.memory<workgroup>[2, 4] : pool
+  %ab_2_2, %a_2_2 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_2_2, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_2_3 = pipeline.memory<workgroup>[2, 5] : pool
+  %ab_2_3, %a_2_3 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_2_3, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  pipeline.compose @npu_ffn_swiglu_512_col[%c2](%w, %c, %ab_2_0, %a_2_0, %ab_2_1, %a_2_1, %ab_2_2, %a_2_2, %ab_2_3, %a_2_3) : [index](buffer, buffer, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>)
+  %m_3_0 = pipeline.memory<workgroup>[3, 2] : pool
+  %ab_3_0, %a_3_0 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_3_0, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_3_1 = pipeline.memory<workgroup>[3, 3] : pool
+  %ab_3_1, %a_3_1 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_3_1, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_3_2 = pipeline.memory<workgroup>[3, 4] : pool
+  %ab_3_2, %a_3_2 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_3_2, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_3_3 = pipeline.memory<workgroup>[3, 5] : pool
+  %ab_3_3, %a_3_3 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_3_3, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  pipeline.compose @npu_ffn_swiglu_512_col[%c3](%w, %c, %ab_3_0, %a_3_0, %ab_3_1, %a_3_1, %ab_3_2, %a_3_2, %ab_3_3, %a_3_3) : [index](buffer, buffer, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>)
+  %m_4_0 = pipeline.memory<workgroup>[4, 2] : pool
+  %ab_4_0, %a_4_0 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_4_0, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_4_1 = pipeline.memory<workgroup>[4, 3] : pool
+  %ab_4_1, %a_4_1 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_4_1, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_4_2 = pipeline.memory<workgroup>[4, 4] : pool
+  %ab_4_2, %a_4_2 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_4_2, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_4_3 = pipeline.memory<workgroup>[4, 5] : pool
+  %ab_4_3, %a_4_3 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_4_3, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  pipeline.compose @npu_ffn_swiglu_512_col[%c4](%w, %c, %ab_4_0, %a_4_0, %ab_4_1, %a_4_1, %ab_4_2, %a_4_2, %ab_4_3, %a_4_3) : [index](buffer, buffer, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>)
+  %m_5_0 = pipeline.memory<workgroup>[5, 2] : pool
+  %ab_5_0, %a_5_0 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_5_0, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_5_1 = pipeline.memory<workgroup>[5, 3] : pool
+  %ab_5_1, %a_5_1 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_5_1, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_5_2 = pipeline.memory<workgroup>[5, 4] : pool
+  %ab_5_2, %a_5_2 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_5_2, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_5_3 = pipeline.memory<workgroup>[5, 5] : pool
+  %ab_5_3, %a_5_3 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_5_3, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  pipeline.compose @npu_ffn_swiglu_512_col[%c5](%w, %c, %ab_5_0, %a_5_0, %ab_5_1, %a_5_1, %ab_5_2, %a_5_2, %ab_5_3, %a_5_3) : [index](buffer, buffer, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>)
+  %m_6_0 = pipeline.memory<workgroup>[6, 2] : pool
+  %ab_6_0, %a_6_0 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_6_0, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_6_1 = pipeline.memory<workgroup>[6, 3] : pool
+  %ab_6_1, %a_6_1 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_6_1, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_6_2 = pipeline.memory<workgroup>[6, 4] : pool
+  %ab_6_2, %a_6_2 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_6_2, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_6_3 = pipeline.memory<workgroup>[6, 5] : pool
+  %ab_6_3, %a_6_3 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_6_3, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  pipeline.compose @npu_ffn_swiglu_512_col[%c6](%w, %c, %ab_6_0, %a_6_0, %ab_6_1, %a_6_1, %ab_6_2, %a_6_2, %ab_6_3, %a_6_3) : [index](buffer, buffer, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>)
+  %m_7_0 = pipeline.memory<workgroup>[7, 2] : pool
+  %ab_7_0, %a_7_0 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_7_0, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_7_1 = pipeline.memory<workgroup>[7, 3] : pool
+  %ab_7_1, %a_7_1 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_7_1, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_7_2 = pipeline.memory<workgroup>[7, 4] : pool
+  %ab_7_2, %a_7_2 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_7_2, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  %m_7_3 = pipeline.memory<workgroup>[7, 5] : pool
+  %ab_7_3, %a_7_3 = func.call @npu_ffn_swiglu_512_make_ring_a(%m_7_3, %c2) : (pool, index) -> (buffer, channel<tile<1152xi32>>)
+  pipeline.compose @npu_ffn_swiglu_512_col[%c7](%w, %c, %ab_7_0, %a_7_0, %ab_7_1, %a_7_1, %ab_7_2, %a_7_2, %ab_7_3, %a_7_3) : [index](buffer, buffer, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>, buffer, channel<tile<1152xi32>>)
+  pipeline.strand workers([0, 2], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_ingress_a(%a, %asrc0, %c0) : (buffer, channel<tile<1152xi32>>, index)
+  }
+  pipeline.strand workers([0, 2], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_dist8_a(%asrc0, %a_0_0, %a_1_0, %a_2_0, %a_3_0, %a_4_0, %a_5_0, %a_6_0, %a_7_0) : (channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>)
+  }
+  pipeline.strand workers([1, 2], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_ingress_a(%a, %asrc1, %c1) : (buffer, channel<tile<1152xi32>>, index)
+  }
+  pipeline.strand workers([1, 2], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_dist8_a(%asrc1, %a_0_1, %a_1_1, %a_2_1, %a_3_1, %a_4_1, %a_5_1, %a_6_1, %a_7_1) : (channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>)
+  }
+  pipeline.strand workers([2, 2], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_ingress_a(%a, %asrc2, %c2) : (buffer, channel<tile<1152xi32>>, index)
+  }
+  pipeline.strand workers([2, 2], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_dist8_a(%asrc2, %a_0_2, %a_1_2, %a_2_2, %a_3_2, %a_4_2, %a_5_2, %a_6_2, %a_7_2) : (channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>)
+  }
+  pipeline.strand workers([3, 2], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_ingress_a(%a, %asrc3, %c3) : (buffer, channel<tile<1152xi32>>, index)
+  }
+  pipeline.strand workers([3, 2], [1, 1], [1, 1]) {
+    func.call @npu_ffn_swiglu_512_dist8_a(%asrc3, %a_0_3, %a_1_3, %a_2_3, %a_3_3, %a_4_3, %a_5_3, %a_6_3, %a_7_3) : (channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>, channel<tile<1152xi32>>)
+  }
+}

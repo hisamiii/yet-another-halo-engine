@@ -1,0 +1,18 @@
+{
+  "devices": {
+    "gpu": {
+      "uri": "rdna://0"
+    },
+    "npu": {
+      "uri": "xdna://0?columns=8"
+    }
+  },
+  "pools": {
+    "gpu_fast": {
+      "devices": ["gpu"]
+    },
+    "shared": {
+      "devices": ["gpu", "npu"]
+    }
+  }
+}

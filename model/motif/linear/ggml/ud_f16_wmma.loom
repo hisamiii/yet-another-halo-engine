@@ -448,12 +448,13 @@ func.def inline @ud_wmma128_consume(%weight_stage: buffer, %input_stage: buffer,
   func.return %next : vector<8x8xf32>
 }
 
-template.decl @ggml.ud.f16_wmma.body(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %input_size: index, %output_size: index, %x: buffer, %w: buffer, %y: buffer)
+template.decl @ggml.ud.f16_wmma.body_kstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %x: buffer, %w: buffer, %y: buffer)
 
-template.def<@ggml.ud.f16_wmma.body> device requires [#target.subgroup.size<32>] @ggml_ud_f16_wmma_body(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows_arg: index, %k_arg: index, %n_arg: index, %x_arg: buffer, %w_arg: buffer, %y_arg: buffer) {
+template.def<@ggml.ud.f16_wmma.body_kstride> device requires [#target.subgroup.size<32>] @ggml_ud_f16_wmma_body_kstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows_arg: index, %k_arg: index, %w_k_arg: index, %n_arg: index, %x_arg: buffer, %w_arg: buffer, %y_arg: buffer) {
   %x, %w, %y = buffer.assume.noalias %x_arg, %w_arg, %y_arg : buffer, buffer, buffer
   %rows = index.assume %live_rows_arg [range(%live_rows_arg, 1, 512)] : index
   %k = index.assume %k_arg [range(%k_arg, 256, 32768), multiple_of(%k_arg, 256)] : index
+  %w_k = index.assume %w_k_arg [range(%w_k_arg, 256, 32768), multiple_of(%w_k_arg, 256)] : index
   %n = index.assume %n_arg [range(%n_arg, 1, 32768)] : index
   %origin = index.constant 0 : offset
   %stage_bytes = index.constant 16384 : offset
@@ -493,9 +494,9 @@ template.def<@ggml.ud.f16_wmma.body> device requires [#target.subgroup.size<32>]
     %token_base = index.mul %row_tile, %c128 : index
     %channel_base = index.mul %channel_tile, %c128 : index
 
-    %blocks = index.div %k, %c256 : index
+    %w_blocks = index.div %w_k, %c256 : index
     %quarters = index.div %k, %c64 : index
-    %row_bytes = index.scale %blocks, %block_bytes : index, offset -> offset
+    %row_bytes = index.scale %w_blocks, %block_bytes : index, offset -> offset
 
     %thread0 = kernel.workitem.id<x> : index
     %thread = index.assume %thread0 [range(%thread0, 0, 255)] : index
@@ -603,6 +604,13 @@ template.def<@ggml.ud.f16_wmma.body> device requires [#target.subgroup.size<32>]
       }
     }
   }
+  template.return
+}
+
+template.decl @ggml.ud.f16_wmma.body(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %input_size: index, %output_size: index, %x: buffer, %w: buffer, %y: buffer)
+
+template.def<@ggml.ud.f16_wmma.body> device requires [#target.subgroup.size<32>] @ggml_ud_f16_wmma_body(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %k: index, %n: index, %x: buffer, %w: buffer, %y: buffer) {
+  template.apply<@ggml.ud.f16_wmma.body_kstride>(%fmt, %block_bytes, %input_is_f16, %residual_add, %live_rows, %k, %k, %n, %x, %w, %y) : (index, offset, i1, i1, index, index, index, index, buffer, buffer, buffer)
   template.return
 }
 
