@@ -90,6 +90,7 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512") @gpu_pack_
   %c4 = index.constant 4 : index
   %c8 = index.constant 8 : index
   %c9 = index.constant 9 : index
+  %c15 = index.constant 15 : index
   %c16 = index.constant 16 : index
   %c72 = index.constant 72 : index
   %c128 = index.constant 128 : index
@@ -100,9 +101,11 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512") @gpu_pack_
   %ctrl_view = buffer.view %control[%origin] : buffer -> view<1xi32>
   %live_i32 = view.load %ctrl_view[0] : view<1xi32> -> i32
   %live_rows0 = index.cast %live_i32 : i32 to index
-  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 1024)] : index
+  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 2048)] : index
   %rows_safe0 = index.max %live_rows, %c1 : index
-  %rows_safe = index.assume %rows_safe0 [range(%rows_safe0, 1, 1024)] : index
+  %rows_safe = index.assume %rows_safe0 [range(%rows_safe0, 1, 2048)] : index
+  %rows_p15 = index.add %rows_safe, %c15 : index
+  %t_tiles = index.div %rows_p15, %c16 : index
   %k_chunks = index.div %k, %c256 : index
   %kc0 = kernel.workgroup.id<x> : index
   %kc = index.assume %kc0 [lt(%kc0, %k_chunks)] : index
@@ -125,7 +128,10 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512") @gpu_pack_
   %tok_live = index.cmp ult, %tok, %live_rows : index
   %tok_safe0 = scf.select %tok_live, %tok, %c0 : index
   %tok_safe = index.assume %tok_safe0 [lt(%tok_safe0, %rows_safe)] : index
-  %x_view = buffer.view %x[%origin] : buffer -> view<[%rows_safe]x[%k_chunks]x32x8xf16>
+  %t_tile0 = index.div %tok_safe, %c16 : index
+  %t_tile = index.assume %t_tile0 [lt(%t_tile0, %t_tiles)] : index
+  %t_in = index.rem %tok_safe, %c16 : index
+  %x_tiled = buffer.view %x[%origin] : buffer -> view<[%t_tiles]x[%k_chunks]x16x16x2x8xf16>
   %lds = buffer.alloca<workgroup> align(16) %lds_bytes : buffer
   %zeros8 = vector.splatf 0.0 : vector<8xf16>
   %k_step_base = index.mul %grp8, %c4 : index
@@ -133,8 +139,10 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512") @gpu_pack_
   %r0_off = index.madd %r0, %c9, %half_off : index
   %cs0 = index.constant 0 : index
   %ks0 = index.add %k_step_base, %cs0 : index
+  %kt_in0 = index.div %ks0, %c2 : index
+  %h8_0 = index.rem %ks0, %c2 : index
   %v0 = scf.if %tok_live -> (vector<8xf16>) {
-    %ld0 = vector.load %x_view[%tok_safe, %kc, %ks0, 0] : view<[%rows_safe]x[%k_chunks]x32x8xf16> -> vector<8xf16>
+    %ld0 = vector.load %x_tiled[%t_tile, %kc, %kt_in0, %t_in, %h8_0, 0] : view<[%t_tiles]x[%k_chunks]x16x16x2x8xf16> -> vector<8xf16>
     scf.yield %ld0 : vector<8xf16>
   } else {
     scf.yield %zeros8 : vector<8xf16>
@@ -144,8 +152,10 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512") @gpu_pack_
   func.call @bfp16_encode8_store(%v0, %lds, %bo0) : (vector<8xf16>, buffer, offset)
   %cs1 = index.constant 1 : index
   %ks1 = index.add %k_step_base, %cs1 : index
+  %kt_in1 = index.div %ks1, %c2 : index
+  %h8_1 = index.rem %ks1, %c2 : index
   %v1 = scf.if %tok_live -> (vector<8xf16>) {
-    %ld1 = vector.load %x_view[%tok_safe, %kc, %ks1, 0] : view<[%rows_safe]x[%k_chunks]x32x8xf16> -> vector<8xf16>
+    %ld1 = vector.load %x_tiled[%t_tile, %kc, %kt_in1, %t_in, %h8_1, 0] : view<[%t_tiles]x[%k_chunks]x16x16x2x8xf16> -> vector<8xf16>
     scf.yield %ld1 : vector<8xf16>
   } else {
     scf.yield %zeros8 : vector<8xf16>
@@ -155,8 +165,10 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512") @gpu_pack_
   func.call @bfp16_encode8_store(%v1, %lds, %bo1) : (vector<8xf16>, buffer, offset)
   %cs2 = index.constant 2 : index
   %ks2 = index.add %k_step_base, %cs2 : index
+  %kt_in2 = index.div %ks2, %c2 : index
+  %h8_2 = index.rem %ks2, %c2 : index
   %v2 = scf.if %tok_live -> (vector<8xf16>) {
-    %ld2 = vector.load %x_view[%tok_safe, %kc, %ks2, 0] : view<[%rows_safe]x[%k_chunks]x32x8xf16> -> vector<8xf16>
+    %ld2 = vector.load %x_tiled[%t_tile, %kc, %kt_in2, %t_in, %h8_2, 0] : view<[%t_tiles]x[%k_chunks]x16x16x2x8xf16> -> vector<8xf16>
     scf.yield %ld2 : vector<8xf16>
   } else {
     scf.yield %zeros8 : vector<8xf16>
@@ -166,8 +178,10 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512") @gpu_pack_
   func.call @bfp16_encode8_store(%v2, %lds, %bo2) : (vector<8xf16>, buffer, offset)
   %cs3 = index.constant 3 : index
   %ks3 = index.add %k_step_base, %cs3 : index
+  %kt_in3 = index.div %ks3, %c2 : index
+  %h8_3 = index.rem %ks3, %c2 : index
   %v3 = scf.if %tok_live -> (vector<8xf16>) {
-    %ld3 = vector.load %x_view[%tok_safe, %kc, %ks3, 0] : view<[%rows_safe]x[%k_chunks]x32x8xf16> -> vector<8xf16>
+    %ld3 = vector.load %x_tiled[%t_tile, %kc, %kt_in3, %t_in, %h8_3, 0] : view<[%t_tiles]x[%k_chunks]x16x16x2x8xf16> -> vector<8xf16>
     scf.yield %ld3 : vector<8xf16>
   } else {
     scf.yield %zeros8 : vector<8xf16>
@@ -208,6 +222,7 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512_hi") @gpu_pa
   %c4 = index.constant 4 : index
   %c8 = index.constant 8 : index
   %c9 = index.constant 9 : index
+  %c15 = index.constant 15 : index
   %c16 = index.constant 16 : index
   %c72 = index.constant 72 : index
   %c128 = index.constant 128 : index
@@ -219,11 +234,13 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512_hi") @gpu_pa
   %ctrl_view = buffer.view %control[%origin] : buffer -> view<1xi32>
   %live_i32 = view.load %ctrl_view[0] : view<1xi32> -> i32
   %live_rows0 = index.cast %live_i32 : i32 to index
-  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 1024)] : index
+  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 2048)] : index
   %has_hi = index.cmp ugt, %live_rows, %row_base : index
   scf.if %has_hi {
   %rows_safe0 = index.max %live_rows, %c1 : index
-  %rows_safe = index.assume %rows_safe0 [range(%rows_safe0, 1, 1024)] : index
+  %rows_safe = index.assume %rows_safe0 [range(%rows_safe0, 1, 2048)] : index
+  %rows_p15 = index.add %rows_safe, %c15 : index
+  %t_tiles = index.div %rows_p15, %c16 : index
   %k_chunks = index.div %k, %c256 : index
   %kc0 = kernel.workgroup.id<x> : index
   %kc = index.assume %kc0 [lt(%kc0, %k_chunks)] : index
@@ -247,7 +264,10 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512_hi") @gpu_pa
   %tok_live = index.cmp ult, %tok, %live_rows : index
   %tok_safe0 = scf.select %tok_live, %tok, %c0 : index
   %tok_safe = index.assume %tok_safe0 [lt(%tok_safe0, %rows_safe)] : index
-  %x_view = buffer.view %x[%origin] : buffer -> view<[%rows_safe]x[%k_chunks]x32x8xf16>
+  %t_tile0 = index.div %tok_safe, %c16 : index
+  %t_tile = index.assume %t_tile0 [lt(%t_tile0, %t_tiles)] : index
+  %t_in = index.rem %tok_safe, %c16 : index
+  %x_tiled = buffer.view %x[%origin] : buffer -> view<[%t_tiles]x[%k_chunks]x16x16x2x8xf16>
   %lds = buffer.alloca<workgroup> align(16) %lds_bytes : buffer
   %zeros8 = vector.splatf 0.0 : vector<8xf16>
   %k_step_base = index.mul %grp8, %c4 : index
@@ -255,8 +275,10 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512_hi") @gpu_pa
   %r0_off = index.madd %r0, %c9, %half_off : index
   %cs0 = index.constant 0 : index
   %ks0 = index.add %k_step_base, %cs0 : index
+  %kt_in0 = index.div %ks0, %c2 : index
+  %h8_0 = index.rem %ks0, %c2 : index
   %v0 = scf.if %tok_live -> (vector<8xf16>) {
-    %ld0 = vector.load %x_view[%tok_safe, %kc, %ks0, 0] : view<[%rows_safe]x[%k_chunks]x32x8xf16> -> vector<8xf16>
+    %ld0 = vector.load %x_tiled[%t_tile, %kc, %kt_in0, %t_in, %h8_0, 0] : view<[%t_tiles]x[%k_chunks]x16x16x2x8xf16> -> vector<8xf16>
     scf.yield %ld0 : vector<8xf16>
   } else {
     scf.yield %zeros8 : vector<8xf16>
@@ -266,8 +288,10 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512_hi") @gpu_pa
   func.call @bfp16_encode8_store(%v0, %lds, %bo0) : (vector<8xf16>, buffer, offset)
   %cs1 = index.constant 1 : index
   %ks1 = index.add %k_step_base, %cs1 : index
+  %kt_in1 = index.div %ks1, %c2 : index
+  %h8_1 = index.rem %ks1, %c2 : index
   %v1 = scf.if %tok_live -> (vector<8xf16>) {
-    %ld1 = vector.load %x_view[%tok_safe, %kc, %ks1, 0] : view<[%rows_safe]x[%k_chunks]x32x8xf16> -> vector<8xf16>
+    %ld1 = vector.load %x_tiled[%t_tile, %kc, %kt_in1, %t_in, %h8_1, 0] : view<[%t_tiles]x[%k_chunks]x16x16x2x8xf16> -> vector<8xf16>
     scf.yield %ld1 : vector<8xf16>
   } else {
     scf.yield %zeros8 : vector<8xf16>
@@ -277,8 +301,10 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512_hi") @gpu_pa
   func.call @bfp16_encode8_store(%v1, %lds, %bo1) : (vector<8xf16>, buffer, offset)
   %cs2 = index.constant 2 : index
   %ks2 = index.add %k_step_base, %cs2 : index
+  %kt_in2 = index.div %ks2, %c2 : index
+  %h8_2 = index.rem %ks2, %c2 : index
   %v2 = scf.if %tok_live -> (vector<8xf16>) {
-    %ld2 = vector.load %x_view[%tok_safe, %kc, %ks2, 0] : view<[%rows_safe]x[%k_chunks]x32x8xf16> -> vector<8xf16>
+    %ld2 = vector.load %x_tiled[%t_tile, %kc, %kt_in2, %t_in, %h8_2, 0] : view<[%t_tiles]x[%k_chunks]x16x16x2x8xf16> -> vector<8xf16>
     scf.yield %ld2 : vector<8xf16>
   } else {
     scf.yield %zeros8 : vector<8xf16>
@@ -288,8 +314,10 @@ kernel.def target(@npu_carrier_wave32) export("gpu_pack_a_bfp16_512_hi") @gpu_pa
   func.call @bfp16_encode8_store(%v2, %lds, %bo2) : (vector<8xf16>, buffer, offset)
   %cs3 = index.constant 3 : index
   %ks3 = index.add %k_step_base, %cs3 : index
+  %kt_in3 = index.div %ks3, %c2 : index
+  %h8_3 = index.rem %ks3, %c2 : index
   %v3 = scf.if %tok_live -> (vector<8xf16>) {
-    %ld3 = vector.load %x_view[%tok_safe, %kc, %ks3, 0] : view<[%rows_safe]x[%k_chunks]x32x8xf16> -> vector<8xf16>
+    %ld3 = vector.load %x_tiled[%t_tile, %kc, %kt_in3, %t_in, %h8_3, 0] : view<[%t_tiles]x[%k_chunks]x16x16x2x8xf16> -> vector<8xf16>
     scf.yield %ld3 : vector<8xf16>
   } else {
     scf.yield %zeros8 : vector<8xf16>

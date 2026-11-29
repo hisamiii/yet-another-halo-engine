@@ -530,18 +530,22 @@ kernel.def export("qwen38_gdn_capture_transition_depth4") @qwen38_gdn_capture_tr
 // rounds the F32 result once at its producer so all downstream WMMA tiles
 // consume the same operands without repeatedly loading and truncating F32.
 template.def<@qwen38.gdn_norm_gate_prefill.body> device @qwen38_gdn_norm_gate_prefill_body(%output_is_f16: i1, %head0: index, %token0: index, %lane0: index, %token_count: index, %rms_epsilon: f32, %raw_output: buffer, %norm_weight: buffer, %z: buffer, %output: buffer) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 1024)] : index
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %head = index.assume %head0 [range(%head0, 0, 47)] : index
   %token = index.assume %token0 [lt(%token0, %bounded_token_count)] : index
   %lane = index.assume %lane0 [range(%lane0, 0, 127)] : index
+  %c15 = index.constant 15 : index
+  %c16 = index.constant 16 : index
   %c128 = index.constant 128 : index
   %c128_f32 = scalar.constant 128.0 : f32
   %c0_offset = index.constant 0 : offset
+  %rows_p15 = index.add %bounded_token_count, %c15 : index
+  %t_tiles = index.div %rows_p15, %c16 : index
   %raw_view = buffer.view %raw_output[%c0_offset] : buffer -> view<[%bounded_token_count]x6144xf32>
   %weight_view = buffer.view %norm_weight[%c0_offset] : buffer -> view<128xf32>
   %z_view = buffer.view %z[%c0_offset] : buffer -> view<[%bounded_token_count]x6144xf32>
   %output_f32_view = buffer.view %output[%c0_offset] : buffer -> view<[%bounded_token_count]x6144xf32>
-  %output_f16_view = buffer.view %output[%c0_offset] : buffer -> view<[%bounded_token_count]x6144xf16>
+  %output_f16_tiled = buffer.view %output[%c0_offset] : buffer -> view<[%t_tiles]x384x16x16xf16>
   %head_base = index.mul %head, %c128 : index
   %channel = index.add %head_base, %lane : index
   %value = view.load %raw_view[%token, %channel] : view<[%bounded_token_count]x6144xf32> -> f32
@@ -558,7 +562,13 @@ template.def<@qwen38.gdn_norm_gate_prefill.body> device @qwen38_gdn_norm_gate_pr
   %result = scalar.mulf<nnan|ninf|nsz> %normalized, %gate : f32
   scf.if %output_is_f16 {
     %result_f16 = scalar.fptrunc %result : f32 to f16
-    view.store %result_f16, %output_f16_view[%token, %channel] : f16, view<[%bounded_token_count]x6144xf16>
+    %t_tile0 = index.div %token, %c16 : index
+    %t_tile = index.assume %t_tile0 [lt(%t_tile0, %t_tiles)] : index
+    %t_in = index.rem %token, %c16 : index
+    %k_tile0 = index.div %channel, %c16 : index
+    %k_tile = index.assume %k_tile0 [range(%k_tile0, 0, 383)] : index
+    %k_in = index.rem %channel, %c16 : index
+    view.store %result_f16, %output_f16_tiled[%t_tile, %k_tile, %t_in, %k_in] : f16, view<[%t_tiles]x384x16x16xf16>
   } else {
     view.store %result, %output_f32_view[%token, %channel] : f32, view<[%bounded_token_count]x6144xf32>
   }

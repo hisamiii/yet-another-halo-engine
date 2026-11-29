@@ -249,11 +249,29 @@ kernel.def target(@t) @test_kernel() {{
     return True, f"max_abs={max_abs:.3e} max_rel={max_rel:.3e}"
 
 
+def to_atiled_f16(x_f16: np.ndarray) -> np.ndarray:
+    """Pack [M, K] float16 into fragment-major [ceil(M/16), ceil(K/16), 16, 16] float16."""
+    m, k = x_f16.shape
+    mp = ((m + 15) // 16) * 16
+    kp = ((k + 15) // 16) * 16
+    pad = np.zeros((mp, kp), dtype=np.float16)
+    pad[:m, :k] = x_f16
+    return pad.reshape(mp // 16, 16, kp // 16, 16).transpose(0, 2, 1, 3).copy()
+
+
+def from_atiled_f16(x_tiled: np.ndarray, m: int, k: int) -> np.ndarray:
+    """Unpack fragment-major [ceil(M/16), ceil(K/16), 16, 16] float16 to [M, K]."""
+    mp = ((m + 15) // 16) * 16
+    kp = ((k + 15) // 16) * 16
+    arr = x_tiled.reshape(mp // 16, kp // 16, 16, 16).transpose(0, 2, 1, 3).reshape(mp, kp)
+    return arr[:m, :k].copy()
+
+
 def check_wmma(common_src: str, fmt_id: int, name: str, gtype, bbytes: int, d_offs, residual: bool, loom_run, device, sanitizer, input_f16: bool = True) -> tuple[bool, str]:
     M, K, N = 135, 512, 135
     rng = np.random.default_rng(4000 + fmt_id + (100 if residual else 0))
     x = rng.normal(0.0, 0.5, size=(M, K)).astype(np.float32)
-    x_raw = x.astype(np.float16) if input_f16 else x
+    x_raw = to_atiled_f16(x.astype(np.float16)) if input_f16 else x
     w_bytes, w_deq = make_weight_matrix(N, K, gtype, bbytes, d_offs, seed=5000 + fmt_id)
     x_h = x.astype(np.float16).astype(np.float64)
     w_h = w_deq.astype(np.float16).astype(np.float64)
@@ -312,7 +330,7 @@ def check_af512(common_src: str, fmt_id: int, name: str, gtype, bbytes: int, d_o
     M, K, N = 530, 512, 135
     rng = np.random.default_rng(6000 + fmt_id + (100 if residual else 0) + (200 if not input_f16 else 0))
     x = rng.normal(0.0, 0.5, size=(M, K)).astype(np.float32)
-    x_raw = x.astype(np.float16) if input_f16 else x
+    x_raw = to_atiled_f16(x.astype(np.float16)) if input_f16 else x
     w_bytes, w_deq = make_weight_matrix(N, K, gtype, bbytes, d_offs, seed=7000 + fmt_id)
     x_h = x.astype(np.float16).astype(np.float64)
     w_h = w_deq.astype(np.float16).astype(np.float64)
@@ -373,16 +391,19 @@ def check_swiglu_af512(common_src: str, g_spec, u_spec, loom_run, device, saniti
     M, K, N = 530, 512, 71
     rng = np.random.default_rng(8000 + gfid * 16 + ufid)
     x = rng.normal(0.0, 0.015, size=(M, K)).astype(np.float32)
-    x_raw = x.astype(np.float16)
+    x_f16 = x.astype(np.float16)
+    x_raw = to_atiled_f16(x_f16)
     wg_bytes, wg_deq = make_weight_matrix(N, K, gtype, gbb, goffs, seed=8100 + gfid)
     wu_bytes, wu_deq = make_weight_matrix(N, K, utype, ubb, uoffs, seed=8200 + ufid)
-    x_h = x_raw.astype(np.float64)
+    x_h = x_f16.astype(np.float64)
     g_ref = x_h @ wg_deq.astype(np.float16).astype(np.float64).T
     u_ref = x_h @ wu_deq.astype(np.float16).astype(np.float64).T
     silu_g = g_ref / (1.0 + np.exp(-np.clip(g_ref, -60.0, 60.0)))
     expected = (silu_g * u_ref).astype(np.float16).astype(np.float64).reshape(-1)
     gx = ((M + 511) // 512) * ((N + 63) // 64)
-    out_i32 = (M * N + 1) // 2
+    mp = ((M + 15) // 16) * 16
+    np_pad = ((N + 15) // 16) * 16
+    out_i32 = (mp * np_pad) // 2
     harness = f"""
 amdgpu.target<gfx11-generic> @t {{subgroup_size = 32}}
 global.rodata.def @g_x = align(64) bytes("{x_raw.tobytes().hex()}")
@@ -410,7 +431,7 @@ kernel.def target(@t) @test_kernel() {{
 }}
 """
     raw_f32 = run_loom(common_src + "\n" + harness, out_i32, loom_run, device, sanitizer, init_buf=f"--kernel-input-buffer={out_i32}xi32=0")
-    actual = raw_f32.view(np.float16)[: M * N].astype(np.float64)
+    actual = from_atiled_f16(raw_f32.view(np.float16), M, N).astype(np.float64).reshape(-1)
     if not np.all(np.isfinite(actual)):
         return False, "NaN/Inf in SwiGLU AF512 output"
     diff = np.abs(actual - expected)

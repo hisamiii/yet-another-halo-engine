@@ -238,8 +238,12 @@ def verify_format(
     fdir = work / fmt_name
     fdir.mkdir(parents=True, exist_ok=True)
     ctrl_arr = np.array([live_rows], dtype=np.int32)
+    mp_x = ((live_rows + 15) // 16) * 16
+    x_pad = np.zeros((mp_x, K), dtype=np.float16)
+    x_pad[:live_rows, :] = X_f16
+    x_tiled = x_pad.reshape(mp_x // 16, 16, K // 16, 16).transpose(0, 2, 1, 3).copy()
     np.save(fdir / "ctrl.npy", ctrl_arr)
-    np.save(fdir / "x_f16.npy", X_f16.view(np.uint16).reshape(-1).view(np.int32))
+    np.save(fdir / "x_f16.npy", x_tiled.view(np.uint16).reshape(-1).view(np.int32))
     np.save(fdir / "wg_raw.npy", wg_raw.view(np.int32))
     np.save(fdir / "wu_raw.npy", wu_raw.view(np.int32))
     np.save(fdir / "wd_raw.npy", wd_raw.view(np.int32))
@@ -259,7 +263,7 @@ def verify_format(
         + f"""
 check.case public @pack_{fmt_name} {{
   %ctrl = check.file.read.npy path("{fdir / 'ctrl.npy'}") : tensor<1xi32>
-  %x = check.file.read.npy path("{fdir / 'x_f16.npy'}") : tensor<{X_f16.size // 2}xi32>
+  %x = check.file.read.npy path("{fdir / 'x_f16.npy'}") : tensor<{x_tiled.size // 2}xi32>
   %wg = check.file.read.npy path("{fdir / 'wg_raw.npy'}") : tensor<{wg_raw.size // 4}xi32>
   %wu = check.file.read.npy path("{fdir / 'wu_raw.npy'}") : tensor<{wu_raw.size // 4}xi32>
   %wd = check.file.read.npy path("{fdir / 'wd_raw.npy'}") : tensor<{wd_raw.size // 4}xi32>
@@ -274,7 +278,7 @@ check.case public @pack_{fmt_name} {{
   %cKStart = check.literal value({k_start}) : index
   %c0 = check.literal value(0) : index
   %c1 = check.literal value(1) : index
-  kernel.launch @gpu_pack_a_bfp16_512[%cK](%ctrl, %cK, %x, %a_out) : [index](tensor<1xi32>, index, tensor<{X_f16.size // 2}xi32>, tensor<{a_i32}xi32>)
+  kernel.launch @gpu_pack_a_bfp16_512[%cK](%ctrl, %cK, %x, %a_out) : [index](tensor<1xi32>, index, tensor<{x_tiled.size // 2}xi32>, tensor<{a_i32}xi32>)
   kernel.launch @gpu_pack_w_gu_half_{fmt_name}[%cK, %cI](%cK, %cI, %cRowStart, %c0, %wg, %wgu_out) : [index, index](index, index, index, index, tensor<{wg_raw.size // 4}xi32>, tensor<{wgu_i32}xi32>)
   kernel.launch @gpu_pack_w_gu_half_{fmt_name}[%cK, %cI](%cK, %cI, %cRowStart, %c1, %wu, %wgu_out) : [index, index](index, index, index, index, tensor<{wu_raw.size // 4}xi32>, tensor<{wgu_i32}xi32>)
   kernel.launch @gpu_pack_w_down_{fmt_name}[%cI, %cN](%cKTotal, %cKStart, %cI, %cN, %wd, %wdn_out) : [index, index](index, index, index, index, tensor<{wd_raw.size // 4}xi32>, tensor<{wdn_i32}xi32>)
@@ -349,7 +353,10 @@ check.case public @unpack_{fmt_name} {{
     X_p1_f16 = (rng.standard_normal((live_rows, K_p1)) * 0.4).astype(np.float16)
     wp1_raw, wp1_f32 = make_weight_matrix(row_start_p1 + N_out, K_p1, gguf_type, block_bytes, d_offsets, seed + 4)
     ref_p1 = X_p1_f16.astype(np.float64) @ wp1_f32[row_start_p1 : row_start_p1 + N_out, :].astype(np.float64).T
-    np.save(fdir / "x_p1.npy", X_p1_f16.view(np.uint16).reshape(-1).view(np.int32))
+    xp1_pad = np.zeros((mp_x, K_p1), dtype=np.float16)
+    xp1_pad[:live_rows, :] = X_p1_f16
+    xp1_tiled = xp1_pad.reshape(mp_x // 16, 16, K_p1 // 16, 16).transpose(0, 2, 1, 3).copy()
+    np.save(fdir / "x_p1.npy", xp1_tiled.view(np.uint16).reshape(-1).view(np.int32))
     np.save(fdir / "wp1_raw.npy", wp1_raw.view(np.int32))
     a_p1_i32 = (M * K_p1 * 9 // 8) // 4
     wp1_i32 = (N_out * K_p1 * 9 // 8) // 4
@@ -361,14 +368,14 @@ check.case public @unpack_{fmt_name} {{
         + f"""
 check.case public @pack_p1_{fmt_name} {{
   %ctrl = check.file.read.npy path("{fdir / 'ctrl.npy'}") : tensor<1xi32>
-  %x = check.file.read.npy path("{fdir / 'x_p1.npy'}") : tensor<{X_p1_f16.size // 2}xi32>
+  %x = check.file.read.npy path("{fdir / 'x_p1.npy'}") : tensor<{xp1_tiled.size // 2}xi32>
   %w = check.file.read.npy path("{fdir / 'wp1_raw.npy'}") : tensor<{wp1_raw.size // 4}xi32>
   %a = check.generate.fill value(0) : tensor<{a_p1_i32}xi32>
   %wo = check.generate.fill value(0) : tensor<{wp1_i32}xi32>
   %cK = check.literal value({K_p1}) : index
   %cN = check.literal value({N_out}) : index
   %cRS = check.literal value({row_start_p1}) : index
-  kernel.launch @gpu_pack_a_bfp16_512[%cK](%ctrl, %cK, %x, %a) : [index](tensor<1xi32>, index, tensor<{X_p1_f16.size // 2}xi32>, tensor<{a_p1_i32}xi32>)
+  kernel.launch @gpu_pack_a_bfp16_512[%cK](%ctrl, %cK, %x, %a) : [index](tensor<1xi32>, index, tensor<{xp1_tiled.size // 2}xi32>, tensor<{a_p1_i32}xi32>)
   kernel.launch @gpu_pack_w_p1_{fmt_name}[%cK, %cN](%cK, %cN, %cRS, %w, %wo) : [index, index](index, index, index, tensor<{wp1_raw.size // 4}xi32>, tensor<{wp1_i32}xi32>)
   check.file.write.npy value(%a) path("a_p1.npy") mode(always) : tensor<{a_p1_i32}xi32>
   check.file.write.npy value(%wo) path("w_p1.npy") mode(always) : tensor<{wp1_i32}xi32>

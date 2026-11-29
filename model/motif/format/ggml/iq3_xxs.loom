@@ -12,6 +12,7 @@ global.rodata.def @ggml_iq3_xxs_grid = align(64) bytes("040404041404040424040404
 func.decl @ggml_iq_apply_signs16(%vals: vector<16xi8>, %s0_i32: i32, %s1_i32: i32) -> (vector<16xi8>)
 
 func.decl @ggml_iq_ksigns(%s7_in: i32) -> (i32)
+func.decl @ggml_iq_store_pair8_f16s(%gw0: i32, %gw1: i32, %s8: i32, %dsc24: f32, %wv: view<128x136xf16>, %row: index, %col: index)
 
 func.def public inline @ggml_iq3_xxs_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32) {
   %c_block_bytes = index.constant 98 : offset
@@ -181,4 +182,118 @@ func.def public inline @ggml_iq3_xxs_load_group32(%weight: buffer, %row_byte_bas
   %s3 = func.call @ggml_iq_ksigns(%s3_7) : (i32) -> (i32)
   %codes1 = func.call @ggml_iq_apply_signs16(%mags1, %s2, %s3) : (vector<16xi8>, i32, i32) -> (vector<16xi8>)
   func.return %codes0, %codes1, %scale : vector<16xi8>, vector<16xi8>, f32
+}
+
+// Single-pass F16S LDS storer for IQ3_XXS (1 header load, direct 8xf16 LDS stores, 0 spills).
+func.def public inline @ggml_iq3_xxs_store_group32_f16s(%weight: buffer, %row_byte_base: offset, %block: index, %group_arg: index, %wv: view<128x136xf16>, %w_row: index, %w_col0: index) {
+  %c_block_bytes = index.constant 98 : offset
+  %c_qs_base = index.constant 2 : offset
+  %c_ss_base = index.constant 66 : offset
+  %c_zero_off = index.constant 0 : offset
+  %c_eight_bytes = index.constant 8 : offset
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c24 = index.constant 24 : index
+  %c7_i32 = scalar.constant 7 : i32
+  %c8_i32 = scalar.constant 8 : i32
+  %c14_i32 = scalar.constant 14 : i32
+  %c16_i32 = scalar.constant 16 : i32
+  %c21_i32 = scalar.constant 21 : i32
+  %c24_i32 = scalar.constant 24 : i32
+  %c28_i32 = scalar.constant 28 : i32
+  %c255_i32 = scalar.constant 255 : i32
+  %c_half_f = scalar.constant 0.5 : f32
+  %f16p24 = scalar.constant 16777216.0 : f32
+
+  %g = index.assume %group_arg [range(%group_arg, 0, 7)] : index
+  %block_delta = index.scale %block, %c_block_bytes : index, offset -> offset
+  %block_origin = index.add %row_byte_base, %block_delta : offset
+
+  %d_view = buffer.view %weight[%block_origin] : buffer -> view<1xf16>
+  %d_f16 = view.load %d_view[0] : view<1xf16> -> f16
+  %d = scalar.extf %d_f16 : f16 to f32
+
+  %ss_origin = index.add %block_origin, %c_ss_base : offset
+  %ss_view = buffer.view %weight[%ss_origin] : buffer -> view<8xi32, align(2)>
+  %a = view.load %ss_view[%g] : view<8xi32, align(2)> -> i32
+
+  %sc4 = scalar.shrui %a, %c28_i32 : i32
+  %sc4_f = scalar.uitofp %sc4 : i32 to f32
+  %sc_plus = scalar.addf %sc4_f, %c_half_f : f32
+  %d_sc = scalar.mulf %d, %sc_plus : f32
+  %dsc = scalar.mulf %d_sc, %c_half_f : f32
+  %dsc24 = scalar.mulf %dsc, %f16p24 : f32
+
+  %qs_delta = index.scale %g, %c_eight_bytes : index, offset -> offset
+  %qs_off0 = index.add %block_origin, %c_qs_base : offset
+  %qs_origin = index.add %qs_off0, %qs_delta : offset
+  %qs_view = buffer.view %weight[%qs_origin] : buffer -> view<8xi8>
+  %qs8 = vector.load %qs_view[0] : view<8xi8> -> vector<8xi8>
+  %qsw = vector.bitcast %qs8 : vector<8xi8> to vector<2xi32>
+  %qsw0 = vector.extract %qsw[0] : vector<2xi32> -> i32
+  %qsw1 = vector.extract %qsw[1] : vector<2xi32> -> i32
+
+  %grid_buf = global.load @ggml_iq3_xxs_grid : buffer
+  %grid_view = buffer.view %grid_buf[%c_zero_off] : buffer -> view<256xi32>
+
+  // Pair 0 (elements 0..7)
+  %q0 = scalar.andi %qsw0, %c255_i32 : i32
+  %ix0 = index.cast %q0 : i32 to index
+  %id0 = index.assume %ix0 [range(%ix0, 0, 255)] : index
+  %gw0 = view.load %grid_view[%id0] : view<256xi32> -> i32
+  %q1s = scalar.shrui %qsw0, %c8_i32 : i32
+  %q1 = scalar.andi %q1s, %c255_i32 : i32
+  %ix1 = index.cast %q1 : i32 to index
+  %id1 = index.assume %ix1 [range(%ix1, 0, 255)] : index
+  %gw1 = view.load %grid_view[%id1] : view<256xi32> -> i32
+  %s0 = func.call @ggml_iq_ksigns(%a) : (i32) -> (i32)
+  func.call @ggml_iq_store_pair8_f16s(%gw0, %gw1, %s0, %dsc24, %wv, %w_row, %w_col0) : (i32, i32, i32, f32, view<128x136xf16>, index, index)
+
+  // Pair 1 (elements 8..15)
+  %q2s = scalar.shrui %qsw0, %c16_i32 : i32
+  %q2 = scalar.andi %q2s, %c255_i32 : i32
+  %ix2 = index.cast %q2 : i32 to index
+  %id2 = index.assume %ix2 [range(%ix2, 0, 255)] : index
+  %gw2 = view.load %grid_view[%id2] : view<256xi32> -> i32
+  %q3s = scalar.shrui %qsw0, %c24_i32 : i32
+  %q3 = scalar.andi %q3s, %c255_i32 : i32
+  %ix3 = index.cast %q3 : i32 to index
+  %id3 = index.assume %ix3 [range(%ix3, 0, 255)] : index
+  %gw3 = view.load %grid_view[%id3] : view<256xi32> -> i32
+  %s1_7 = scalar.shrui %a, %c7_i32 : i32
+  %s1 = func.call @ggml_iq_ksigns(%s1_7) : (i32) -> (i32)
+  %col1 = index.add %w_col0, %c8 : index
+  func.call @ggml_iq_store_pair8_f16s(%gw2, %gw3, %s1, %dsc24, %wv, %w_row, %col1) : (i32, i32, i32, f32, view<128x136xf16>, index, index)
+
+  // Pair 2 (elements 16..23)
+  %q4 = scalar.andi %qsw1, %c255_i32 : i32
+  %ix4 = index.cast %q4 : i32 to index
+  %id4 = index.assume %ix4 [range(%ix4, 0, 255)] : index
+  %gw4 = view.load %grid_view[%id4] : view<256xi32> -> i32
+  %q5s = scalar.shrui %qsw1, %c8_i32 : i32
+  %q5 = scalar.andi %q5s, %c255_i32 : i32
+  %ix5 = index.cast %q5 : i32 to index
+  %id5 = index.assume %ix5 [range(%ix5, 0, 255)] : index
+  %gw5 = view.load %grid_view[%id5] : view<256xi32> -> i32
+  %s2_7 = scalar.shrui %a, %c14_i32 : i32
+  %s2 = func.call @ggml_iq_ksigns(%s2_7) : (i32) -> (i32)
+  %col2 = index.add %w_col0, %c16 : index
+  func.call @ggml_iq_store_pair8_f16s(%gw4, %gw5, %s2, %dsc24, %wv, %w_row, %col2) : (i32, i32, i32, f32, view<128x136xf16>, index, index)
+
+  // Pair 3 (elements 24..31)
+  %q6s = scalar.shrui %qsw1, %c16_i32 : i32
+  %q6 = scalar.andi %q6s, %c255_i32 : i32
+  %ix6 = index.cast %q6 : i32 to index
+  %id6 = index.assume %ix6 [range(%ix6, 0, 255)] : index
+  %gw6 = view.load %grid_view[%id6] : view<256xi32> -> i32
+  %q7s = scalar.shrui %qsw1, %c24_i32 : i32
+  %q7 = scalar.andi %q7s, %c255_i32 : i32
+  %ix7 = index.cast %q7 : i32 to index
+  %id7 = index.assume %ix7 [range(%ix7, 0, 255)] : index
+  %gw7 = view.load %grid_view[%id7] : view<256xi32> -> i32
+  %s3_7 = scalar.shrui %a, %c21_i32 : i32
+  %s3 = func.call @ggml_iq_ksigns(%s3_7) : (i32) -> (i32)
+  %col3 = index.add %w_col0, %c24 : index
+  func.call @ggml_iq_store_pair8_f16s(%gw6, %gw7, %s3, %dsc24, %wv, %w_row, %col3) : (i32, i32, i32, f32, view<128x136xf16>, index, index)
+  func.return
 }

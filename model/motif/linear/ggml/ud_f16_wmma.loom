@@ -12,12 +12,16 @@
 func.decl @ggml_q3_k_load_group32(%weight: buffer, %row_byte_base: offset, %block: index, %group: index) -> (vector<16xi8>, vector<16xi8>, f32, f32)
 func.decl @ggml_iq3_s_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
 func.decl @ggml_iq3_s_load_group32(%weight: buffer, %row_byte_base: offset, %block: index, %group: index) -> (vector<16xi8>, vector<16xi8>, f32)
+func.decl @ggml_iq3_s_store_group32_f16s(%weight: buffer, %row_byte_base: offset, %block: index, %group: index, %wv: view<128x136xf16>, %w_row: index, %w_col0: index)
 func.decl @ggml_iq3_xxs_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
 func.decl @ggml_iq3_xxs_load_group32(%weight: buffer, %row_byte_base: offset, %block: index, %group: index) -> (vector<16xi8>, vector<16xi8>, f32)
+func.decl @ggml_iq3_xxs_store_group32_f16s(%weight: buffer, %row_byte_base: offset, %block: index, %group: index, %wv: view<128x136xf16>, %w_row: index, %w_col0: index)
 func.decl @ggml_iq2_s_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
 func.decl @ggml_iq2_s_load_group32(%weight: buffer, %row_byte_base: offset, %block: index, %group: index) -> (vector<16xi8>, vector<16xi8>, f32, f32)
+func.decl @ggml_iq2_s_store_group32_f16s(%weight: buffer, %row_byte_base: offset, %block: index, %group: index, %wv: view<128x136xf16>, %w_row: index, %w_col0: index)
 func.decl @ggml_iq2_xs_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
 func.decl @ggml_iq2_xs_load_group32(%weight: buffer, %row_byte_base: offset, %block: index, %group: index) -> (vector<16xi8>, vector<16xi8>, f32, f32)
+func.decl @ggml_iq2_xs_store_group32_f16s(%weight: buffer, %row_byte_base: offset, %block: index, %group: index, %wv: view<128x136xf16>, %w_row: index, %w_col0: index)
 func.decl @ggml_q2_k_load_group32(%weight: buffer, %row_byte_base: offset, %block: index, %group: index) -> (vector<16xi8>, vector<16xi8>, f32, f32, f32, f32)
 func.decl @ggml_q6_k_load_group32(%weight: buffer, %row_origin: offset, %block: index, %group_value: index) -> (vector<32xi8>, vector<2xi8>, f32)
 func.decl @ggml_q4_k_scaled_metadata(%header: vector<4xi32>, %group: index) -> (f32, f32)
@@ -416,7 +420,7 @@ template.decl @ggml.ud.f16_wmma.body_kstride(%fmt: index, %block_bytes: offset, 
 
 template.def<@ggml.ud.f16_wmma.body_kstride> device requires [#target.subgroup.size<32>] @ggml_ud_f16_wmma_body_kstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows_arg: index, %k_arg: index, %w_k_arg: index, %n_arg: index, %x_arg: buffer, %w_arg: buffer, %y_arg: buffer) {
   %x, %w, %y = buffer.assume.noalias %x_arg, %w_arg, %y_arg : buffer, buffer, buffer
-  %rows = index.assume %live_rows_arg [range(%live_rows_arg, 1, 1024)] : index
+  %rows = index.assume %live_rows_arg [range(%live_rows_arg, 1, 2048)] : index
   %k = index.assume %k_arg [range(%k_arg, 256, 32768), multiple_of(%k_arg, 256)] : index
   %w_k = index.assume %w_k_arg [range(%w_k_arg, 256, 32768), multiple_of(%w_k_arg, 256)] : index
   %n = index.assume %n_arg [range(%n_arg, 1, 32768)] : index
@@ -427,6 +431,7 @@ template.def<@ggml.ud.f16_wmma.body_kstride> device requires [#target.subgroup.s
   %c2 = index.constant 2 : index
   %c4 = index.constant 4 : index
   %c8 = index.constant 8 : index
+  %c15 = index.constant 15 : index
   %c16 = index.constant 16 : index
   %c32 = index.constant 32 : index
   %c64 = index.constant 64 : index
@@ -496,7 +501,14 @@ template.def<@ggml.ud.f16_wmma.body_kstride> device requires [#target.subgroup.s
     %producer_token1 = scf.select %token_active, %producer_token0, %c0 : index
     %producer_token = index.assume %producer_token1 [lt(%producer_token1, %rows)] : index
 
-    %x_f16_view = buffer.view %x[%origin] : buffer -> view<[%rows]x[%k]xf16>
+    %rows_p15 = index.add %rows, %c15 : index
+    %t_tiles = index.div %rows_p15, %c16 : index
+    %k_tiles = index.div %k, %c16 : index
+    %pt_tile0 = index.div %producer_token, %c16 : index
+    %pt_tile = index.assume %pt_tile0 [lt(%pt_tile0, %t_tiles)] : index
+    %pt_in = index.rem %producer_token, %c16 : index
+
+    %x_f16_tiled = buffer.view %x[%origin] : buffer -> view<[%t_tiles]x[%k_tiles]x16x16xf16>
     %x_f32_view = buffer.view %x[%origin] : buffer -> view<[%rows]x[%k]xf32>
     %y_view = buffer.view %y[%origin] : buffer -> view<[%rows]x[%n]xf32>
 
@@ -511,11 +523,15 @@ template.def<@ggml.ud.f16_wmma.body_kstride> device requires [#target.subgroup.s
       %grp = index.assume %grp0 [range(%grp0, 0, 7)] : index
       %in_col0 = index.madd %quarter, %c64, %input_off0 : index
       %in_col1 = index.madd %quarter, %c64, %input_off1 : index
+      %kt0_r = index.madd %quarter, %c4, %part0 : index
+      %kt1_r = index.madd %quarter, %c4, %part1 : index
+      %kt0 = index.assume %kt0_r [lt(%kt0_r, %k_tiles)] : index
+      %kt1 = index.assume %kt1_r [lt(%kt1_r, %k_tiles)] : index
 
       %wh0, %wh1 = template.apply<@ggml.ud.load_group32_f16>(%fmt, %w, %w_row_origin, %block, %grp) : (index, buffer, offset, index, index) -> (vector<16xf16>, vector<16xf16>)
       %xh0, %xh1 = scf.if %input_is_f16 -> (vector<16xf16>, vector<16xf16>) {
-        %a0 = vector.load %x_f16_view[%producer_token, %in_col0] : view<[%rows]x[%k]xf16> -> vector<16xf16>
-        %a1 = vector.load %x_f16_view[%producer_token, %in_col1] : view<[%rows]x[%k]xf16> -> vector<16xf16>
+        %a0 = vector.load %x_f16_tiled[%pt_tile, %kt0, %pt_in, 0] : view<[%t_tiles]x[%k_tiles]x16x16xf16> -> vector<16xf16>
+        %a1 = vector.load %x_f16_tiled[%pt_tile, %kt1, %pt_in, 0] : view<[%t_tiles]x[%k_tiles]x16x16xf16> -> vector<16xf16>
         scf.yield %a0, %a1 : vector<16xf16>, vector<16xf16>
       } else {
         %f0 = vector.load %x_f32_view[%producer_token, %in_col0] : view<[%rows]x[%k]xf32> -> vector<16xf32>
@@ -602,62 +618,22 @@ func.def inline @ud_store_i8x16_scaled_lds(%codes: vector<16xi8>, %scale_f32: f3
 }
 
 template.def<@ggml.ud.store_group32_f16_lds> device @ggml_ud_store_g32_iq3_s(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %group: index, %wv: view<128x136xf16>, %w_row: index, %w_col0: index, %w_col1: index) where [eq(%fmt, 2)] {
-  %c0 = index.constant 0 : index
-  %c1 = index.constant 1 : index
-  %c2 = index.constant 2 : index
-  %c16 = index.constant 16 : index
-  %chk_base = index.mul %group, %c2 : index
-  scf.for %sub = [%c0 to %c2 step %c1] {
-    %chk = index.add %chk_base, %sub : index
-    %col = index.madd %sub, %c16, %w_col0 : index
-    %codes, %sc = func.call @ggml_iq3_s_load_chunk16(%weight, %row_byte_base, %block, %chk) : (buffer, offset, index, index) -> (vector<16xi8>, f32)
-    func.call @ud_store_i8x16_scaled_lds(%codes, %sc, %wv, %w_row, %col) : (vector<16xi8>, f32, view<128x136xf16>, index, index)
-  }
+  func.call @ggml_iq3_s_store_group32_f16s(%weight, %row_byte_base, %block, %group, %wv, %w_row, %w_col0) : (buffer, offset, index, index, view<128x136xf16>, index, index)
   template.return
 }
 
 template.def<@ggml.ud.store_group32_f16_lds> device @ggml_ud_store_g32_iq3_xxs(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %group: index, %wv: view<128x136xf16>, %w_row: index, %w_col0: index, %w_col1: index) where [eq(%fmt, 3)] {
-  %c0 = index.constant 0 : index
-  %c1 = index.constant 1 : index
-  %c2 = index.constant 2 : index
-  %c16 = index.constant 16 : index
-  %chk_base = index.mul %group, %c2 : index
-  scf.for %sub = [%c0 to %c2 step %c1] {
-    %chk = index.add %chk_base, %sub : index
-    %col = index.madd %sub, %c16, %w_col0 : index
-    %codes, %sc = func.call @ggml_iq3_xxs_load_chunk16(%weight, %row_byte_base, %block, %chk) : (buffer, offset, index, index) -> (vector<16xi8>, f32)
-    func.call @ud_store_i8x16_scaled_lds(%codes, %sc, %wv, %w_row, %col) : (vector<16xi8>, f32, view<128x136xf16>, index, index)
-  }
+  func.call @ggml_iq3_xxs_store_group32_f16s(%weight, %row_byte_base, %block, %group, %wv, %w_row, %w_col0) : (buffer, offset, index, index, view<128x136xf16>, index, index)
   template.return
 }
 
 template.def<@ggml.ud.store_group32_f16_lds> device @ggml_ud_store_g32_iq2_s(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %group: index, %wv: view<128x136xf16>, %w_row: index, %w_col0: index, %w_col1: index) where [eq(%fmt, 4)] {
-  %c0 = index.constant 0 : index
-  %c1 = index.constant 1 : index
-  %c2 = index.constant 2 : index
-  %c16 = index.constant 16 : index
-  %chk_base = index.mul %group, %c2 : index
-  scf.for %sub = [%c0 to %c2 step %c1] {
-    %chk = index.add %chk_base, %sub : index
-    %col = index.madd %sub, %c16, %w_col0 : index
-    %codes, %sc = func.call @ggml_iq2_s_load_chunk16(%weight, %row_byte_base, %block, %chk) : (buffer, offset, index, index) -> (vector<16xi8>, f32)
-    func.call @ud_store_i8x16_scaled_lds(%codes, %sc, %wv, %w_row, %col) : (vector<16xi8>, f32, view<128x136xf16>, index, index)
-  }
+  func.call @ggml_iq2_s_store_group32_f16s(%weight, %row_byte_base, %block, %group, %wv, %w_row, %w_col0) : (buffer, offset, index, index, view<128x136xf16>, index, index)
   template.return
 }
 
 template.def<@ggml.ud.store_group32_f16_lds> device @ggml_ud_store_g32_iq2_xs(%fmt: index, %weight: buffer, %row_byte_base: offset, %block: index, %group: index, %wv: view<128x136xf16>, %w_row: index, %w_col0: index, %w_col1: index) where [eq(%fmt, 5)] {
-  %c0 = index.constant 0 : index
-  %c1 = index.constant 1 : index
-  %c2 = index.constant 2 : index
-  %c16 = index.constant 16 : index
-  %chk_base = index.mul %group, %c2 : index
-  scf.for %sub = [%c0 to %c2 step %c1] {
-    %chk = index.add %chk_base, %sub : index
-    %col = index.madd %sub, %c16, %w_col0 : index
-    %codes, %sc = func.call @ggml_iq2_xs_load_chunk16(%weight, %row_byte_base, %block, %chk) : (buffer, offset, index, index) -> (vector<16xi8>, f32)
-    func.call @ud_store_i8x16_scaled_lds(%codes, %sc, %wv, %w_row, %col) : (vector<16xi8>, f32, view<128x136xf16>, index, index)
-  }
+  func.call @ggml_iq2_xs_store_group32_f16s(%weight, %row_byte_base, %block, %group, %wv, %w_row, %w_col0) : (buffer, offset, index, index, view<128x136xf16>, index, index)
   template.return
 }
 
@@ -692,7 +668,7 @@ template.decl @ggml.ud.f16_af512.body_kstride(%fmt: index, %block_bytes: offset,
 
 template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_kstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows_arg: index, %k_arg: index, %w_k_arg: index, %n_arg: index, %x_arg: buffer, %w_arg: buffer, %y_arg: buffer) {
   %x, %w, %y = buffer.assume.noalias %x_arg, %w_arg, %y_arg : buffer, buffer, buffer
-  %rows = index.assume %live_rows_arg [range(%live_rows_arg, 1, 1024)] : index
+  %rows = index.assume %live_rows_arg [range(%live_rows_arg, 1, 2048)] : index
   %k = index.assume %k_arg [range(%k_arg, 256, 32768), multiple_of(%k_arg, 256)] : index
   %w_k = index.assume %w_k_arg [range(%w_k_arg, 256, 32768), multiple_of(%w_k_arg, 256)] : index
   %n = index.assume %n_arg [range(%n_arg, 1, 32768)] : index
@@ -703,13 +679,18 @@ template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.
   %c2 = index.constant 2 : index
   %c4 = index.constant 4 : index
   %c8 = index.constant 8 : index
+  %c15 = index.constant 15 : index
   %c16 = index.constant 16 : index
+  %c20 = index.constant 20 : index
   %c32 = index.constant 32 : index
+  %c40 = index.constant 40 : index
   %c127 = index.constant 127 : index
   %c128 = index.constant 128 : index
+  %c200 = index.constant 200 : index
   %c256 = index.constant 256 : index
   %c511 = index.constant 511 : index
   %c512 = index.constant 512 : index
+  %c2000 = index.constant 2000 : index
 
   %padded_rows = index.add %rows, %c511 : index
   %row_tiles = index.div %padded_rows, %c512 : index
@@ -720,6 +701,18 @@ template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.
   %tile_live = index.cmp ult, %worker, %total_tiles : index
 
   scf.if %tile_live {
+    // Stagger co-resident 2nd WG on each WGP for large grids so decode/MMA/epilogue overlap.
+    %grid_big = index.cmp uge, %total_tiles, %c200 : index
+    %stg_ge = index.cmp uge, %worker, %c20 : index
+    %stg_lt = index.cmp ult, %worker, %c40 : index
+    %stg_in = scalar.andi %stg_ge, %stg_lt : i1
+    %do_stg = scalar.andi %grid_big, %stg_in : i1
+    scf.if %do_stg {
+      scf.for %si = [%c0 to %c2000 step %c1] {
+        kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+      }
+    }
+
     // 8-channel-tile swizzle keeps neighboring WGs on shared L2 weight panels.
     %group_tiles0 = index.mul %row_tiles, %c8 : index
     %group_tiles = index.assume %group_tiles0 [range(%group_tiles0, 1, 512)] : index
@@ -751,6 +744,18 @@ template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.
     %wtb_k = index.add %token_base, %wave_token_k : index
     %wave_has_tokens = index.cmp ult, %wtb_k, %rows : index
 
+    %rows_p15 = index.add %rows, %c15 : index
+    %t_tiles = index.div %rows_p15, %c16 : index
+    %k_tiles = index.div %k, %c16 : index
+    %wt_tile0 = index.div %wtb_k, %c16 : index
+    %wt_tile1 = index.add %wt_tile0, %c1 : index
+    %wt0_live = index.cmp ult, %wt_tile0, %t_tiles : index
+    %wt1_live = index.cmp ult, %wt_tile1, %t_tiles : index
+    %wt0_c = scf.select %wt0_live, %wt_tile0, %c0 : index
+    %wt1_c = scf.select %wt1_live, %wt_tile1, %c0 : index
+    %wt0 = index.assume %wt0_c [lt(%wt0_c, %t_tiles)] : index
+    %wt1 = index.assume %wt1_c [lt(%wt1_c, %t_tiles)] : index
+
     %tok0_r = index.add %wtb_k, %sub_lane : index
     %tok1_r = index.add %tok0_r, %c16 : index
     %t0_ok = index.cmp ult, %tok0_r, %rows : index
@@ -768,7 +773,7 @@ template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.
     %w_chan = index.assume %w_chan1 [lt(%w_chan1, %n)] : index
     %w_row_origin = index.scale %w_chan, %row_bytes : index, offset -> offset
 
-    %x_f16_view = buffer.view %x[%origin] : buffer -> view<[%rows]x[%k]xf16>
+    %x_f16_tiled = buffer.view %x[%origin] : buffer -> view<[%t_tiles]x[%k_tiles]x16x16xf16>
     %x_f32_view = buffer.view %x[%origin] : buffer -> view<[%rows]x[%k]xf32>
     %y_view = buffer.view %y[%origin] : buffer -> view<[%rows]x[%n]xf32>
 
@@ -783,6 +788,7 @@ template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.
       %grp0 = index.madd %in_blk, %c4, %w_grp : index
       %grp = index.assume %grp0 [range(%grp0, 0, 7)] : index
       %kbase = index.mul %half, %c128 : index
+      %kt_base = index.mul %half, %c8 : index
       %w_col0 = index.mul %w_grp, %c32 : index
       %w_col1 = index.add %w_col0, %c16 : index
 
@@ -794,9 +800,11 @@ template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.
         %inner = scf.for %part = [%c0 to %c8 step %c1](%pacc = %acc : vector<16x8xf32>) -> (vector<16x8xf32>) unroll schedule(linear) {
           %ko = index.mul %part, %c16 : index
           %kg = index.add %kbase, %ko : index
+          %kt0 = index.add %kt_base, %part : index
+          %kt = index.assume %kt0 [lt(%kt0, %k_tiles)] : index
           %a0_v, %a1_v = scf.if %input_is_f16 -> (vector<16xf16>, vector<16xf16>) {
-            %v0 = vector.load %x_f16_view[%t0, %kg] : view<[%rows]x[%k]xf16> -> vector<16xf16>
-            %v1 = vector.load %x_f16_view[%t1, %kg] : view<[%rows]x[%k]xf16> -> vector<16xf16>
+            %v0 = vector.load %x_f16_tiled[%wt0, %kt, %sub_lane, 0] : view<[%t_tiles]x[%k_tiles]x16x16xf16> -> vector<16xf16>
+            %v1 = vector.load %x_f16_tiled[%wt1, %kt, %sub_lane, 0] : view<[%t_tiles]x[%k_tiles]x16x16xf16> -> vector<16xf16>
             scf.yield %v0, %v1 : vector<16xf16>, vector<16xf16>
           } else {
             %f0 = vector.load %x_f32_view[%t0, %kg] : view<[%rows]x[%k]xf32> -> vector<16xf32>
@@ -833,7 +841,7 @@ template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.
       scf.yield %next : vector<16x8xf32>
     }
 
-    // Coalesced wave-private LDS epilogue (32 KiB <= 34.8 KiB w_lds, zero extra barrier).
+    // Coalesced wave-private LDS epilogue (32 KiB <= 34.8 KiB w_lds, zero epilogue barriers).
     %wave_e0 = kernel.subgroup.id : index
     %wave = index.assume %wave_e0 [range(%wave_e0, 0, 15)] : index
     %lane_e0 = kernel.subgroup.lane.id : index
@@ -933,7 +941,7 @@ template.decl @ggml.ud.f16_wmma_swiglu_pair.body(%fmt_gate: index, %bb_gate: off
 
 template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgroup.size<32>] @ggml_ud_f16_wmma_swiglu_pair_body(%fmt_gate: index, %bb_gate: offset, %fmt_up: index, %bb_up: offset, %live_rows_arg: index, %k_arg: index, %n_arg: index, %x_arg: buffer, %wg_arg: buffer, %wu_arg: buffer, %y_arg: buffer) {
   %x, %wg, %wu, %y = buffer.assume.noalias %x_arg, %wg_arg, %wu_arg, %y_arg : buffer, buffer, buffer, buffer
-  %rows = index.assume %live_rows_arg [range(%live_rows_arg, 1, 1024)] : index
+  %rows = index.assume %live_rows_arg [range(%live_rows_arg, 1, 2048)] : index
   %k = index.assume %k_arg [range(%k_arg, 256, 32768), multiple_of(%k_arg, 256)] : index
   %n = index.assume %n_arg [range(%n_arg, 1, 32768)] : index
   %origin = index.constant 0 : offset
@@ -943,14 +951,19 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
   %c2 = index.constant 2 : index
   %c4 = index.constant 4 : index
   %c8 = index.constant 8 : index
+  %c15 = index.constant 15 : index
   %c16 = index.constant 16 : index
+  %c20 = index.constant 20 : index
   %c32 = index.constant 32 : index
+  %c40 = index.constant 40 : index
   %c63 = index.constant 63 : index
   %c64 = index.constant 64 : index
   %c128 = index.constant 128 : index
+  %c200 = index.constant 200 : index
   %c256 = index.constant 256 : index
   %c511 = index.constant 511 : index
   %c512 = index.constant 512 : index
+  %c2000 = index.constant 2000 : index
 
   %padded_rows = index.add %rows, %c511 : index
   %row_tiles = index.div %padded_rows, %c512 : index
@@ -961,6 +974,18 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
   %tile_live = index.cmp ult, %worker, %total_tiles : index
 
   scf.if %tile_live {
+    // Stagger co-resident 2nd WG on each WGP for large grids so decode/MMA/epilogue overlap.
+    %grid_big = index.cmp uge, %total_tiles, %c200 : index
+    %stg_ge = index.cmp uge, %worker, %c20 : index
+    %stg_lt = index.cmp ult, %worker, %c40 : index
+    %stg_in = scalar.andi %stg_ge, %stg_lt : i1
+    %do_stg = scalar.andi %grid_big, %stg_in : i1
+    scf.if %do_stg {
+      scf.for %si = [%c0 to %c2000 step %c1] {
+        kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+      }
+    }
+
     // 8-channel-tile swizzle keeps neighboring WGs on shared L2 weight panels.
     %group_tiles0 = index.mul %row_tiles, %c8 : index
     %group_tiles = index.assume %group_tiles0 [range(%group_tiles0, 1, 512)] : index
@@ -994,14 +1019,19 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
     %wtb = index.add %token_base, %wave_token : index
     %wave_has_tokens = index.cmp ult, %wtb, %rows : index
 
-    %tok0_r = index.add %wtb, %sub_lane : index
-    %tok1_r = index.add %tok0_r, %c16 : index
-    %t0_ok = index.cmp ult, %tok0_r, %rows : index
-    %t1_ok = index.cmp ult, %tok1_r, %rows : index
-    %t0_c = scf.select %t0_ok, %tok0_r, %c0 : index
-    %t1_c = scf.select %t1_ok, %tok1_r, %c0 : index
-    %t0 = index.assume %t0_c [lt(%t0_c, %rows)] : index
-    %t1 = index.assume %t1_c [lt(%t1_c, %rows)] : index
+    %rows_p15 = index.add %rows, %c15 : index
+    %t_tiles = index.div %rows_p15, %c16 : index
+    %k_tiles = index.div %k, %c16 : index
+    %n_p15 = index.add %n, %c15 : index
+    %n_tiles = index.div %n_p15, %c16 : index
+    %wt_tile0 = index.div %wtb, %c16 : index
+    %wt_tile1 = index.add %wt_tile0, %c1 : index
+    %wt0_live = index.cmp ult, %wt_tile0, %t_tiles : index
+    %wt1_live = index.cmp ult, %wt_tile1, %t_tiles : index
+    %wt0_c = scf.select %wt0_live, %wt_tile0, %c0 : index
+    %wt1_c = scf.select %wt1_live, %wt_tile1, %c0 : index
+    %wt0 = index.assume %wt0_c [lt(%wt0_c, %t_tiles)] : index
+    %wt1 = index.assume %wt1_c [lt(%wt1_c, %t_tiles)] : index
 
     %w_row = index.div %thread, %c4 : index
     %w_grp = index.rem %thread, %c4 : index
@@ -1016,8 +1046,8 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
     %wg_row_origin = index.scale %w_chan, %gate_row_bytes : index, offset -> offset
     %wu_row_origin = index.scale %w_chan, %up_row_bytes : index, offset -> offset
 
-    %x_f16_view = buffer.view %x[%origin] : buffer -> view<[%rows]x[%k]xf16>
-    %y_f16_view = buffer.view %y[%origin] : buffer -> view<[%rows]x[%n]xf16>
+    %x_f16_tiled = buffer.view %x[%origin] : buffer -> view<[%t_tiles]x[%k_tiles]x16x16xf16>
+    %y_f16_tiled = buffer.view %y[%origin] : buffer -> view<[%t_tiles]x[%n_tiles]x16x16xf16>
 
     %w_lds = buffer.alloca<workgroup> align(16) %w_lds_bytes : buffer
     %w_loc = buffer.assume.memory_space<workgroup> %w_lds : buffer
@@ -1029,7 +1059,7 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
       %in_blk = index.rem %half, %c2 : index
       %grp0 = index.madd %in_blk, %c4, %w_grp : index
       %grp = index.assume %grp0 [range(%grp0, 0, 7)] : index
-      %kbase = index.mul %half, %c128 : index
+      %kt_base = index.mul %half, %c8 : index
 
       scf.if %is_up {
         template.apply<@ggml.ud.store_group32_f16_lds>(%fmt_up, %wu, %wu_row_origin, %block, %grp, %wv, %w_row, %w_col0, %w_col1) : (index, buffer, offset, index, index, view<128x136xf16>, index, index, index)
@@ -1042,9 +1072,10 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
       %next = scf.if %wave_has_tokens -> (vector<16x8xf32>) {
         %inner = scf.for %part = [%c0 to %c8 step %c1](%pacc = %acc : vector<16x8xf32>) -> (vector<16x8xf32>) unroll schedule(linear) {
           %ko = index.mul %part, %c16 : index
-          %kg = index.add %kbase, %ko : index
-          %a0_v = vector.load %x_f16_view[%t0, %kg] : view<[%rows]x[%k]xf16> -> vector<16xf16>
-          %a1_v = vector.load %x_f16_view[%t1, %kg] : view<[%rows]x[%k]xf16> -> vector<16xf16>
+          %kt0 = index.add %kt_base, %part : index
+          %kt = index.assume %kt0 [lt(%kt0, %k_tiles)] : index
+          %a0_v = vector.load %x_f16_tiled[%wt0, %kt, %sub_lane, 0] : view<[%t_tiles]x[%k_tiles]x16x16xf16> -> vector<16xf16>
+          %a1_v = vector.load %x_f16_tiled[%wt1, %kt, %sub_lane, 0] : view<[%t_tiles]x[%k_tiles]x16x16xf16> -> vector<16xf16>
           %af0 = vector.fragment<lhs> %a0_v shape [%c16, %c16] : vector<16xf16>
           %af1 = vector.fragment<lhs> %a1_v shape [%c16, %c16] : vector<16xf16>
           %upd = scf.for %cf = [%c0 to %c8 step %c1](%cur = %pacc : vector<16x8xf32>) -> (vector<16x8xf32>) unroll schedule(linear) {
@@ -1073,7 +1104,7 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
       scf.yield %next : vector<16x8xf32>
     }
 
-    // Coalesced wave-private LDS epilogue (16 KiB <= 34.8 KiB w_lds).
+    // Coalesced wave-private LDS epilogue writing fragment-major [t_tiles x n_tiles x 16 x 16] F16 (zero epilogue barriers).
     %epi_view = buffer.view %w_loc[%origin] : buffer -> view<16x32x16xf16>
     %epi_tok_in_wave = index.div %lane, %c2 : index
     %epi_c2 = index.rem %lane, %c2 : index
@@ -1083,6 +1114,8 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
       %cf_base = index.madd %cf, %c16, %channel_base : index
       %cf_live = index.cmp ult, %cf_base, %n : index
       scf.if %cf_live {
+        %n_tile0 = index.div %cf_base, %c16 : index
+        %n_tile = index.assume %n_tile0 [lt(%n_tile0, %n_tiles)] : index
         scf.if %wave_has_tokens {
           %uf = index.add %cf, %c4 : index
           scf.for %tf = [%c0 to %c2 step %c1] unroll schedule(linear) {
@@ -1113,20 +1146,19 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
             %t_glob = index.add %wtb, %tr_w : index
             %tok_ok = index.cmp ult, %t_glob, %rows : index
             scf.if %tok_ok {
-              %btok = index.assume %t_glob [lt(%t_glob, %rows)] : index
+              %wt_out0 = index.add %wt_tile0, %tp : index
+              %wt_out = index.assume %wt_out0 [lt(%wt_out0, %t_tiles)] : index
               scf.if %vec_ok {
-                %bcol = index.assume %c_glob [lt(%c_glob, %n)] : index
                 %val8 = vector.load %epi_view[%wave, %tr_w, %epi_c_off] : view<16x32x16xf16> -> vector<8xf16>
-                vector.store %val8, %y_f16_view[%btok, %bcol] : vector<8xf16>, view<[%rows]x[%n]xf16>
+                vector.store %val8, %y_f16_tiled[%wt_out, %n_tile, %epi_tok_in_wave, %epi_c_off] : vector<8xf16>, view<[%t_tiles]x[%n_tiles]x16x16xf16>
               } else {
                 scf.for %e = [%c0 to %c8 step %c1] unroll schedule(linear) {
                   %ce = index.add %c_glob, %e : index
                   %ce_ok = index.cmp ult, %ce, %n : index
                   scf.if %ce_ok {
-                    %bce = index.assume %ce [lt(%ce, %n)] : index
                     %ec = index.add %epi_c_off, %e : index
                     %val1 = view.load %epi_view[%wave, %tr_w, %ec] : view<16x32x16xf16> -> f16
-                    view.store %val1, %y_f16_view[%btok, %bce] : f16, view<[%rows]x[%n]xf16>
+                    view.store %val1, %y_f16_tiled[%wt_out, %n_tile, %epi_tok_in_wave, %ec] : f16, view<[%t_tiles]x[%n_tiles]x16x16xf16>
                   }
                 }
               }
