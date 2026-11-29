@@ -4,8 +4,8 @@
 // narrow epochs (< 128 tokens) / mixed inputs, dispatches the single GPU stage
 // identically to upstream. When qwen38.npu.ffn_enabled == 1 and target_stage
 // selects the NPU FFN sentinel (wide non-mixed non-verify prefill), runs the
-// 64-layer overlapped GPU + 32-core AIE2P NPU FFN pipeline with zero CPU waits
-// via HAL timeline semaphores.
+// 64-layer 2-stage ping-pong GPU + 32-core AIE2P NPU FFN pipeline with zero
+// CPU waits and only 2 GPU submissions + 2 cross-device fences per layer.
 
 type.decl import("hal", "buffer") @HalBuffer
 type.decl import("hal", "fence") @HalFence
@@ -16,9 +16,9 @@ func.decl @qwen38.control_context(%state: buffer) -> (i64, offset)
 
 func.decl import("storage", "buffer") @npu_stored_buffer(%ordinal: i32) -> (ref<@HalBuffer>)
 
-func.decl import("runner") @execute_1(%stage: i32, %b0: ptr<@HalBuffer>) -> (i64)
 func.decl import("runner") @execute_3(%stage: i32, %b0: ptr<@HalBuffer>, %b1: ptr<@HalBuffer>, %b2: ptr<@HalBuffer>) -> (i64)
 func.decl import("runner") @execute_4(%stage: i32, %b0: ptr<@HalBuffer>, %b1: ptr<@HalBuffer>, %b2: ptr<@HalBuffer>, %b3: ptr<@HalBuffer>) -> (i64)
+func.decl import("runner") @execute_5(%stage: i32, %b0: ptr<@HalBuffer>, %b1: ptr<@HalBuffer>, %b2: ptr<@HalBuffer>, %b3: ptr<@HalBuffer>, %b4: ptr<@HalBuffer>) -> (i64)
 func.decl import("runner") @execute_6(%stage: i32, %b0: ptr<@HalBuffer>, %b1: ptr<@HalBuffer>, %b2: ptr<@HalBuffer>, %b3: ptr<@HalBuffer>, %b4: ptr<@HalBuffer>, %b5: ptr<@HalBuffer>) -> (i64)
 func.decl import("runner") @execute_7(%stage: i32, %b0: ptr<@HalBuffer>, %b1: ptr<@HalBuffer>, %b2: ptr<@HalBuffer>, %b3: ptr<@HalBuffer>, %b4: ptr<@HalBuffer>, %b5: ptr<@HalBuffer>, %b6: ptr<@HalBuffer>) -> (i64)
 func.decl import("runner", "fence") @npu_runner_fence(%work: i64) -> (ref<@HalFence>)
@@ -48,29 +48,35 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
         %st_npu_sw = view.load %npu_blk[2] : view<200xi32> -> i32
         %st_npu_dn = view.load %npu_blk[3] : view<200xi32> -> i32
         %s_io = view.load %npu_blk[4] : view<200xi32> -> i32
-        %s_wgu = view.load %npu_blk[5] : view<200xi32> -> i32
+        %s_wgu0 = view.load %npu_blk[5] : view<200xi32> -> i32
         %s_h = view.load %npu_blk[6] : view<200xi32> -> i32
-        %s_wdn = view.load %npu_blk[7] : view<200xi32> -> i32
+        %s_wdn0 = view.load %npu_blk[7] : view<200xi32> -> i32
+        %s_wgu1 = view.load %npu_blk[136] : view<200xi32> -> i32
+        %s_wdn1 = view.load %npu_blk[137] : view<200xi32> -> i32
 
         %own_io = func.call @npu_stored_buffer(%s_io) : (i32) -> (ref<@HalBuffer>)
-        %own_wgu = func.call @npu_stored_buffer(%s_wgu) : (i32) -> (ref<@HalBuffer>)
+        %own_wgu0 = func.call @npu_stored_buffer(%s_wgu0) : (i32) -> (ref<@HalBuffer>)
         %own_h = func.call @npu_stored_buffer(%s_h) : (i32) -> (ref<@HalBuffer>)
-        %own_wdn = func.call @npu_stored_buffer(%s_wdn) : (i32) -> (ref<@HalBuffer>)
+        %own_wdn0 = func.call @npu_stored_buffer(%s_wdn0) : (i32) -> (ref<@HalBuffer>)
+        %own_wgu1 = func.call @npu_stored_buffer(%s_wgu1) : (i32) -> (ref<@HalBuffer>)
+        %own_wdn1 = func.call @npu_stored_buffer(%s_wdn1) : (i32) -> (ref<@HalBuffer>)
         %p_io = ref.borrow %own_io : ref<@HalBuffer> -> ptr<@HalBuffer>
-        %p_wgu = ref.borrow %own_wgu : ref<@HalBuffer> -> ptr<@HalBuffer>
+        %p_wgu0 = ref.borrow %own_wgu0 : ref<@HalBuffer> -> ptr<@HalBuffer>
         %p_h = ref.borrow %own_h : ref<@HalBuffer> -> ptr<@HalBuffer>
-        %p_wdn = ref.borrow %own_wdn : ref<@HalBuffer> -> ptr<@HalBuffer>
+        %p_wdn0 = ref.borrow %own_wdn0 : ref<@HalBuffer> -> ptr<@HalBuffer>
+        %p_wgu1 = ref.borrow %own_wgu1 : ref<@HalBuffer> -> ptr<@HalBuffer>
+        %p_wdn1 = ref.borrow %own_wdn1 : ref<@HalBuffer> -> ptr<@HalBuffer>
 
-        // Embed prompt tokens + pack layer 0 NPU Gate+Up weights.
-        %g_init = func.call @execute_4(%st_init, %residual, %metadata, %tokens, %p_wgu) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+        // Embed prompt tokens + pre-pack layer 0 NPU Gate+Up & Down weights into bank 0.
+        %g_init = func.call @execute_5(%st_init, %residual, %metadata, %tokens, %p_wgu0, %p_wdn0) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
 
         %c0 = index.constant 0 : index
         %c1 = index.constant 1 : index
+        %c2 = index.constant 2 : index
         %c8 = index.constant 8 : index
         %c63 = index.constant 63 : index
         %c64 = index.constant 64 : index
         %c72 = index.constant 72 : index
-        %c136 = index.constant 136 : index
         %z64 = scalar.constant 0 : i64
 
         %last_dn = scf.for %layer = [%c0 to %c64 step %c1](%prev_dn = %z64 : i64) -> (i64) {
@@ -84,34 +90,34 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
 
           %i_pre = index.add %c8, %layer : index
           %i_mid = index.add %c72, %layer : index
-          %i_post = index.add %c136, %layer : index
           %st_pre = view.load %npu_blk[%i_pre] : view<200xi32> -> i32
           %st_mid = view.load %npu_blk[%i_mid] : view<200xi32> -> i32
-          %st_post = view.load %npu_blk[%i_post] : view<200xi32> -> i32
 
-          // Phase 1 (GPU): unpack prev NPU C_down + Attn/GDN + post_norm + pack A + pack W_down(L).
-          %g_pre = func.call @execute_7(%st_pre, %residual, %metadata, %origins, %state, %tokens, %p_io, %p_wdn) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+          // Phase 1 (GPU): unpack prev NPU C_down + Attn/GDN + post_norm + pack A (zero weight packing!).
+          %g_pre = func.call @execute_6(%st_pre, %residual, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
           %f_pre = func.call @npu_runner_fence(%g_pre) : (i64) -> (ref<@HalFence>)
           %pf_pre = ref.borrow %f_pre : ref<@HalFence> -> ptr<@HalFence>
           func.call @npu_runner_stage_join(%st_npu_sw, %pf_pre) : (i32, ptr<@HalFence>)
           ref.release %f_pre : ref<@HalFence>
 
-          // Phase 2 (Concurrent):
-          //   NPU: back-to-back SwiGLU -> Down with ZERO mid-layer cross-device barrier!
-          //   GPU: full FFN GPU share SwiGLU(8192) -> Down(8192) += residual with ZERO NPU wait!
-          %n_sw = func.call @execute_3(%st_npu_sw, %p_io, %p_wgu, %p_h) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-          %n_dn = func.call @execute_3(%st_npu_dn, %p_h, %p_wdn, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-          %g_mid = func.call @execute_3(%st_mid, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+          // Ping-pong bank selection: even layers read bank 0 & pack bank 1; odd layers vice versa.
+          %bank = index.rem %layer, %c2 : index
+          %is_odd = index.cmp eq, %bank, %c1 : index
+          %cur_wgu = scf.select %is_odd, %p_wgu1, %p_wgu0 : ptr<@HalBuffer>
+          %cur_wdn = scf.select %is_odd, %p_wdn1, %p_wdn0 : ptr<@HalBuffer>
+          %nxt_wgu = scf.select %is_odd, %p_wgu0, %p_wgu1 : ptr<@HalBuffer>
+          %nxt_wdn = scf.select %is_odd, %p_wdn0, %p_wdn1 : ptr<@HalBuffer>
 
-          // Phase 3 (L < 63): once NPU SwiGLU releases npu_wgu (already done after g_mid!),
-          // pre-pack layer L+1 W_gu concurrently with NPU Down.
+          // Phase 2 (Concurrent, zero mid-layer barrier!):
+          //   NPU: back-to-back SwiGLU(cur_wgu) -> Down(cur_wdn)
+          //   GPU: FFN(8704) || (L<63: pack L+1 W_gu -> nxt_wgu & W_down -> nxt_wdn)
+          %n_sw = func.call @execute_3(%st_npu_sw, %p_io, %cur_wgu, %p_h) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+          %n_dn = func.call @execute_3(%st_npu_dn, %p_h, %cur_wdn, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
           %has_next = index.cmp ult, %layer, %c63 : index
           scf.if %has_next {
-            %f_sw = func.call @npu_runner_stage_fence(%st_npu_sw, %n_sw) : (i32, i64) -> (ref<@HalFence>)
-            %pf_sw = ref.borrow %f_sw : ref<@HalFence> -> ptr<@HalFence>
-            func.call @npu_runner_join(%pf_sw) : (ptr<@HalFence>)
-            ref.release %f_sw : ref<@HalFence>
-            %g_post = func.call @execute_1(%st_post, %p_wgu) : (i32, ptr<@HalBuffer>) -> (i64)
+            %g_mid = func.call @execute_5(%st_mid, %residual, %metadata, %p_io, %nxt_wgu, %nxt_wdn) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+          } else {
+            %g_mid_l = func.call @execute_3(%st_mid, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
           }
           scf.yield %n_dn : i64
         }
@@ -123,9 +129,11 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
         ref.release %f_last : ref<@HalFence>
         %done = func.call @execute_4(%st_finish, %residual, %metadata, %p_io, %outputs) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
 
-        ref.release %own_wdn : ref<@HalBuffer>
+        ref.release %own_wdn1 : ref<@HalBuffer>
+        ref.release %own_wgu1 : ref<@HalBuffer>
+        ref.release %own_wdn0 : ref<@HalBuffer>
         ref.release %own_h : ref<@HalBuffer>
-        ref.release %own_wgu : ref<@HalBuffer>
+        ref.release %own_wgu0 : ref<@HalBuffer>
         ref.release %own_io : ref<@HalBuffer>
         scf.yield %done : i64
       } else {

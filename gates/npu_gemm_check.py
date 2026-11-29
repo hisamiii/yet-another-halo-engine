@@ -249,7 +249,7 @@ def verify_format(
     wgu_i32 = (2 * I_npu * K * 9 // 8) // 4
     h_i32 = (M * I_npu * 9 // 8) // 4
     wdn_i32 = (N_out * I_npu * 9 // 8) // 4
-    c_i32 = (M * N_out * 2) // 4
+    c_i32 = (2 * M * N_out * 2) // 4
     res_i32 = live_rows * N_out
 
     # Step 1: GPU pack A, W_gu (gate + up), W_down
@@ -366,8 +366,8 @@ def main() -> int:
             return 1
 
     gpu_src = collect_gpu_carrier_sources()
-    npu_sw = gen_npu.emit_npu_gemm_module("npu_sw_gate", "swiglu", M=512, K=256, N=512, tk=128, a_strip=32)
-    npu_dn = gen_npu.emit_npu_gemm_module("npu_dn_gate", "down", M=512, K=512, N=512, tk=128, a_strip=32)
+    npu_sw = gen_npu.emit_npu_gemm_module("npu_sw_gate", "swiglu", M=512, K=256, N=512, tk=256)
+    npu_dn = gen_npu.emit_npu_gemm_module("npu_dn_gate", "down", M=512, K=512, N=512, tk=256)
     npu_src = npu_sw + "\n" + npu_dn
 
     t0 = time.monotonic()
