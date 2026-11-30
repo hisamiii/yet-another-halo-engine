@@ -282,8 +282,19 @@ func.def public inline @ggml_iq3_s_load_group32(%weight: buffer, %row_byte_base:
   func.return %codes0, %codes1, %scale : vector<16xi8>, vector<16xi8>, f32
 }
 
-// Single-pass F16S LDS storer for IQ3_S (1 header load, direct 8xf16 LDS stores, 0 spills).
-func.def public inline @ggml_iq3_s_store_group32_f16s(%weight: buffer, %row_byte_base: offset, %block: index, %group_arg: index, %wv: view<128x136xf16>, %w_row: index, %w_col0: index) {
+// Stage the 512-entry (2 KiB) IQ3_S grid table into workgroup LDS (1 i32 per thread for 512 threads).
+func.def public inline @ggml_iq3_s_stage_grid_lds(%thread: index, %grid_lds: view<512xi32>) {
+  %c_zero_off = index.constant 0 : offset
+  %t = index.assume %thread [range(%thread, 0, 511)] : index
+  %grid_buf = global.load @ggml_iq3_s_grid : buffer
+  %grid_glob = buffer.view %grid_buf[%c_zero_off] : buffer -> view<512xi32>
+  %w = view.load %grid_glob[%t] : view<512xi32> -> i32
+  view.store %w, %grid_lds[%t] : i32, view<512xi32>
+  func.return
+}
+
+// Single-pass F16S LDS storer for IQ3_S reading the 2 KiB grid from LDS (0 spills).
+func.def public inline @ggml_iq3_s_store_group32_f16s(%weight: buffer, %row_byte_base: offset, %block: index, %group_arg: index, %grid_view: view<512xi32>, %wv: view<128x136xf16>, %w_row: index, %w_col0: index) {
   %c_block_bytes = index.constant 110 : offset
   %c_qs_base = index.constant 2 : offset
   %c_qh_base = index.constant 66 : offset
@@ -354,9 +365,6 @@ func.def public inline @ggml_iq3_s_store_group32_f16s(%weight: buffer, %row_byte
   %sg_origin = index.add %sg_off0, %sg_delta : offset
   %sg_view = buffer.view %weight[%sg_origin] : buffer -> view<4xi8>
   %sg4 = vector.load %sg_view[0] : view<4xi8> -> vector<4xi8>
-
-  %grid_buf = global.load @ggml_iq3_s_grid : buffer
-  %grid_view = buffer.view %grid_buf[%c_zero_off] : buffer -> view<512xi32>
 
   // Pair 0 (elements 0..7)
   %q0 = scalar.andi %qsw0, %c255_i32 : i32

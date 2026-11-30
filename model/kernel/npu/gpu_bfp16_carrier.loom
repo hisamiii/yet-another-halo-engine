@@ -2096,9 +2096,11 @@ kernel.def target(@npu_carrier_wave32) export("gpu_unpack_c_bf16_f32_strided_204
     %out_p = index.madd %panel, %c512, %col_off : index
     %out_ns = index.madd %ns, %c64, %out_p : index
     %out_c0 = index.add %out_ns, %col64 : index
-    %out_c = index.assume %out_c0 [lt(%out_c0, %dst_stride), multiple_of(%out_c0, 8)] : index
-    %dv = buffer.view %dst[%origin] : buffer -> view<[%live_rows]x[%dst_stride]xf32>
-    vector.store %v_lds, %dv[%btok, %out_c] : vector<8xf32>, view<[%live_rows]x[%dst_stride]xf32>
+    %dst_stride8 = index.div %dst_stride, %c8 : index
+    %out_c8_0 = index.div %out_c0, %c8 : index
+    %out_c8 = index.assume %out_c8_0 [lt(%out_c8_0, %dst_stride8)] : index
+    %dv = buffer.view %dst[%origin] : buffer -> view<[%live_rows]x[%dst_stride8]x8xf32>
+    vector.store %v_lds, %dv[%btok, %out_c8, 0] : vector<8xf32>, view<[%live_rows]x[%dst_stride8]x8xf32>
   }
   kernel.return
 }
