@@ -78,6 +78,14 @@ kernel.decl @gpu_unpack_c_down_bf16_residual_2048(%n_out: index) launch(%control
 kernel.decl @gpu_unpack_down_rmsnorm_f16_2048(%token_count: index) launch(%control: buffer, %epsilon: f32, %c_bf16: buffer, %residual_f32: buffer, %norm_weight: buffer, %norm_f16: buffer)
 kernel.decl @gpu_unpack_c_bf16_f32_2048(%n_out: index) launch(%control: buffer, %n_out_arg: index, %c_bf16: buffer, %dst_f32: buffer)
 kernel.decl @gpu_unpack_c_bf16_f32_strided_2048(%n_out: index) launch(%control: buffer, %n_out_arg: index, %dst_stride: index, %col_off: index, %c_bf16: buffer, %dst_f32: buffer)
+kernel.decl @gpu_attn_kmax_pass1() launch(%attn_ord: index, %epoch: buffer, %rows: buffer, %state: buffer, %attn_acc: buffer)
+kernel.decl @gpu_attn_kmax_pass2() launch(%attn_ord: index, %epoch: buffer, %attn_acc: buffer)
+kernel.decl @gpu_attn_pack_qc_2048() launch(%epoch: buffer, %query: buffer, %attn_acc: buffer, %qc_buf: buffer)
+kernel.decl @gpu_attn_pack_kv_8k() launch(%mode: index, %epoch: buffer, %rows: buffer, %state: buffer, %attn_acc: buffer, %kv_buf: buffer)
+kernel.decl @gpu_attn_accum_ol() launch(%is_final: index, %o_npu: buffer, %attn_acc: buffer)
+kernel.decl @gpu_attn_bump_chunk() launch(%attn_acc: buffer)
+kernel.decl @qwen38_attention_spans_f16_gpu_slice(%token_capacity: index) launch(%epoch: buffer, %rows: buffer, %query: buffer, %gate: buffer, %state: buffer, %attn_acc: buffer, %output: buffer)
+kernel.decl @qwen38_attention_spans_f16_tail_merge(%token_capacity: index) launch(%epoch: buffer, %rows: buffer, %query: buffer, %gate: buffer, %state: buffer, %attn_acc: buffer, %output: buffer)
 kernel.decl @qwen38_accept_spans() launch(%mixed_inputs: index, %width: index, %token_capacity: index, %packet_capacity: index, %epoch: buffer, %inputs: buffer, %predictions: buffer, %committed: buffer, %replay: buffer, %results: buffer)
 
 // Stage 0: Embed prompt tokens into residual and pre-pack layer 0 (GDN) NPU weights at strict 50/50 (8704/8704).
@@ -375,6 +383,111 @@ command.def public target(@qwen38_execution) @qwen38_npu_attn_post_stage() launc
   kernel.launch @qwen38_attention_query_prepare_half_spans[%live_rows, %live_spans](%c12, %c0, %epoch, %epsilon, %qg_hi, %query_norm_weight, %query, %gate, %input_tokens) : [index, index](index, index, buffer, f32, view<12582912xf32>, view<256xf32>, view<12582912xf32>, view<12582912xf32>, buffer)
   command.launch @qwen38_dispatch_attention_spans_f16[%token_count, %live_spans, %layer_key_cache_offset](%epoch, %rows, %query, %gate, %state, %attention_output) : [index, index, offset](buffer, buffer, view<12582912xf32>, view<12582912xf32>, buffer, buffer)
   kernel.launch @ud_cast_f32_to_f16_6144[%token_count](%epoch, %attention_output, %attn_out_f16) : [index](buffer, buffer, view<12582912xf16>)
+  command.launch @ud_proj_attn_output_prefill_res[%layer, %token_count, %attention_size, %hidden_size](%p_ao, %epoch, %attn_out_f16, %residual) : [index, index, index, index](buffer, buffer, view<12582912xf16>, buffer)
+  kernel.launch @qwen38_rmsnorm_f16_prefill[%token_count](%token_capacity, %epsilon, %residual, %post_attention_norm_weight, %post_norm) : [index](index, f32, buffer, view<5120xf32>, view<10485760xf16>)
+  kernel.launch @gpu_pack_a_bfp16_2048[%hidden_size](%epoch, %hidden_size, %post_norm, %npu_a) : [index](buffer, index, view<10485760xf16>, view<11796480xi8>)
+  command.return
+}
+
+// Phase 1c Attention (NPU-split prep, when start_pos >= 8224 and single span):
+// unpack p1_2048 + q_prep_hi + kmax over [32, k_npu_end) + pack qc_buf + pack kv_buf[0].
+command.def public target(@qwen38_execution) @qwen38_npu_attn_split_prep_stage() launch(%p_qn: buffer, %epoch: buffer, %rows: buffer, %state: buffer, %input_tokens: buffer, %npu_io: buffer, %attn_qc: buffer, %attn_kv0: buffer) {
+  %layer_raw = config.get @runner.qwen38.npu_layer : index
+  %layer = index.assume %layer_raw [range(%layer_raw, 0, 63)] : index
+  %spans = config.get @runner.qwen38.span_capacity : index
+  %c0 = index.constant 0 : index
+  %c4 = index.constant 4 : index
+  %c12 = index.constant 12 : index
+  %group0 = index.div %layer, %c4 : index
+  %attention_ordinal = index.assume %group0 [range(%group0, 0, 15)] : index
+  %attention_size = index.constant 6144 : index
+  %epsilon = scalar.constant 9.9999999999999995e-07 : f32
+
+  %off_0 = index.constant 0 : offset
+  %off_c = index.constant 11796480 : offset
+  %off_p1_a = index.constant 110362624 : offset
+  %off_p1_b = index.constant 160694272 : offset
+  %off_p1_c = index.constant 211025920 : offset
+  %npu_c = buffer.view %npu_io[%off_c] : buffer -> view<12582912xi16>
+  %attn_acc = buffer.view %npu_io[%off_c] : buffer -> view<12685312xi8>
+  %query = buffer.view %npu_io[%off_p1_a] : buffer -> view<12582912xf32>
+  %gate = buffer.view %npu_io[%off_p1_b] : buffer -> view<12582912xf32>
+  %qg_hi = buffer.view %npu_io[%off_p1_c] : buffer -> view<12582912xf32>
+
+  %ctrl_header = buffer.view %epoch[%off_0] : buffer -> view<1xi32>
+  %live_word = view.load %ctrl_header[0] : view<1xi32> -> i32
+  %live_rows = index.cast %live_word : i32 to index
+  %live_spans = func.call readonly @qwen38_prefill_launch_spans(%epoch, %spans) : (buffer, index) -> (index)
+  %query_norm_weight = command.parameter %p_qn, "blk.{}.attn_q_norm.weight"[%layer] : view<256xf32>
+
+  kernel.launch @gpu_unpack_c_bf16_f32_2048[%attention_size](%epoch, %attention_size, %npu_c, %qg_hi) : [index](buffer, index, view<12582912xi16>, view<12582912xf32>)
+  command.concurrent {
+    kernel.launch @qwen38_attention_query_prepare_half_spans[%live_rows, %live_spans](%c12, %c0, %epoch, %epsilon, %qg_hi, %query_norm_weight, %query, %gate, %input_tokens) : [index, index](index, index, buffer, f32, view<12582912xf32>, view<256xf32>, view<12582912xf32>, view<12582912xf32>, buffer)
+    kernel.launch @gpu_attn_kmax_pass1(%attention_ordinal, %epoch, %rows, %state, %attn_acc) : (index, buffer, buffer, buffer, view<12685312xi8>)
+  }
+  kernel.launch @gpu_attn_kmax_pass2(%attention_ordinal, %epoch, %attn_acc) : (index, buffer, view<12685312xi8>)
+  command.concurrent {
+    kernel.launch @gpu_attn_pack_qc_2048(%epoch, %query, %attn_acc, %attn_qc) : (buffer, view<12582912xf32>, view<12685312xi8>, buffer)
+    kernel.launch @gpu_attn_pack_kv_8k(%c0, %epoch, %rows, %state, %attn_acc, %attn_kv0) : (index, buffer, buffer, buffer, view<12685312xi8>, buffer)
+  }
+  command.return
+}
+
+// Phase 1c Attention (NPU-split shared ping-pong GPU step, concurrent with NPU npu_attn_kv1_8k):
+// accum prev NPU O/l + pack next KV8 chunk + run GPU FA slice (KV heads 0..2) + bump ctrl[0].
+command.def public target(@qwen38_execution) @qwen38_npu_attn_step_stage() launch(%epoch: buffer, %rows: buffer, %state: buffer, %npu_io: buffer, %attn_kv_nxt: buffer, %attn_o_prev: buffer) {
+  %token_count = config.get @runner.qwen38.prefill_token_count : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %off_c = index.constant 11796480 : offset
+  %off_p1_a = index.constant 110362624 : offset
+  %off_p1_b = index.constant 160694272 : offset
+  %off_p1_c = index.constant 211025920 : offset
+  %attn_acc = buffer.view %npu_io[%off_c] : buffer -> view<12685312xi8>
+  %query = buffer.view %npu_io[%off_p1_a] : buffer -> view<12582912xf32>
+  %gate = buffer.view %npu_io[%off_p1_b] : buffer -> view<12582912xf32>
+  %attention_output = buffer.view %npu_io[%off_p1_c] : buffer -> view<12582912xf32>
+
+  command.concurrent {
+    kernel.launch @gpu_attn_accum_ol(%c0, %attn_o_prev, %attn_acc) : (index, buffer, view<12685312xi8>)
+    kernel.launch @gpu_attn_pack_kv_8k(%c1, %epoch, %rows, %state, %attn_acc, %attn_kv_nxt) : (index, buffer, buffer, buffer, view<12685312xi8>, buffer)
+  }
+  kernel.launch @qwen38_attention_spans_f16_gpu_slice[%token_count](%epoch, %rows, %query, %gate, %state, %attn_acc, %attention_output) : [index](buffer, buffer, view<12582912xf32>, view<12582912xf32>, buffer, view<12685312xi8>, view<12582912xf32>)
+  kernel.launch @gpu_attn_bump_chunk(%attn_acc) : (view<12685312xi8>)
+  command.return
+}
+
+// Phase 1c Attention (NPU-split post, after final NPU chunk joins):
+// accum final NPU O/l + GPU tail-merge for KV head 3 + cast_f16 + attn_output + post_norm + pack_a.
+command.def public target(@qwen38_execution) @qwen38_npu_attn_split_post_stage() launch(%p_ao: buffer, %p_pn: buffer, %residual: buffer, %epoch: buffer, %rows: buffer, %state: buffer, %npu_io: buffer, %attn_o_last: buffer) {
+  %layer_raw = config.get @runner.qwen38.npu_layer : index
+  %layer = index.assume %layer_raw [range(%layer_raw, 0, 63)] : index
+  %token_count = config.get @runner.qwen38.prefill_token_count : index
+  %token_capacity = index.constant 2048 : index
+  %c1 = index.constant 1 : index
+  %hidden_size = index.constant 5120 : index
+  %attention_size = index.constant 6144 : index
+  %epsilon = scalar.constant 9.9999999999999995e-07 : f32
+
+  %off_0 = index.constant 0 : offset
+  %off_c = index.constant 11796480 : offset
+  %off_norm = index.constant 53739520 : offset
+  %off_out_x = index.constant 74711040 : offset
+  %off_p1_a = index.constant 110362624 : offset
+  %off_p1_b = index.constant 160694272 : offset
+  %off_p1_c = index.constant 211025920 : offset
+  %npu_a = buffer.view %npu_io[%off_0] : buffer -> view<11796480xi8>
+  %attn_acc = buffer.view %npu_io[%off_c] : buffer -> view<12685312xi8>
+  %post_norm = buffer.view %npu_io[%off_norm] : buffer -> view<10485760xf16>
+  %attn_out_f16 = buffer.view %npu_io[%off_out_x] : buffer -> view<12582912xf16>
+  %query = buffer.view %npu_io[%off_p1_a] : buffer -> view<12582912xf32>
+  %gate = buffer.view %npu_io[%off_p1_b] : buffer -> view<12582912xf32>
+  %attention_output = buffer.view %npu_io[%off_p1_c] : buffer -> view<12582912xf32>
+  %post_attention_norm_weight = command.parameter %p_pn, "blk.{}.post_attention_norm.weight"[%layer] : view<5120xf32>
+
+  kernel.launch @gpu_attn_accum_ol(%c1, %attn_o_last, %attn_acc) : (index, buffer, view<12685312xi8>)
+  kernel.launch @qwen38_attention_spans_f16_tail_merge[%token_count](%epoch, %rows, %query, %gate, %state, %attn_acc, %attention_output) : [index](buffer, buffer, view<12582912xf32>, view<12582912xf32>, buffer, view<12685312xi8>, view<12582912xf32>)
+  kernel.launch @ud_cast_f32_to_f16_6144[%token_count](%epoch, %attention_output, %attn_out_f16) : [index](buffer, view<12582912xf32>, view<12582912xf16>)
   command.launch @ud_proj_attn_output_prefill_res[%layer, %token_count, %attention_size, %hidden_size](%p_ao, %epoch, %attn_out_f16, %residual) : [index, index, index, index](buffer, buffer, view<12582912xf16>, buffer)
   kernel.launch @qwen38_rmsnorm_f16_prefill[%token_count](%token_capacity, %epsilon, %residual, %post_attention_norm_weight, %post_norm) : [index](index, f32, buffer, view<5120xf32>, view<10485760xf16>)
   kernel.launch @gpu_pack_a_bfp16_2048[%hidden_size](%epoch, %hidden_size, %post_norm, %npu_a) : [index](buffer, index, view<10485760xf16>, view<11796480xi8>)

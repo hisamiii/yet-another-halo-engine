@@ -71,6 +71,15 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
         %st_npu_qkv = view.load %npu_blk[272] : view<640xi32> -> i32
         %s_wqkv = view.load %npu_blk[273] : view<640xi32> -> i32
         %s_gdn_tmp = view.load %npu_blk[274] : view<640xi32> -> i32
+        %attn_n_chunks_i32 = view.load %npu_blk[278] : view<640xi32> -> i32
+        %st_npu_attn = view.load %npu_blk[279] : view<640xi32> -> i32
+        %st_attn_step = view.load %npu_blk[280] : view<640xi32> -> i32
+        %s_attn_qc = view.load %npu_blk[281] : view<640xi32> -> i32
+        %s_attn_kv0 = view.load %npu_blk[282] : view<640xi32> -> i32
+        %s_attn_kv1 = view.load %npu_blk[283] : view<640xi32> -> i32
+        %s_attn_o0 = view.load %npu_blk[284] : view<640xi32> -> i32
+        %s_attn_o1 = view.load %npu_blk[285] : view<640xi32> -> i32
+        %use_npu_attn = scalar.cmpi ne, %attn_n_chunks_i32, %c0_i32 : i32
 
         %own_io = func.call @npu_stored_buffer(%s_io) : (i32) -> (ref<@HalBuffer>)
         %own_wgu0 = func.call @npu_stored_buffer(%s_wgu0) : (i32) -> (ref<@HalBuffer>)
@@ -81,6 +90,11 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
         %own_wp1 = func.call @npu_stored_buffer(%s_wp1) : (i32) -> (ref<@HalBuffer>)
         %own_wqkv = func.call @npu_stored_buffer(%s_wqkv) : (i32) -> (ref<@HalBuffer>)
         %own_gdn_tmp = func.call @npu_stored_buffer(%s_gdn_tmp) : (i32) -> (ref<@HalBuffer>)
+        %own_attn_qc = func.call @npu_stored_buffer(%s_attn_qc) : (i32) -> (ref<@HalBuffer>)
+        %own_attn_kv0 = func.call @npu_stored_buffer(%s_attn_kv0) : (i32) -> (ref<@HalBuffer>)
+        %own_attn_kv1 = func.call @npu_stored_buffer(%s_attn_kv1) : (i32) -> (ref<@HalBuffer>)
+        %own_attn_o0 = func.call @npu_stored_buffer(%s_attn_o0) : (i32) -> (ref<@HalBuffer>)
+        %own_attn_o1 = func.call @npu_stored_buffer(%s_attn_o1) : (i32) -> (ref<@HalBuffer>)
         %p_io = ref.borrow %own_io : ref<@HalBuffer> -> ptr<@HalBuffer>
         %p_wgu0 = ref.borrow %own_wgu0 : ref<@HalBuffer> -> ptr<@HalBuffer>
         %p_h = ref.borrow %own_h : ref<@HalBuffer> -> ptr<@HalBuffer>
@@ -90,6 +104,11 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
         %p_wp1 = ref.borrow %own_wp1 : ref<@HalBuffer> -> ptr<@HalBuffer>
         %p_wqkv = ref.borrow %own_wqkv : ref<@HalBuffer> -> ptr<@HalBuffer>
         %p_gdn_tmp = ref.borrow %own_gdn_tmp : ref<@HalBuffer> -> ptr<@HalBuffer>
+        %p_attn_qc = ref.borrow %own_attn_qc : ref<@HalBuffer> -> ptr<@HalBuffer>
+        %p_attn_kv0 = ref.borrow %own_attn_kv0 : ref<@HalBuffer> -> ptr<@HalBuffer>
+        %p_attn_kv1 = ref.borrow %own_attn_kv1 : ref<@HalBuffer> -> ptr<@HalBuffer>
+        %p_attn_o0 = ref.borrow %own_attn_o0 : ref<@HalBuffer> -> ptr<@HalBuffer>
+        %p_attn_o1 = ref.borrow %own_attn_o1 : ref<@HalBuffer> -> ptr<@HalBuffer>
 
         // Embed prompt tokens + pre-pack layer 0 W_gu(8704), W_down(8704), W_p1(6144), W_qkv_hi(3584).
         %g_init = func.call @execute_7(%st_init, %residual, %metadata, %tokens, %p_wgu0, %p_wdn0, %p_wp1, %p_wqkv) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
@@ -106,6 +125,8 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
         %c144 = index.constant 144 : index
         %c208 = index.constant 208 : index
         %c288 = index.constant 288 : index
+        %c352 = index.constant 352 : index
+        %c368 = index.constant 368 : index
         %z64 = scalar.constant 0 : i64
 
         %last_dn = scf.for %layer = [%c0 to %c64 step %c1](%prev_dn = %z64 : i64) -> (i64) {
@@ -164,9 +185,61 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
             ref.release %f_p1 : ref<@HalFence>
           }
 
-          // Phase 1c (GPU): unpack p1_2048 + norm_gate/FlashAttn + full ssm_out/attn_output + post_norm + pack_a_2048.
+          // Phase 1c (GPU, or overlapped 3-GPU / 1-NPU KV-head FlashAttention when start_pos >= 8224):
+          // unpack p1_2048 + norm_gate/FlashAttn + full ssm_out/attn_output + post_norm + pack_a_2048.
           %g_post = scf.if %is_attn -> (i64) {
-            %gw = func.call @execute_6(%st_post, %residual, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+            %gw = scf.if %use_npu_attn -> (i64) {
+              %attn_ord = index.div %layer, %c4 : index
+              %i_sprep = index.add %c352, %attn_ord : index
+              %i_spost = index.add %c368, %attn_ord : index
+              %st_sprep = view.load %npu_blk[%i_sprep] : view<640xi32> -> i32
+              %st_spost = view.load %npu_blk[%i_spost] : view<640xi32> -> i32
+
+              %g_prep = func.call @execute_7(%st_sprep, %metadata, %origins, %state, %tokens, %p_io, %p_attn_qc, %p_attn_kv0) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %attn_n_chunks = index.cast %attn_n_chunks_i32 : i32 to index
+              %last_gstep, %last_nattn = scf.for %chk = [%c0 to %attn_n_chunks step %c1](%prev_g = %g_prep : i64, %prev_n = %z64 : i64) -> (i64, i64) {
+                %f_g = func.call @npu_runner_fence(%prev_g) : (i64) -> (ref<@HalFence>)
+                %pf_g = ref.borrow %f_g : ref<@HalFence> -> ptr<@HalFence>
+                func.call @npu_runner_stage_join(%st_npu_attn, %pf_g) : (i32, ptr<@HalFence>)
+                ref.release %f_g : ref<@HalFence>
+
+                %chk_rem = index.rem %chk, %c2 : index
+                %chk_odd = index.cmp ne, %chk_rem, %c0 : index
+                %p_kv_cur = scf.select %chk_odd, %p_attn_kv1, %p_attn_kv0 : ptr<@HalBuffer>
+                %p_kv_nxt = scf.select %chk_odd, %p_attn_kv0, %p_attn_kv1 : ptr<@HalBuffer>
+                %p_o_cur = scf.select %chk_odd, %p_attn_o1, %p_attn_o0 : ptr<@HalBuffer>
+                %p_o_prev = scf.select %chk_odd, %p_attn_o0, %p_attn_o1 : ptr<@HalBuffer>
+
+                %n_cur = func.call @execute_3(%st_npu_attn, %p_attn_qc, %p_kv_cur, %p_o_cur) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+
+                %has_prev_n = index.cmp ne, %chk, %c0 : index
+                scf.if %has_prev_n {
+                  %f_np = func.call @npu_runner_stage_fence(%st_npu_attn, %prev_n) : (i32, i64) -> (ref<@HalFence>)
+                  %pf_np = ref.borrow %f_np : ref<@HalFence> -> ptr<@HalFence>
+                  func.call @npu_runner_join(%pf_np) : (ptr<@HalFence>)
+                  ref.release %f_np : ref<@HalFence>
+                }
+
+                %g_step = func.call @execute_6(%st_attn_step, %metadata, %origins, %state, %p_io, %p_kv_nxt, %p_o_prev) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+                scf.yield %g_step, %n_cur : i64, i64
+              }
+
+              %f_nl = func.call @npu_runner_stage_fence(%st_npu_attn, %last_nattn) : (i32, i64) -> (ref<@HalFence>)
+              %pf_nl = ref.borrow %f_nl : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_join(%pf_nl) : (ptr<@HalFence>)
+              ref.release %f_nl : ref<@HalFence>
+
+              %last_idx = index.sub %attn_n_chunks, %c1 : index
+              %last_rem = index.rem %last_idx, %c2 : index
+              %last_odd = index.cmp ne, %last_rem, %c0 : index
+              %p_o_last = scf.select %last_odd, %p_attn_o1, %p_attn_o0 : ptr<@HalBuffer>
+
+              %g_sp = func.call @execute_6(%st_spost, %residual, %metadata, %origins, %state, %p_io, %p_o_last) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              scf.yield %g_sp : i64
+            } else {
+              %g_std = func.call @execute_6(%st_post, %residual, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              scf.yield %g_std : i64
+            }
             scf.yield %gw : i64
           } else {
             %gw = func.call @execute_3(%st_post, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
@@ -232,6 +305,11 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
         ref.release %own_wp1 : ref<@HalBuffer>
         ref.release %own_wqkv : ref<@HalBuffer>
         ref.release %own_gdn_tmp : ref<@HalBuffer>
+        ref.release %own_attn_qc : ref<@HalBuffer>
+        ref.release %own_attn_kv0 : ref<@HalBuffer>
+        ref.release %own_attn_kv1 : ref<@HalBuffer>
+        ref.release %own_attn_o0 : ref<@HalBuffer>
+        ref.release %own_attn_o1 : ref<@HalBuffer>
         scf.yield %g_fin : i64
     } else {
       %g_fb = scf.if %verify -> (i64) {

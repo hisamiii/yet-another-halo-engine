@@ -232,7 +232,7 @@
         "program/verify.loom",
         "hrx_lib/model/Qwen/Qwen3.8-27B/program/vision_projector.loom",
         "hrx_lib/model/Qwen/Qwen3.8-27B/program/weights_prepare.loom",
-        "hrx_lib/program/text/qwen3_8/encode.loom",
+        "program/encode.loom",
         "hrx_lib/program/text/qwen3_8/epoch.loom",
         {
           "data": [
@@ -258,11 +258,13 @@
         "kernel/ggml/linear/ud_q8_1_x4.loom",
         "kernel/ggml/linear/ud_f16_wmma.loom",
         "kernel/npu/gpu_bfp16_carrier.loom",
+        "kernel/npu/gpu_attn_npu.loom",
         "kernel/npu/npu_ffn_swiglu_1024_lo.loom",
         "kernel/npu/npu_ffn_swiglu_1024_hi.loom",
         "kernel/npu/npu_ffn_down_2048.loom",
         "kernel/npu/npu_proj_2048_6144.loom",
         "kernel/npu/npu_proj_2048_3584.loom",
+        "kernel/npu/npu_attn_kv1_8k.loom",
         "motif/linear/ggml/ud_q8_1_x4.loom",
         "motif/linear/ggml/ud_f16_wmma.loom",
         "motif/format/ggml/iq_common.loom",
