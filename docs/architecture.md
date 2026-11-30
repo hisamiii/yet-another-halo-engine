@@ -2,7 +2,7 @@
 
 `yet-another-halo-engine` serves `Qwen3.8-27B-UD-IQ4_XS` on AMD Strix Halo (`gfx1151` RDNA 3.5 GPU + 8-column `xdna2` AIE2P NPU) using upstream `loom-serve 0.3.0` (`ROCm/hrx-system` v0.3.0) with a single cross-device stage execution patch (`hrx/patches/0001-loom-multi-device-stage-execution.patch`). There is no custom C++ inference loop: `model/model.json` defines the model program, `loom-serve` compiles and executes the Loom IR graph across GPU and NPU queues, and `serve/yah_serve.py` provides the OpenAI-compatible HTTP gateway (`/v1/chat/completions`, `/v1/responses`, `--ui`).
 
-This page describes the model geometry, quantization formats, hybrid GPU+NPU prefill pipeline, wide KV8 FlashAttention, chunkwise GDN, decode path, and memory model. Measured benchmarks are in [results.md](results.md) and hardware limits in [hardware.md](hardware.md).
+This page describes the model geometry, quantization formats, hybrid GPU+NPU `B = 2048` prefill pipeline (both GEMM split and NPU FlashAttention split), wide KV8 FlashAttention, chunkwise GDN, decode path, and memory model. Measured benchmarks are in [results.md](results.md) and hardware limits in [hardware.md](hardware.md).
 
 ## The model
 
@@ -14,68 +14,78 @@ Qwen3.8-27B is a 64-layer hybrid transformer: every 4th layer is full softmax GQ
 | full-attention layers | 16: layers 3, 7, 11, ..., 63 (`(l + 1) % 4 == 0`) |
 | Gated DeltaNet layers | 48 |
 | hidden size | 5120 (residual stream in F32) |
-| FFN | SwiGLU, intermediate size 17408 (split 50/50: `I_gpu = 8704`, `I_npu = 8704`) |
+| FFN | SwiGLU, intermediate size 17408 (strict 50/50 split: `I_gpu = 8704`, `I_npu = 8704`) |
 | attention | 24 query heads, 4 KV heads (GQA 6), head dim 256, RoPE on 64 dims, per-head QK RMSNorm, sigmoid output gate |
 | attention q projection | 12288 rows (interleaved 256 q + 256 gate per head; split 6144 GPU / 6144 NPU on prefill) |
-| DeltaNet | 16 key heads, 48 value heads, head dim 128, state `128 x 128` per value head, causal conv width 4 over 10240 channels, z gate 6144, alpha/beta 48 |
+| attention FlashAttention | 3-GPU / 1-NPU KV-head split (`kv_head = 0..2` on GPU, `kv_head = 3` on NPU) when single-span `start_pos >= 8224` |
+| DeltaNet | 16 key heads, 48 value heads, head dim 128, state `128 x 128` per value head, causal conv width 4 over 10240 channels (`qkv` split 6656 GPU / 3584 NPU), z gate 6144 (NPU), alpha/beta 48 |
 | vocab | 248320 |
 | GGUF weights | 12 native GGML formats: `IQ2_XS`, `IQ2_S`, `IQ3_XXS`, `IQ3_S`, `IQ4_NL`, `IQ4_XS`, `Q2_K`, `Q3_K`, `Q4_K`, `Q5_K`, `Q6_K`, `Q8_0` |
 | KV cache | KV8 symmetric int8 per-32-element block + F16 scale (`1088 B/token/plane`: 1024 B int8 + 64 B F16 scales across 4 KV heads), paged or contiguous up to 128K context |
 
 ## Multi-device execution model
 
-`model/devices-npu.json` registers two devices: `gpu` (`rdna://0`, pool `gpu_fast`) and `npu` (`xdna://0?columns=8`, pool `npu_shared`). Cross-device transfers and synchronization use the single patch `hrx/patches/0001-loom-multi-device-stage-execution.patch`, which lets a Loom program bind peer device stages (`stage<@npu_exec>`) and pass shared DMA-BUF buffers between RDNA GPU and XDNA NPU command buffers without persistent host copies or CPU busy-waiting.
+`model/devices-npu.json` registers two devices: `gpu` (`rdna://0`, pool `gpu_fast`) and `npu` (`xdna://0?columns=8`, pool `npu_shared`). Cross-device transfers and synchronization use the single patch `hrx/patches/0001-loom-multi-device-stage-execution.patch`, which lets a Loom program bind peer device stages and pass shared DMA-BUF buffers between RDNA GPU and XDNA NPU command buffers using asynchronous HAL fences without persistent host copies or CPU waits.
 
 All GPU and NPU staging buffers are transient workspace allocations owned by the runtime:
 
-- `s_wp1` (`33.75 MiB`): transient on-the-fly BFP16EBS8 weight staging buffer for Phase-1 NPU projections (`6144 x 5120`).
-- `s_wffn` (`2`-stage ping-pong transient buffers): on-the-fly BFP16EBS8 weight staging for Phase-2 NPU FFN (`gate`, `up`, `down`, `I_npu = 8704`).
-- Persistent host RAM pre-decoded weight copies: **0 bytes**. Every GGML weight tensor stays in its compressed GGUF format in device memory and is decoded on the fly by GPU carrier kernels (`model/gen_gpu_bfp16_carrier.py`) immediately before each NPU stage.
+- `s_io` (`249.2 MiB`): unified transient workspace holding `npu_a` (`BFP16EBS8`), `npu_c` (`BF16`), atiled `norm_f16`, `swiglu_g` / `attn_out_f16`, Phase-1 activations (`p1_a/b/c`), and (during Attention Phase 1c) the `attn_acc` (`o_acc`, `l_acc`, `c_row`, `ctrl`) accumulator region.
+- `s_wgu0/1`, `s_wdn0/1`, `s_wp1`, `s_wqkv`: ping-pong transient on-the-fly BFP16EBS8 weight staging buffers decoded from native GGML tensors during the preceding layer's Phase-2 GPU FFN.
+- `s_attn_qc`, `s_attn_kv0/1`, `s_attn_o0/1` (`40.6 MiB` total): transient NPU FlashAttention ping-pong I/O buffers reused across all 16 attention layers.
+- Persistent host RAM pre-decoded weight copies: **0 bytes**.
 
-## Prefill pipeline (`wide1024`)
+## Prefill pipeline (`B = 2048` single-dispatch GPU+NPU overlap)
 
-Prefill processes up to `1024` tokens per epoch (`2` half-chunks of `512` rows for NPU ping-pong overlap). Every layer runs two overlapped GPU+NPU phases when `qwen38.npu.ffn_enabled = 1` and `tokens >= 512` (smaller tails run GPU-only with zero NPU launch overhead).
+Prefill processes up to `2048` tokens per epoch (`qwen38.npu.ffn_enabled = 1`, active for non-mixed epochs with `tokens >= 256`; narrower tails run GPU-only with zero NPU overhead). Every layer runs two overlapped GPU+NPU phases with zero CPU waits:
 
-### Phase 1: Attention / GDN projections (GPU + 32-core NPU overlap)
+### Phase 1: Attention / GDN projections + sequence mixers
 
-1. GPU computes RMSNorm (`attn_norm`), writes packed F16 activations for AF512 WMMA GEMMs, and encodes `X` into BFP16EBS8 for the NPU while decoding the Phase-1 NPU projection weights (`attn_gate` `[6144 x 5120]` on GDN layers, or upper half `attn_q[6144..12288)` on Attention layers) into transient `s_wp1`.
-2. **Concurrent execution:**
-   - **NPU (`@npu_proj_512_6144`, 32 AIE2P cores, 4 M-groups x 8 N-slices, `TK = 256`, BF16-C accumulators):** computes `2 x 512` rows of `attn_gate` (GDN) or `attn_q_hi` (Attention) in `~2.15 ms` per 1024 tokens.
-   - **GPU (`pre_mid`):** runs AF512 WMMA GEMMs (`attn_qkv`, `ssm_alpha`, `ssm_beta` on GDN; lower `attn_q[0..6144)`, `attn_k`, `attn_v` on Attention) + conv / KV8 prepare.
-3. GPU runs the sequence mixer:
-   - **GDN layers (48):** chunkwise WY-transform Gated DeltaNet (`model/gen_gdn_chunk.py`, `C = 32` tokens/chunk) followed by gated RMSNorm with the NPU-computed `z` (`attn_gate`) and `ssm_out` residual GEMM.
-   - **Attention layers (16):** wide GQA-grouped `2x32` KV8 FlashAttention (`model/gen_attn_fa.py`) followed by `attn_output` residual GEMM.
+1. **Phase 1a (GPU):** On layer 0 runs `attn_norm`; on layers `1..63` runs fused `gpu_unpack_down_rmsnorm_f16_2048` (unfolding previous layer's NPU FFN `C_down` directly into `residual` and computing fragment-major atiled F16 `attn_norm` in a single pass), followed by single-launch `gpu_pack_a_bfp16_2048`.
+2. **Phase 1b (Concurrent GPU + 32-core NPU):**
+   - **GDN layers (48):** NPU runs single-dispatch `M = 2048` `@npu_proj_2048_3584` (`qkv_hi[6656..10240)`) followed by `@npu_proj_2048_6144` (`attn_gate` `z`), concurrently with GPU `qkv_lo[0..6656)` + `alpha` + `beta`. As soon as `qkv_hi` finishes, GPU joins it (still concurrent with NPU `attn_gate`) and runs `unpack_qkv_hi`, block-16 parallel causal convolution, and chunkwise WY-transform GDN (`model/gen_gdn_chunk.py`, `C = 32`).
+   - **Attention layers (16):** NPU runs single-dispatch `M = 2048` `@npu_proj_2048_6144` (`attn_q[6144..12288)`), concurrently with GPU `attn_q[0..6144)`, `attn_k`, `attn_v`, `q_prep_lo`, and KV8 `kv_prep`.
+3. **Phase 1c:**
+   - **GDN:** GPU unpacks `z`, runs `gdn_norm_gate_f16`, `ssm_out`, `post_attention_norm`, and `pack_a_2048`.
+   - **Attention (short context `start_pos < 8224` or multi-span):** GPU unpacks `qg_hi`, runs `q_prep_hi`, full-GPU `fa2x32` FlashAttention, `attn_output`, `post_attention_norm`, and `pack_a_2048`.
+   - **Attention (long context, single-span `start_pos >= 8224`):** runs the overlapped **3-GPU / 1-NPU KV-head FlashAttention split** described below.
 
-### Phase 2: 50/50 SwiGLU FFN (GPU + 32-core NPU 2-stage ping-pong)
+### Phase 2: Strict 50/50 SwiGLU FFN (`I_gpu = 8704`, `I_npu = 8704`)
 
-The 17408-wide FFN is split evenly: GPU owns rows `[0..8704)` and NPU owns rows `[8704..17408)`.
+1. **NPU (`model/gen_npu_ffn.py`, 32 AIE2P cores, 4 M-groups x 8 N-slices, `TK = 256`):** runs `@npu_ffn_swiglu_1024_lo` -> (if `tokens > 1024`) `@npu_ffn_swiglu_1024_hi` -> single-dispatch `@npu_ffn_down_2048` over rows `[8704..17408)` using ping-pong weight banks.
+2. **GPU (concurrent):** runs 192-VGPR fused `af512_sw` SwiGLU + `ffn_down` residual GEMM over rows `[0..8704)` while concurrently pre-decoding layer `L + 1` NPU weights (`W_gu`, `W_down`, `W_p1`, and `W_qkv_hi` for GDN) into the opposite ping-pong bank.
 
-1. GPU computes `ffn_norm`, quantizes `X` to BFP16EBS8, and runs a 2-stage ping-pong pipeline (`2 x 512` tokens) decoding `ffn_gate`, `ffn_up`, and `ffn_down` rows `[8704..17408)` into transient BFP16EBS8 staging buffers while concurrently computing GPU rows `[0..8704)` via AF512 `ffn_gate`/`ffn_up` SwiGLU and `ffn_down` residual GEMMs.
-2. **NPU (`model/gen_npu_ffn.py`, 32 AIE2P cores, 4 M-groups x 8 N-slices, `TK = 256`, BF16-C):** computes `silu(X @ W_gate^T) * (X @ W_up^T)` and projects down (`@ W_down^T`) into F32/BF16 partial residual buffers.
-3. GPU accumulates the NPU FFN partial directly into the residual stream (`residual += npu_out`).
+## 3-GPU / 1-NPU FlashAttention split (`model/gen_npu_attn.py`, `model/gen_gpu_attn_npu.py`)
+
+When `span_count == 1` and `start_pos >= 8224`, the 4 KV heads split 3:1 across GPU and NPU (`n_chunks = floor((start_pos - 32) / 8192)`, `k_npu_end = 32 + 8192 * n_chunks`):
+
+- **NPU kernel (`@npu_attn_kv1_8k`, pure upstream Loom 0.3, zero `LOOM_EXP_*`):** 32 AIE2P cores (16 N/S core pairs, 4 Shim/MemTile 16-way hardware circuit-multicast streams) process all `12,288` query rows (`m_batches = 24` = 6 Q heads of `kv_head = 3` x 2048 tokens) over `8,192` keys in **one single XDNA dispatch (`8.064 ms`)**. Core S2MM #0 streams interleaved `K[j]` (slot 0) and `V[j]` (slot 1) periodically across `m_batches = 24` while S2MM #1 streams `Q` + Cauchy-Schwarz shift `C_pack`.
+- **One-pass Cauchy-Schwarz softmax (zero max pass, zero chunk rescale):** GPU computes global `k_max = max_{k in [32, k_npu_end)} ||K_k||_2` and per-row `C_i = 232.0 - 0.5 - (||q_i||_2 * k_max + 1.0)`, keeping `U = Q K^T + C_i <= 231.5` (`P <= 2^103.5`, summing up to 128K keys stays `<= 2^121 < 2^128` FP32 max). Chunk outputs `(O_c, l_c)` add linearly across chunks in `attn_acc`.
+- **Overlapped ping-pong loop (`epoch_dispatch.loom`):**
+  1. `split_prep`: unpacks `qg_hi`, runs `q_prep_hi`, computes `k_max`, encodes `qc_buf` + `c_row` and chunk `0` into `kv_buf[0]`.
+  2. For `chunk = 0 .. n_chunks - 1`: NPU executes `@npu_attn_kv1_8k(qc_buf, kv_buf[chunk%2], o_npu[chunk%2])` (`8.06 ms`) while GPU concurrently accumulates `o_npu[(chunk-1)%2]`, encodes `kv_buf[(chunk+1)%2]`, and computes slice `chunk` of the 3 GPU KV heads (`head_pairs 0..8`, preserving 3x L2 reuse per KV head).
+  3. `split_post`: joins final NPU chunk, accumulates `o_npu`, runs `qwen38_attention_spans_f16_tail_merge` for `kv_head = 3` over `[0, 32) U [k_npu_end, context_count)` with overflow/underflow-free log-domain merge against `(o_acc, l_acc, c_row)` + sigmoid gate, then runs `attn_output` + `post_norm` + `pack_a_2048`.
 
 ## Wide GQA `2x32` KV8 FlashAttention (`model/gen_attn_fa.py`)
 
-Full-attention prefill runs `qwen38_attention_spans_f16_matrix` (generated by `model/gen_attn_fa.py`):
+Full-attention prefill runs `qwen38_attention_spans_f16_matrix` (and its split/tail-merge counterparts generated by `model/gen_attn_fa.py`):
 
-- **Tile geometry:** each 256-thread (8 Wave32) workgroup computes `2` GQA query heads x `32` query tokens (`64` query vectors sharing one `16`-key KV8 tile = `4x` less KV8 bandwidth than `1x16`). Grid `(head_pair = 0..11, q_block [LPT reverse], span)` keeps the 3 pairs of each KV head adjacent in MALL L2.
-- **Zero Q LDS & `<= 192` VGPRs:** each wave holds its `16 x 128` pre-scaled (`0.0625 * log2(e)`) F16 Q tile in 8 `vector<16xf16>` registers and carries `O` as 8 independent `vector<8xf32>` loop registers (`192` VGPRs, `0` scratch spills -> 2 WGs/WGP = 16 waves/WGP for both contiguous and paged KV).
-- **1-way bank-conflict-free `V^T` LDS (`25,344 B` total LDS):** `K_lds` (`16 x 264` F16, `8,448 B`), `V^T_lds` (`2 x 16 x 136` F16, `8,704 B`), `S_exch` (`4 x 2 x 32 x 8` F32, `8,192 B`). The loader maps `k_row = (lane/8)*4 + (wave%4)` and `d_blk = (wave/4)*8 + (lane%8)`, giving 128 B cache-line-coalesced global KV8 loads, 32-distinct-bank (1-way conflict-free) `V^T_lds` transpose writes across all 32 lanes, and 16-byte aligned `ds_load_b128` PV reads.
-- **In-register softmax & FA4 rescale skip:** online softmax uses XOR-16 subgroup shuffles with zero softmax/P LDS and skips causal masking on interior tiles. Before PV WMMAs, `kernel.subgroup.vote.any (m_new > m_cur)` skips all 64 `O * alpha` multiplications on tiles where no lane's running max increased (`>95%` of tiles at long context).
+- **Tile geometry:** 256-thread (8 Wave32) workgroups compute `2` GQA query heads x `32` query tokens (`4x` less KV8 bandwidth than `1x16`). Grid `(head_pair, q_block [LPT reverse], span)` keeps the 3 pairs of each KV head adjacent in MALL L2.
+- **Zero Q LDS & `<= 192` VGPRs:** each wave holds its `16 x 128` pre-scaled (`0.0625 * log2(e)`) F16 Q tile in 8 `vector<16xf16>` registers and carries `O` in 8 independent `vector<8xf32>` registers (`192` VGPRs, `0` spills -> 2 WGs/WGP).
+- **1-way bank-conflict-free `V^T` LDS (`25,344 B`):** `K_lds` (`16 x 264` F16), `V^T_lds` (`2 x 16 x 136` F16, 1-way writes + 16-byte `ds_load_b128` PV reads), `S_exch` (`4 x 2 x 32 x 8` F32), in-register XOR-16 softmax, and FA4 wave-uniform conditional `O` rescale skip.
 
 ## GPU GGML linear kernels (`model/gen_ud_dispatch.py`)
 
 All 12 GGML formats in `UD-IQ4_XS` have native GPU kernels with zero host dequantization:
 
-- **Prefill (`AF512`):** `ud_f16_wmma.loom` + `wide1024/kernel/linear_*` run `F16` WMMA GEMMs decoding each GGUF block format in registers/LDS directly into WMMA operand fragments, with fused residual add (`res_f32`/`res_f16`) and fused SwiGLU (`af512_sw`).
+- **Prefill (`AF512`):** `ud_f16_wmma.loom` + `wide1024/kernel/linear_*` consume fragment-major atiled F16 activations (`bpre` prefetch, LDS IQ3 lookup grids, F16S IQ3/IQ2 decode, 192-VGPR fused `af512_sw` SwiGLU, fused `res_f32`/`res_f16` residual adds).
 - **Decode (`Q8_1 x4`):** `ud_q8_1_x4.loom` runs bandwidth-bound GEMVs with on-the-fly Q8_1 quantized activations and native GGML dot products, paired with split-KV8 decode attention (`attention_kv8_decode_split.loom`) and checkpoint MTP speculative verification (`draft_depth = 3`).
 
 ## Presets (`model/model.json`)
 
 | preset | backend | context | rows / checkpoints | speculation | purpose |
 |---|---|---:|---:|---|---|
-| `chat-npu` | GPU + 8-col NPU | 32K | 4 / 4 | MTP `draft_depth=3` | Default hybrid interactive chat |
-| `target-only-npu` | GPU + 8-col NPU | 32K | 2 / 2 | off (`draft_depth=0`) | Exact greedy parity verification |
-| `chat-128k-npu` | GPU + 8-col NPU | 128K | 1 / 1 | MTP `draft_depth=3` | Long-context hybrid chat |
-| `target-only-128k-npu` | GPU + 8-col NPU | 128K | 1 / 1 | off (`draft_depth=0`) | Long-context greedy verification |
-| `chat` / `target-only` / `chat-128k` / `target-only-128k` | GPU only | 32K / 128K | 4 / 2 / 1 | MTP or off | GPU-only reference presets |
+| `chat-npu` | GPU + 8-col NPU | 32K | 4 / 4 | MTP `draft_depth=3` | Default hybrid interactive chat (`B = 2048`) |
+| `target-only-npu` | GPU + 8-col NPU | 32K | 2 / 2 | off (`draft_depth=0`) | Exact greedy parity verification (`B = 2048`) |
+| `chat-128k-npu` | GPU + 8-col NPU | 128K | 1 / 1 | MTP `draft_depth=3` | Long-context hybrid chat (`B = 2048`) |
+| `target-only-128k-npu` | GPU + 8-col NPU | 128K | 1 / 1 | off (`draft_depth=0`) | Long-context greedy verification (`B = 2048`) |
+| `chat` / `target-only` / `chat-128k` / `target-only-128k` | GPU only | 32K / 128K | 4 / 2 / 1 | MTP or off | GPU-only reference presets (`B = 2048`) |
