@@ -54,3 +54,165 @@ kernel.def export("qwen38_output_normalize_spans") @qwen38_output_normalize_span
   }
   kernel.return
 }
+
+// Gather selected output rows (5120 F32) from packed %src into dense [0..output_count) %dst.
+kernel.def export("qwen38_gather_selected_f32") @qwen38_gather_selected_f32(%output_capacity: index) {
+  %outputs = index.assume %output_capacity [range(%output_capacity, 1, 2147483647)] : index
+  %c1 = index.constant 1 : index
+  %threads = index.constant 256 : index
+  kernel.launch.config workgroups(%outputs, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
+} launch(%epoch: buffer, %src: buffer, %dst: buffer) {
+  %packet_capacity = config.get @qwen38.packet_capacity : index
+  %ordinal_val = kernel.workgroup.id<x> : index
+  %ordinal = index.assume %ordinal_val [ge(%ordinal_val, 0), lt(%ordinal_val, %packet_capacity)] : index
+  %zero_origin = index.constant 0 : offset
+  %selection_origin = func.call @qwen38_packet_selection_origin(%packet_capacity) : (index) -> (offset)
+  %metadata = buffer.assume.memory_space<constant> %epoch : buffer
+  %header = buffer.view %metadata[%zero_origin] : buffer -> view<3xi32>
+  %count_word = view.load %header[2] : view<3xi32> -> i32
+  %count = index.cast %count_word : i32 to index
+  %active = index.cmp ult, %ordinal, %count : index
+  scf.if %active {
+    %selection = buffer.view %metadata[%selection_origin] : buffer -> view<[%packet_capacity]xi32>
+    %row_word = view.load %selection[%ordinal] : view<[%packet_capacity]xi32> -> i32
+    %row_val = index.cast %row_word : i32 to index
+    %row = index.assume %row_val [range(%row_val, 0, 2047)] : index
+    %src_na, %dst_na = buffer.assume.noalias %src, %dst : buffer, buffer
+    %row_bytes = index.constant 20480 : offset
+    %src_off = index.scale %row, %row_bytes : index, offset -> offset
+    %dst_off = index.scale %ordinal, %row_bytes : index, offset -> offset
+    %sv = buffer.view %src_na[%src_off] : buffer -> view<5120xf32>
+    %dv = buffer.view %dst_na[%dst_off] : buffer -> view<5120xf32>
+    %lane = kernel.workitem.id<x> : index
+    %c4 = index.constant 4 : index
+    %c1024 = index.constant 1024 : index
+    %c5120 = index.constant 5120 : index
+    %base_col = index.mul %lane, %c4 : index
+    scf.for %col = [%base_col to %c5120 step %c1024] {
+      %v = vector.load %sv[%col] : view<5120xf32> -> vector<4xf32>
+      vector.store %v, %dv[%col] : vector<4xf32>, view<5120xf32>
+    }
+  } else {
+    %row_bytes_z = index.constant 20480 : offset
+    %dst_off_z = index.scale %ordinal, %row_bytes_z : index, offset -> offset
+    %dv_z = buffer.view %dst[%dst_off_z] : buffer -> view<5120xf32>
+    %lane_z = kernel.workitem.id<x> : index
+    %c4_z = index.constant 4 : index
+    %c1024_z = index.constant 1024 : index
+    %c5120_z = index.constant 5120 : index
+    %z4 = vector.splatf 0.0 : vector<4xf32>
+    %base_z = index.mul %lane_z, %c4_z : index
+    scf.for %col_z = [%base_z to %c5120_z step %c1024_z] {
+      vector.store %z4, %dv_z[%col_z] : vector<4xf32>, view<5120xf32>
+    }
+  }
+  kernel.return
+}
+
+// Scatter dense [0..output_count) %src (5120 F32) back to selected output rows in %dst.
+kernel.def export("qwen38_scatter_selected_f32") @qwen38_scatter_selected_f32(%output_capacity: index) {
+  %outputs = index.assume %output_capacity [range(%output_capacity, 1, 2147483647)] : index
+  %c1 = index.constant 1 : index
+  %threads = index.constant 256 : index
+  kernel.launch.config workgroups(%outputs, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
+} launch(%epoch: buffer, %src: buffer, %dst: buffer) {
+  %packet_capacity = config.get @qwen38.packet_capacity : index
+  %ordinal_val = kernel.workgroup.id<x> : index
+  %ordinal = index.assume %ordinal_val [ge(%ordinal_val, 0), lt(%ordinal_val, %packet_capacity)] : index
+  %zero_origin = index.constant 0 : offset
+  %selection_origin = func.call @qwen38_packet_selection_origin(%packet_capacity) : (index) -> (offset)
+  %metadata = buffer.assume.memory_space<constant> %epoch : buffer
+  %header = buffer.view %metadata[%zero_origin] : buffer -> view<3xi32>
+  %count_word = view.load %header[2] : view<3xi32> -> i32
+  %count = index.cast %count_word : i32 to index
+  %active = index.cmp ult, %ordinal, %count : index
+  scf.if %active {
+    %selection = buffer.view %metadata[%selection_origin] : buffer -> view<[%packet_capacity]xi32>
+    %row_word = view.load %selection[%ordinal] : view<[%packet_capacity]xi32> -> i32
+    %row_val = index.cast %row_word : i32 to index
+    %row = index.assume %row_val [range(%row_val, 0, 2047)] : index
+    %src_na, %dst_na = buffer.assume.noalias %src, %dst : buffer, buffer
+    %row_bytes = index.constant 20480 : offset
+    %src_off = index.scale %ordinal, %row_bytes : index, offset -> offset
+    %dst_off = index.scale %row, %row_bytes : index, offset -> offset
+    %sv = buffer.view %src_na[%src_off] : buffer -> view<5120xf32>
+    %dv = buffer.view %dst_na[%dst_off] : buffer -> view<5120xf32>
+    %lane = kernel.workitem.id<x> : index
+    %c4 = index.constant 4 : index
+    %c1024 = index.constant 1024 : index
+    %c5120 = index.constant 5120 : index
+    %base_col = index.mul %lane, %c4 : index
+    scf.for %col = [%base_col to %c5120 step %c1024] {
+      %v = vector.load %sv[%col] : view<5120xf32> -> vector<4xf32>
+      vector.store %v, %dv[%col] : vector<4xf32>, view<5120xf32>
+    }
+  }
+  kernel.return
+}
+
+// Gather selected output rows from fragment-major [t_tiles x 384 x 16 x 16] F16 into dense [0..output_count) x 6144 F32.
+kernel.def export("qwen38_gather_selected_atiled_f16_to_f32_6144") @qwen38_gather_selected_atiled_f16_to_f32_6144(%output_capacity: index) {
+  %outputs = index.assume %output_capacity [range(%output_capacity, 1, 2147483647)] : index
+  %c1 = index.constant 1 : index
+  %threads = index.constant 256 : index
+  kernel.launch.config workgroups(%outputs, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
+} launch(%epoch: buffer, %src: buffer, %dst: buffer) {
+  %packet_capacity = config.get @qwen38.packet_capacity : index
+  %ordinal_val = kernel.workgroup.id<x> : index
+  %ordinal = index.assume %ordinal_val [ge(%ordinal_val, 0), lt(%ordinal_val, %packet_capacity)] : index
+  %zero_origin = index.constant 0 : offset
+  %selection_origin = func.call @qwen38_packet_selection_origin(%packet_capacity) : (index) -> (offset)
+  %metadata = buffer.assume.memory_space<constant> %epoch : buffer
+  %header = buffer.view %metadata[%zero_origin] : buffer -> view<3xi32>
+  %live_word = view.load %header[0] : view<3xi32> -> i32
+  %count_word = view.load %header[2] : view<3xi32> -> i32
+  %live0 = index.cast %live_word : i32 to index
+  %count = index.cast %count_word : i32 to index
+  %active = index.cmp ult, %ordinal, %count : index
+  scf.if %active {
+    %live = index.assume %live0 [range(%live0, 1, 2048)] : index
+    %selection = buffer.view %metadata[%selection_origin] : buffer -> view<[%packet_capacity]xi32>
+    %row_word = view.load %selection[%ordinal] : view<[%packet_capacity]xi32> -> i32
+    %row_val = index.cast %row_word : i32 to index
+    %row = index.assume %row_val [lt(%row_val, %live)] : index
+    %src_na, %dst_na = buffer.assume.noalias %src, %dst : buffer, buffer
+    %c4 = index.constant 4 : index
+    %c15 = index.constant 15 : index
+    %c16 = index.constant 16 : index
+    %c1024 = index.constant 1024 : index
+    %c6144 = index.constant 6144 : index
+    %live_p15 = index.add %live, %c15 : index
+    %t_tiles = index.div %live_p15, %c16 : index
+    %t_tile0 = index.div %row, %c16 : index
+    %t_tile = index.assume %t_tile0 [lt(%t_tile0, %t_tiles)] : index
+    %t_in = index.rem %row, %c16 : index
+    %sv = buffer.view %src_na[%zero_origin] : buffer -> view<[%t_tiles]x384x16x16xf16>
+    %dst_row_bytes = index.constant 24576 : offset
+    %dst_off = index.scale %ordinal, %dst_row_bytes : index, offset -> offset
+    %dv = buffer.view %dst_na[%dst_off] : buffer -> view<6144xf32>
+    %lane = kernel.workitem.id<x> : index
+    %base_col = index.mul %lane, %c4 : index
+    scf.for %col = [%base_col to %c6144 step %c1024] {
+      %k_tile0 = index.div %col, %c16 : index
+      %k_tile = index.assume %k_tile0 [range(%k_tile0, 0, 383)] : index
+      %k_in = index.rem %col, %c16 : index
+      %h4 = vector.load %sv[%t_tile, %k_tile, %t_in, %k_in] : view<[%t_tiles]x384x16x16xf16> -> vector<4xf16>
+      %f4 = vector.extf %h4 : vector<4xf16> to vector<4xf32>
+      vector.store %f4, %dv[%col] : vector<4xf32>, view<6144xf32>
+    }
+  } else {
+    %dst_rb_z = index.constant 24576 : offset
+    %dst_off_z = index.scale %ordinal, %dst_rb_z : index, offset -> offset
+    %dv_z = buffer.view %dst[%dst_off_z] : buffer -> view<6144xf32>
+    %lane_z = kernel.workitem.id<x> : index
+    %c4_z = index.constant 4 : index
+    %c1024_z = index.constant 1024 : index
+    %c6144_z = index.constant 6144 : index
+    %z4 = vector.splatf 0.0 : vector<4xf32>
+    %base_z = index.mul %lane_z, %c4_z : index
+    scf.for %col_z = [%base_z to %c6144_z step %c1024_z] {
+      vector.store %z4, %dv_z[%col_z] : vector<4xf32>, view<6144xf32>
+    }
+  }
+  kernel.return
+}

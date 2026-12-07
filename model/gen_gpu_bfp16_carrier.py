@@ -762,9 +762,16 @@ def emit() -> str:
     e("}")
     e("")
 
-    # Kernel 5: Unpack 1-batch NPU BF16 tiled output -> overwrite row-major F32 dst[live_rows, n_out].
-    # Emits _512 (unit gate) and _2048 (single-launch M=2048 production).
-    for kname, m_batches in [("gpu_unpack_c_bf16_f32_512", 1), ("gpu_unpack_c_bf16_f32_2048", 4)]:
+    # Kernel 5: Unpack 1-batch NPU BF16 tiled output -> overwrite row-major F32/F16 dst[live_rows, n_out].
+    # Emits _f32_512 (unit gate), _f32_2048, and _f16_2048 (DNO16 GDN z_buf).
+    for kname, m_batches, out_f16 in [
+        ("gpu_unpack_c_bf16_f32_512", 1, False),
+        ("gpu_unpack_c_bf16_f32_2048", 4, False),
+        ("gpu_unpack_c_bf16_f16_2048", 4, True),
+    ]:
+        elem_ty = "f16" if out_f16 else "f32"
+        lds_cols = 72 if out_f16 else 68
+        lds_bytes = 16 * lds_cols * (2 if out_f16 else 4)
         e(f'kernel.def target(@npu_carrier_wave32) export("{kname}") @{kname}(%n_out: index) {{')
         e("  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index")
         e("  %c1 = index.constant 1 : index")
@@ -775,8 +782,8 @@ def emit() -> str:
         e("  %n_panels = index.div %bn, %c512 : index")
         e("  %x_wgs = index.mul %n_panels, %c8 : index")
         e("  kernel.launch.config workgroups(%x_wgs, %cy, %c8) workgroup_size(%c128, %c1, %c1) : index")
-        e("} launch(%control: buffer, %n_out_arg: index, %c_bf16: buffer, %dst_f32: buffer) {")
-        e("  %c_in, %dst = buffer.assume.noalias %c_bf16, %dst_f32 : buffer, buffer")
+        e(f"}} launch(%control: buffer, %n_out_arg: index, %c_bf16: buffer, %dst_out: buffer) {{")
+        e("  %c_in, %dst = buffer.assume.noalias %c_bf16, %dst_out : buffer, buffer")
         e("  %n_out = index.assume %n_out_arg [range(%n_out_arg, 512, 32768), multiple_of(%n_out_arg, 512)] : index")
         e("  %c0 = index.constant 0 : index")
         e("  %c1 = index.constant 1 : index")
@@ -822,10 +829,10 @@ def emit() -> str:
         e("  %c_row = index.madd %hm, %c8, %r0 : index")
         e("  %c_col0 = index.mul %np, %c16 : index")
         e("  %c_col = index.madd %hn, %c8, %c_col0 : index")
-        e("  %lds_bytes = index.constant 4352 : offset")
+        e(f"  %lds_bytes = index.constant {lds_bytes} : offset")
         e("  %lds = buffer.alloca<workgroup> align(16) %lds_bytes : buffer")
         e("  %lds_loc = buffer.assume.memory_space<workgroup> %lds : buffer")
-        e("  %lds_v = buffer.view %lds_loc[%origin] : buffer -> view<16x68xf32>")
+        e(f"  %lds_v = buffer.view %lds_loc[%origin] : buffer -> view<16x{lds_cols}x{elem_ty}>")
         e("  %cr = index.madd %col, %c4, %r : index")
         if m_batches > 1:
             e(f"  %c_mb = index.constant {m_batches} : index")
@@ -844,7 +851,11 @@ def emit() -> str:
         e("  %u32_0 = vector.extui %raw0 : vector<8xi16> to vector<8xi32>")
         e("  %bits0 = vector.shli %u32_0, %sh16 : vector<8xi32>")
         e("  %val = vector.bitcast %bits0 : vector<8xi32> to vector<8xf32>")
-        e("  vector.store %val, %lds_v[%c_row, %c_col] : vector<8xf32>, view<16x68xf32>")
+        if out_f16:
+            e("  %val_out = vector.fptrunc %val : vector<8xf32> to vector<8xf16>")
+            e(f"  vector.store %val_out, %lds_v[%c_row, %c_col] : vector<8xf16>, view<16x{lds_cols}xf16>")
+        else:
+            e(f"  vector.store %val, %lds_v[%c_row, %c_col] : vector<8xf32>, view<16x{lds_cols}xf32>")
         e("  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)")
         e("  %row16 = index.div %t, %c8 : index")
         e("  %col8 = index.rem %t, %c8 : index")
@@ -859,9 +870,9 @@ def emit() -> str:
         e("  %tok_live = index.cmp ult, %tok, %live_rows : index")
         e("  scf.if %tok_live {")
         e("    %btok = index.assume %tok [lt(%tok, %live_rows)] : index")
-        e("    %v_lds = vector.load %lds_v[%row16, %col64] : view<16x68xf32> -> vector<8xf32>")
-        e("    %dv = buffer.view %dst[%origin] : buffer -> view<[%live_rows]x[%n_panels]x8x8x8xf32>")
-        e("    vector.store %v_lds, %dv[%btok, %panel, %ns, %col8, 0] : vector<8xf32>, view<[%live_rows]x[%n_panels]x8x8x8xf32>")
+        e(f"    %v_lds = vector.load %lds_v[%row16, %col64] : view<16x{lds_cols}x{elem_ty}> -> vector<8x{elem_ty}>")
+        e(f"    %dv = buffer.view %dst[%origin] : buffer -> view<[%live_rows]x[%n_panels]x8x8x8x{elem_ty}>")
+        e(f"    vector.store %v_lds, %dv[%btok, %panel, %ns, %col8, 0] : vector<8x{elem_ty}>, view<[%live_rows]x[%n_panels]x8x8x8x{elem_ty}>")
         e("  }")
         e("  kernel.return")
         e("}")

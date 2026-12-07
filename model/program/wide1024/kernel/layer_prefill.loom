@@ -31,45 +31,155 @@ kernel.def export("qwen38_rmsnorm_f32_prefill") @qwen38_rmsnorm_f32_prefill(%tok
 
 // Produces fragment-major [t_tiles x 320 x 16 x 16] F16 values directly consumed
 // by AF512/WMMA projections and NPU A-packing without row-major L1/L2 thrashing.
-kernel.def export("qwen38_rmsnorm_f16_prefill") @qwen38_rmsnorm_f16_prefill(%token_count: index) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
+// Coalesced 8-token (half t_tile) per WG: stages 20 KiB weight once in LDS (8x fewer loads),
+// reads input once into registers, and stages 16 k_tiles in 4 KiB LDS for contiguous stores.
+amdgpu.target<gfx11-generic> @qwen38_rmsnorm_wave32 {subgroup_size = 32}
+
+kernel.def target(@qwen38_rmsnorm_wave32) export("qwen38_rmsnorm_f16_prefill") @qwen38_rmsnorm_f16_prefill(%token_count: index) {
+  %bounded = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %unit = index.constant 1 : index
-  %workgroup_size = index.constant 256 : index
-  kernel.launch.config workgroups(%unit, %bounded_token_count, %unit) workgroup_size(%workgroup_size, %unit, %unit) : index
+  %c7 = index.constant 7 : index
+  %c8 = index.constant 8 : index
+  %wg = index.constant 512 : index
+  %p7 = index.add %bounded, %c7 : index
+  %t_halves = index.div %p7, %c8 : index
+  kernel.launch.config workgroups(%t_halves, %unit, %unit) workgroup_size(%wg, %unit, %unit) : index
 } launch(%token_count: index, %epsilon: f32, %input: buffer, %weight: buffer, %output: buffer) {
-  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
-  %token0 = kernel.workgroup.id<y> : index
-  %token = index.assume %token0 [lt(%token0, %bounded_token_count)] : index
-  %thread0 = kernel.workitem.id<x> : index
-  %thread = index.assume %thread0 [range(%thread0, 0, 255)] : index
-  %width = index.constant 5120 : index
-  %threads = index.constant 256 : index
-  %packets = index.constant 5 : index
+  %cap = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
   %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
   %c15 = index.constant 15 : index
   %c16 = index.constant 16 : index
+  %c20 = index.constant 20 : index
+  %c32 = index.constant 32 : index
+  %c64 = index.constant 64 : index
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %c1280 = index.constant 1280 : index
+  %width_f = scalar.constant 5120.0 : f32
+
   %origin = index.constant 0 : offset
-  %input_row_bytes = index.constant 20480 : offset
-  %input_origin = index.scale %token, %input_row_bytes : index, offset -> offset
+  %red_off = index.constant 20480 : offset
+  %tile_off = index.constant 20544 : offset
+  %lds_bytes = index.constant 24640 : offset
+
   %in_na, %w_na, %out_na = buffer.assume.noalias %input, %weight, %output : buffer, buffer, buffer
-  %values = template.apply<@normalization.rms_row_f32.values>(%width, %threads, %packets, %input_origin, %epsilon, %in_na, %w_na) : (index, index, index, offset, f32, buffer, buffer) -> (vector<5x4xf32>)
-  %rows_p15 = index.add %bounded_token_count, %c15 : index
-  %t_tiles = index.div %rows_p15, %c16 : index
-  %t_tile0 = index.div %token, %c16 : index
-  %t_tile = index.assume %t_tile0 [lt(%t_tile0, %t_tiles)] : index
-  %t_in = index.rem %token, %c16 : index
+  %in_view = buffer.view %in_na[%origin] : buffer -> view<[%cap]x5120xf32>
+  %w_view = buffer.view %w_na[%origin] : buffer -> view<5120xf32>
+
+  %cap_p15 = index.add %cap, %c15 : index
+  %t_tiles = index.div %cap_p15, %c16 : index
   %out_tiled = buffer.view %out_na[%origin] : buffer -> view<[%t_tiles]x320x16x16xf16>
-  scf.for %packet = [%c0 to %packets step %c1] unroll {
-    %ordinal = index.madd %packet, %threads, %thread : index
-    %element = index.mul %ordinal, %c4 : index
-    %k_tile0 = index.div %element, %c16 : index
-    %k_tile = index.assume %k_tile0 [range(%k_tile0, 0, 319)] : index
-    %k_in = index.rem %element, %c16 : index
-    %result = vector.extract %values[%packet] : vector<5x4xf32> -> vector<4xf32>
-    %rounded = vector.fptrunc %result : vector<4xf32> to vector<4xf16>
-    vector.store %rounded, %out_tiled[%t_tile, %k_tile, %t_in, %k_in] : vector<4xf16>, view<[%t_tiles]x320x16x16xf16>
+
+  %lds_buf = buffer.alloca<workgroup> align(16) %lds_bytes : buffer
+  %lds_loc = buffer.assume.memory_space<workgroup> %lds_buf : buffer
+  %w_lds = buffer.view %lds_loc[%origin] : buffer -> view<5120xf32>
+  %red_lds = buffer.view %lds_loc[%red_off] : buffer -> view<16xf32>
+  %tile_lds = buffer.view %lds_loc[%tile_off] : buffer -> view<16x8x16xf16>
+
+  %wg_id = kernel.workgroup.id<x> : index
+  %t_base = index.mul %wg_id, %c8 : index
+  %t_tile0 = index.div %wg_id, %c2 : index
+  %t_tile = index.assume %t_tile0 [lt(%t_tile0, %t_tiles)] : index
+  %t_half = index.rem %wg_id, %c2 : index
+  %t_half_off = index.mul %t_half, %c8 : index
+
+  %thread0 = kernel.workitem.id<x> : index
+  %thread = index.assume %thread0 [range(%thread0, 0, 511)] : index
+  %wave0 = kernel.subgroup.id : index
+  %wave = index.assume %wave0 [range(%wave0, 0, 15)] : index
+  %lane0 = kernel.subgroup.lane.id : index
+  %lane = index.assume %lane0 [range(%lane0, 0, 31)] : index
+
+  // Stage 20 KiB RMSNorm weight into LDS once per WG (512 threads x <=3 vec4 loads).
+  scf.for %wi = [%c0 to %c3 step %c1] unroll {
+    %v_idx = index.madd %wi, %c512, %thread : index
+    %v_ok = index.cmp ult, %v_idx, %c1280 : index
+    scf.if %v_ok {
+      %col0 = index.mul %v_idx, %c4 : index
+      %col = index.assume %col0 [range(%col0, 0, 5116), multiple_of(%col0, 4)] : index
+      %wv = vector.load %w_view[%col] : view<5120xf32> -> vector<4xf32>
+      vector.store %wv, %w_lds[%col] : vector<4xf32>, view<5120xf32>
+    }
+  }
+
+  // Each of 8 tokens is owned by 64 consecutive threads (2 wave32s).
+  %tok_loc = index.div %thread, %c64 : index
+  %lane64 = index.rem %thread, %c64 : index
+  %lane64_c4 = index.mul %lane64, %c4 : index
+  %tok_glob = index.add %t_base, %tok_loc : index
+  %tok_ok = index.cmp ult, %tok_glob, %cap : index
+  %tok_c = scf.select %tok_ok, %tok_glob, %c0 : index
+  %btok = index.assume %tok_c [lt(%tok_c, %cap)] : index
+
+  %z20 = vector.splatf 0.0 : vector<20x4xf32>
+  %z4 = vector.splatf 0.0 : vector<4xf32>
+  %vals, %sq_v = scf.for %p = [%c0 to %c20 step %c1](%cur_v = %z20 : vector<20x4xf32>, %cur_sq = %z4 : vector<4xf32>) -> (vector<20x4xf32>, vector<4xf32>) unroll {
+    %col0 = index.madd %p, %c256, %lane64_c4 : index
+    %col = index.assume %col0 [range(%col0, 0, 5116), multiple_of(%col0, 4)] : index
+    %x4 = vector.load %in_view[%btok, %col] : view<[%cap]x5120xf32> -> vector<4xf32>
+    %nsq = vector.fmaf<reassoc|nnan|ninf|nsz|contract> %x4, %x4, %cur_sq : vector<4xf32>
+    %nv = vector.insert %x4 into %cur_v[%p] : vector<4xf32>, vector<20x4xf32>
+    scf.yield %nv, %nsq : vector<20x4xf32>, vector<4xf32>
+  }
+
+  %s0 = vector.extract %sq_v[0] : vector<4xf32> -> f32
+  %s1 = vector.extract %sq_v[1] : vector<4xf32> -> f32
+  %s2 = vector.extract %sq_v[2] : vector<4xf32> -> f32
+  %s3 = vector.extract %sq_v[3] : vector<4xf32> -> f32
+  %s01 = scalar.addf<reassoc|nnan|ninf|nsz> %s0, %s1 : f32
+  %s23 = scalar.addf<reassoc|nnan|ninf|nsz> %s2, %s3 : f32
+  %sq_lane = scalar.addf<reassoc|nnan|ninf|nsz> %s01, %s23 : f32
+  %w_sum = kernel.subgroup.reduce<addf> %sq_lane : f32
+  %is_l0 = index.cmp eq, %lane, %c0 : index
+  scf.if %is_l0 {
+    view.store %w_sum, %red_lds[%wave] : f32, view<16xf32>
+  }
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+
+  %w_even = index.mul %tok_loc, %c2 : index
+  %w_odd = index.add %w_even, %c1 : index
+  %sum_e = view.load %red_lds[%w_even] : view<16xf32> -> f32
+  %sum_o = view.load %red_lds[%w_odd] : view<16xf32> -> f32
+  %sum_tot = scalar.addf<reassoc|nnan|ninf|nsz> %sum_e, %sum_o : f32
+  %mean = scalar.divf<nnan|ninf|nsz|arcp> %sum_tot, %width_f : f32
+  %biased = scalar.addf %mean, %epsilon : f32
+  %inv_rms = scalar.rsqrtf<nnan|ninf|nsz|afn> %biased : f32
+  %inv_v = vector.splat %inv_rms : vector<4xf32>
+
+  %k_sub = index.div %lane64, %c4 : index
+  %k_in_blk = index.rem %lane64, %c4 : index
+  %k_in4 = index.mul %k_in_blk, %c4 : index
+
+  // Output mapping: 512 threads = 16 wave32s; wave w writes k_sub w (8 rows x 16 cols = 256 contiguous bytes).
+  %o_ksub = index.div %thread, %c32 : index
+  %o_rem = index.rem %thread, %c32 : index
+  %o_tin_loc = index.div %o_rem, %c4 : index
+  %o_tin = index.add %t_half_off, %o_tin_loc : index
+  %o_k4 = index.rem %o_rem, %c4 : index
+  %o_kin = index.mul %o_k4, %c4 : index
+  %z4h = vector.splatf 0.0 : vector<4xf16>
+
+  scf.for %p = [%c0 to %c20 step %c1] unroll {
+    %col0 = index.madd %p, %c256, %lane64_c4 : index
+    %col = index.assume %col0 [range(%col0, 0, 5116), multiple_of(%col0, 4)] : index
+    %x4 = vector.extract %vals[%p] : vector<20x4xf32> -> vector<4xf32>
+    %wv = vector.load %w_lds[%col] : view<5120xf32> -> vector<4xf32>
+    %n0 = vector.mulf<nnan|ninf|nsz> %x4, %inv_v : vector<4xf32>
+    %n1 = vector.mulf<nnan|ninf|nsz> %n0, %wv : vector<4xf32>
+    %rh0 = vector.fptrunc %n1 : vector<4xf32> to vector<4xf16>
+    %rh = scf.select %tok_ok, %rh0, %z4h : vector<4xf16>
+    vector.store %rh, %tile_lds[%k_sub, %tok_loc, %k_in4] : vector<4xf16>, view<16x8x16xf16>
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    %o_ktile0 = index.madd %p, %c16, %o_ksub : index
+    %o_ktile = index.assume %o_ktile0 [range(%o_ktile0, 0, 319)] : index
+    %v4 = vector.load %tile_lds[%o_ksub, %o_tin_loc, %o_kin] : view<16x8x16xf16> -> vector<4xf16>
+    vector.store %v4, %out_tiled[%t_tile, %o_ktile, %o_tin, %o_kin] : vector<4xf16>, view<[%t_tiles]x320x16x16xf16>
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
   }
   kernel.return
 }

@@ -21,7 +21,7 @@ func.decl @qwen38_span_speculative(%epoch: buffer, %span: index) -> (i1)
 
 template.decl @gated_delta.update_128(%prior: vector<32xf32>, %query: vector<32xf32>, %key: vector<32xf32>, %value: f32, %decay: f32, %update_gate: f32) -> (vector<32xf32>, f32)
 
-template.decl @qwen38.gdn_recurrent_columns.body(%publish_state: i1, %tail_only: i1, %head: index, %column: index, %lane: index, %control: buffer, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer, %control_origin: offset, %token_begin: index, %state_origin: offset, %next_state_origin: offset)
+template.decl @qwen38.gdn_recurrent_columns.body(%publish_state: i1, %tail_only: i1, %out_f16: i1, %head: index, %column: index, %lane: index, %control: buffer, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer, %control_origin: offset, %token_begin: index, %state_origin: offset, %next_state_origin: offset)
 
 // Resident column recurrence. A four-lane cluster owns one 128-key
 // state column; each lane carries 32 contiguous keys across the token span.
@@ -30,7 +30,7 @@ template.decl @qwen38.gdn_recurrent_columns.body(%publish_state: i1, %tail_only:
 // are [span, token, head, Q|K]. The control origin names the live token count.
 // The update is the model's delta rule, evaluated in F32 with ordinary native
 // reassociation and contraction. Only the owning lane publishes each output.
-template.def<@qwen38.gdn_recurrent_columns.body> device @qwen38_gdn_recurrent_columns_body(%publish_state: i1, %tail_only: i1, %head: index, %column: index, %lane: index, %control: buffer, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer, %control_origin: offset, %token_begin: index, %state_origin: offset, %next_state_origin: offset) {
+template.def<@qwen38.gdn_recurrent_columns.body> device @qwen38_gdn_recurrent_columns_body(%publish_state: i1, %tail_only: i1, %out_f16: i1, %head: index, %column: index, %lane: index, %control: buffer, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer, %control_origin: offset, %token_begin: index, %state_origin: offset, %next_state_origin: offset) {
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
@@ -41,9 +41,11 @@ template.def<@qwen38.gdn_recurrent_columns.body> device @qwen38_gdn_recurrent_co
   %value_channel_base = index.constant 4096 : index
   %key_begin = index.mul %lane, %keys_per_lane : index
   %qkv_row_bytes = index.constant 40960 : offset
+  %qkv_f16_row_bytes = index.constant 20480 : offset
   %norm_row_bytes = index.constant 128 : offset
   %gate_row_bytes = index.constant 192 : offset
   %output_row_bytes = index.constant 24576 : offset
+  %output_f16_row_bytes = index.constant 12288 : offset
   %origin = index.constant 0 : offset
   %control_view = buffer.view %control[%control_origin] : buffer -> view<1xi32>
   %live_i32 = view.load %control_view[%c0] : view<1xi32> -> i32
@@ -59,10 +61,13 @@ template.def<@qwen38.gdn_recurrent_columns.body> device @qwen38_gdn_recurrent_co
   %has_work = index.cmp ult, %start_token, %live : index
   scf.if %has_work {
     %qkv_origin = index.scale %token_begin, %qkv_row_bytes : index, offset -> offset
+    %qkv_f16_origin = index.scale %token_begin, %qkv_f16_row_bytes : index, offset -> offset
     %norm_origin = index.scale %token_begin, %norm_row_bytes : index, offset -> offset
     %gate_origin = index.scale %token_begin, %gate_row_bytes : index, offset -> offset
     %output_origin = index.scale %token_begin, %output_row_bytes : index, offset -> offset
+    %output_f16_origin = index.scale %token_begin, %output_f16_row_bytes : index, offset -> offset
     %qkv_view = buffer.view %qkv[%qkv_origin] : buffer -> view<[%live]x10240xf32>
+    %qkv_f16_view = buffer.view %qkv[%qkv_f16_origin] : buffer -> view<[%live]x10240xf16>
     %norm_view = buffer.view %inverse_norm[%norm_origin] : buffer -> view<[%live]x32xf32>
     %alpha_view = buffer.view %alpha[%gate_origin] : buffer -> view<[%live]x48xf32>
     %beta_view = buffer.view %beta[%gate_origin] : buffer -> view<[%live]x48xf32>
@@ -85,28 +90,52 @@ template.def<@qwen38.gdn_recurrent_columns.body> device @qwen38_gdn_recurrent_co
     %decay_bias = view.load %bias_view[%head] : view<48xf32> -> f32
     %initial = vector.load %state_view[%head, %column, %key_begin] : view<48x128x128xf32> -> vector<32xf32>
     %final = scf.for %token = [%start_token to %live step %c1](%prior = %initial : vector<32xf32>) -> (vector<32xf32>) {
-      %query_scale = view.load %norm_view[%token, %query_norm] : view<[%live]x32xf32> -> f32
-      %key_scale = view.load %norm_view[%token, %key_norm] : view<[%live]x32xf32> -> f32
-      %query_raw = vector.load %qkv_view[%token, %query_begin] : view<[%live]x10240xf32> -> vector<32xf32>
-      %key_raw = vector.load %qkv_view[%token, %key_channel] : view<[%live]x10240xf32> -> vector<32xf32>
-      %query_scale_vector = vector.splat %query_scale : vector<32xf32>
-      %key_scale_vector = vector.splat %key_scale : vector<32xf32>
-      %query = vector.mulf<nnan|ninf|nsz> %query_raw, %query_scale_vector : vector<32xf32>
-      %key = vector.mulf<nnan|ninf|nsz> %key_raw, %key_scale_vector : vector<32xf32>
+      %query, %key, %value = scf.if %tail_only -> (vector<32xf32>, vector<32xf32>, f32) {
+        %qh = vector.load %qkv_f16_view[%token, %query_begin] : view<[%live]x10240xf16> -> vector<32xf16>
+        %kh = vector.load %qkv_f16_view[%token, %key_channel] : view<[%live]x10240xf16> -> vector<32xf16>
+        %vh = view.load %qkv_f16_view[%token, %value_channel] : view<[%live]x10240xf16> -> f16
+        %qf = vector.extf %qh : vector<32xf16> to vector<32xf32>
+        %kf = vector.extf %kh : vector<32xf16> to vector<32xf32>
+        %vf = scalar.extf %vh : f16 to f32
+        scf.yield %qf, %kf, %vf : vector<32xf32>, vector<32xf32>, f32
+      } else {
+        %query_scale = view.load %norm_view[%token, %query_norm] : view<[%live]x32xf32> -> f32
+        %key_scale = view.load %norm_view[%token, %key_norm] : view<[%live]x32xf32> -> f32
+        %query_raw = vector.load %qkv_view[%token, %query_begin] : view<[%live]x10240xf32> -> vector<32xf32>
+        %key_raw = vector.load %qkv_view[%token, %key_channel] : view<[%live]x10240xf32> -> vector<32xf32>
+        %query_scale_vector = vector.splat %query_scale : vector<32xf32>
+        %key_scale_vector = vector.splat %key_scale : vector<32xf32>
+        %qf = vector.mulf<nnan|ninf|nsz> %query_raw, %query_scale_vector : vector<32xf32>
+        %kf = vector.mulf<nnan|ninf|nsz> %key_raw, %key_scale_vector : vector<32xf32>
+        %vf = view.load %qkv_view[%token, %value_channel] : view<[%live]x10240xf32> -> f32
+        scf.yield %qf, %kf, %vf : vector<32xf32>, vector<32xf32>, f32
+      }
       %alpha_value = view.load %alpha_view[%token, %head] : view<[%live]x48xf32> -> f32
       %biased = scalar.addf %alpha_value, %decay_bias : f32
       %positive = scalar.softplusf<afn> %biased : f32
       %exponent = scalar.mulf %positive, %decay_weight : f32
       %decay = scalar.expf<afn> %exponent : f32
-      %value = view.load %qkv_view[%token, %value_channel] : view<[%live]x10240xf32> -> f32
       %beta_value = view.load %beta_view[%token, %head] : view<[%live]x48xf32> -> f32
       %update_weight = scalar.logisticf<afn> %beta_value : f32
       %updated, %output_sum = template.apply<@gated_delta.update_128>(%prior, %query, %key, %value, %decay, %update_weight) : (vector<32xf32>, vector<32xf32>, vector<32xf32>, f32, f32, f32) -> (vector<32xf32>, f32)
       %leader = index.cmp eq, %lane, %c0 : index
       scf.if %leader {
-        %scale = scalar.constant 0.088388347648318447 : f32
-        %result = scalar.mulf<nnan|ninf|nsz> %output_sum, %scale : f32
-        view.store %result, %output_view[%token, %output_column] : f32, view<[%live]x6144xf32>
+        %result = scf.if %tail_only -> (f32) {
+          scf.yield %output_sum : f32
+        } else {
+          %scale = scalar.constant 0.088388347648318447 : f32
+          %scaled_out = scalar.mulf<nnan|ninf|nsz> %output_sum, %scale : f32
+          scf.yield %scaled_out : f32
+        }
+        scf.if %out_f16 {
+          %output_f16_view = buffer.view %output[%output_f16_origin] : buffer -> view<[%live]x6144xf16>
+          %dno16_sc = scalar.constant 256.0 : f32
+          %r_sc = scalar.mulf<nnan|ninf|nsz> %result, %dno16_sc : f32
+          %r_h = scalar.fptrunc %r_sc : f32 to f16
+          view.store %r_h, %output_f16_view[%token, %output_column] : f16, view<[%live]x6144xf16>
+        } else {
+          view.store %result, %output_view[%token, %output_column] : f32, view<[%live]x6144xf32>
+        }
       }
       scf.yield %updated : vector<32xf32>
     }
@@ -138,9 +167,10 @@ kernel.def export("qwen38_gdn_recurrent_prefill") @qwen38_gdn_recurrent_prefill(
   %lane = index.rem %thread, %lanes_per_column : index
   %publish_state = scalar.constant true : i1
   %tail_only = scalar.constant false : i1
+  %out_f16 = scalar.constant false : i1
   %origin = index.constant 0 : offset
   %token_begin = index.constant 0 : index
-  template.apply<@qwen38.gdn_recurrent_columns.body>(%publish_state, %tail_only, %value_head, %column_tile, %lane, %token_count_data, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %state, %raw_output, %origin, %token_begin, %origin, %origin) : (i1, i1, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, offset, index, offset, offset)
+  template.apply<@qwen38.gdn_recurrent_columns.body>(%publish_state, %tail_only, %out_f16, %value_head, %column_tile, %lane, %token_count_data, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %state, %raw_output, %origin, %token_begin, %origin, %origin) : (i1, i1, i1, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, offset, index, offset, offset)
   kernel.return
 }
 
@@ -164,9 +194,10 @@ kernel.def export("qwen38_gdn_recurrent_prefill_read_only") @qwen38_gdn_recurren
   %lane = index.rem %thread, %lanes_per_column : index
   %publish_state = scalar.constant false : i1
   %tail_only = scalar.constant false : i1
+  %out_f16 = scalar.constant false : i1
   %origin = index.constant 0 : offset
   %token_begin = index.constant 0 : index
-  template.apply<@qwen38.gdn_recurrent_columns.body>(%publish_state, %tail_only, %value_head, %column_tile, %lane, %token_count_data, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %state, %raw_output, %origin, %token_begin, %origin, %origin) : (i1, i1, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, offset, index, offset, offset)
+  template.apply<@qwen38.gdn_recurrent_columns.body>(%publish_state, %tail_only, %out_f16, %value_head, %column_tile, %lane, %token_count_data, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %state, %raw_output, %origin, %token_begin, %origin, %origin) : (i1, i1, i1, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, offset, index, offset, offset)
   kernel.return
 }
 
@@ -187,11 +218,11 @@ func.def pure inline @qwen38_gdn_recurrent_workgroups(%capacity: index) -> (inde
   func.return %groups : index
 }
 
-template.decl @qwen38.gdn_recurrent_spans.body(%verify_speculative: i1, %tail_only: i1, %epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer)
+template.decl @qwen38.gdn_recurrent_spans.body(%verify_speculative: i1, %tail_only: i1, %out_f16: i1, %epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer)
 
 // verify_speculative specializes the publication rule. It does not change
 // arithmetic, reader selection, or ownership of any state column.
-template.def<@qwen38.gdn_recurrent_spans.body> device @qwen38_gdn_recurrent_spans_body(%verify_speculative: i1, %tail_only: i1, %epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer) {
+template.def<@qwen38.gdn_recurrent_spans.body> device @qwen38_gdn_recurrent_spans_body(%verify_speculative: i1, %tail_only: i1, %out_f16: i1, %epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer) {
   %first_work = kernel.workgroup.id<x> : index
   %work_stride = kernel.workgroup.count<x> : index
   %columns_per_head = index.constant 4 : index
@@ -227,7 +258,7 @@ template.def<@qwen38.gdn_recurrent_spans.body> device @qwen38_gdn_recurrent_span
       scf.yield %true : i1
     }
     %reader_origin = scf.select %first_advance, %state_origin, %next_state_origin : offset
-    template.apply<@qwen38.gdn_recurrent_columns.body>(%publish, %tail_only, %head, %column, %lane, %epoch, %qkv, %inverse_norm, %alpha, %beta, %a, %bias, %state, %output, %control_origin, %token_begin, %reader_origin, %next_state_origin) : (i1, i1, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, offset, index, offset, offset)
+    template.apply<@qwen38.gdn_recurrent_columns.body>(%publish, %tail_only, %out_f16, %head, %column, %lane, %epoch, %qkv, %inverse_norm, %alpha, %beta, %a, %bias, %state, %output, %control_origin, %token_begin, %reader_origin, %next_state_origin) : (i1, i1, i1, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, offset, index, offset, offset)
     // Carry the tile coordinate separately: span_count * work_per_span can
     // overflow even though every valid span coordinate fits in an index.
     %tile_sum = index.add %within_span, %stride_tiles : index
@@ -251,7 +282,8 @@ kernel.def export("qwen38_gdn_recurrent_spans") @qwen38_gdn_recurrent_spans(%spa
 } launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer) {
   %verify_speculative = scalar.constant false : i1
   %tail_only = scalar.constant false : i1
-  template.apply<@qwen38.gdn_recurrent_spans.body>(%verify_speculative, %tail_only, %epoch, %rows, %layer_origin, %qkv, %inverse_norm, %alpha, %beta, %a, %bias, %state, %output) : (i1, i1, buffer, buffer, offset, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+  %out_f16 = scalar.constant false : i1
+  template.apply<@qwen38.gdn_recurrent_spans.body>(%verify_speculative, %tail_only, %out_f16, %epoch, %rows, %layer_origin, %qkv, %inverse_norm, %alpha, %beta, %a, %bias, %state, %output) : (i1, i1, i1, buffer, buffer, offset, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   kernel.return
 }
 
@@ -263,7 +295,21 @@ kernel.def export("qwen38_gdn_recurrent_tail_spans") @qwen38_gdn_recurrent_tail_
 } launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer) {
   %verify_speculative = scalar.constant false : i1
   %tail_only = scalar.constant true : i1
-  template.apply<@qwen38.gdn_recurrent_spans.body>(%verify_speculative, %tail_only, %epoch, %rows, %layer_origin, %qkv, %inverse_norm, %alpha, %beta, %a, %bias, %state, %output) : (i1, i1, buffer, buffer, offset, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+  %out_f16 = scalar.constant false : i1
+  template.apply<@qwen38.gdn_recurrent_spans.body>(%verify_speculative, %tail_only, %out_f16, %epoch, %rows, %layer_origin, %qkv, %inverse_norm, %alpha, %beta, %a, %bias, %state, %output) : (i1, i1, i1, buffer, buffer, offset, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+  kernel.return
+}
+
+kernel.def export("qwen38_gdn_recurrent_tail_f16_spans") @qwen38_gdn_recurrent_tail_f16_spans(%span_capacity: index) {
+  %groups = func.call pure @qwen38_gdn_recurrent_workgroups(%span_capacity) : (index) -> (index)
+  %threads = index.constant 128 : index
+  %unit = index.constant 1 : index
+  kernel.launch.config workgroups(%groups, %unit, %unit) workgroup_size(%threads, %unit, %unit) : index
+} launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer) {
+  %verify_speculative = scalar.constant false : i1
+  %tail_only = scalar.constant true : i1
+  %out_f16 = scalar.constant true : i1
+  template.apply<@qwen38.gdn_recurrent_spans.body>(%verify_speculative, %tail_only, %out_f16, %epoch, %rows, %layer_origin, %qkv, %inverse_norm, %alpha, %beta, %a, %bias, %state, %output) : (i1, i1, i1, buffer, buffer, offset, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   kernel.return
 }
 
@@ -275,6 +321,7 @@ kernel.def export("qwen38_gdn_recurrent_verify_spans") @qwen38_gdn_recurrent_ver
 } launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer) {
   %verify_speculative = scalar.constant true : i1
   %tail_only = scalar.constant false : i1
-  template.apply<@qwen38.gdn_recurrent_spans.body>(%verify_speculative, %tail_only, %epoch, %rows, %layer_origin, %qkv, %inverse_norm, %alpha, %beta, %a, %bias, %state, %output) : (i1, i1, buffer, buffer, offset, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+  %out_f16 = scalar.constant false : i1
+  template.apply<@qwen38.gdn_recurrent_spans.body>(%verify_speculative, %tail_only, %out_f16, %epoch, %rows, %layer_origin, %qkv, %inverse_norm, %alpha, %beta, %a, %bias, %state, %output) : (i1, i1, i1, buffer, buffer, offset, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   kernel.return
 }

@@ -28,26 +28,34 @@ kernel.decl @ggml_linear_iq2_s_f16_wmma(%token_count: index, %input_size: index,
 kernel.decl @ggml_linear_iq2_s_f16_wmma_residual(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq2_xs_f16_wmma(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq3_s_f16_af512(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @ggml_linear_iq3_s_f16_af512_o16(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq3_s_f16_wmma(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq3_s_f16_wmma_residual(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq3_xxs_f16_af512(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @ggml_linear_iq3_xxs_f16_af512_o16(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq3_xxs_f16_wmma(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq3_xxs_f16_wmma_residual(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq4_nl_f16_af512(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @ggml_linear_iq4_nl_f16_af512_o16(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq4_xs_f16_af512(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @ggml_linear_iq4_xs_f16_af512_o16(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq4_xs_f16_wmma(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq4_xs_f16_wmma_residual(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q2_k_f16_af512(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @ggml_linear_q2_k_f16_af512_o16(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q3_k_f16_af512(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @ggml_linear_q3_k_f16_af512_o16(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q3_k_f16_wmma(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q3_k_f16_wmma_residual(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q4_k_f16_af512(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @ggml_linear_q4_k_f16_af512_o16(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q4_k_f16_wmma(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q4_k_f16_wmma_residual(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q5_k_f16_af512(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q5_k_f16_wmma(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q5_k_f16_wmma_residual(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q6_k_f16_af512(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @ggml_linear_q6_k_f16_af512_o16(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q6_k_f16_wmma(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q6_k_f16_wmma_residual(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q8_0_f16_af512(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
@@ -78,6 +86,24 @@ kernel.decl @ggml_linear_q3_k_f16_wmma_residual_kstride(%token_count: index, %in
 kernel.decl @ggml_linear_q4_k_f16_wmma_residual_kstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q5_k_f16_wmma_residual_kstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q6_k_f16_wmma_residual_kstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, %input: buffer, %weight: buffer, %output: buffer)
+
+kernel.decl @ggml_linear_iq2_s_f16_kres_persist(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_iq3_s_f16_kres_persist(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_iq3_xxs_f16_kres_persist(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_iq4_xs_f16_kres_persist(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_q3_k_f16_kres_persist(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_q4_k_f16_kres_persist(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_q5_k_f16_kres_persist(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_q6_k_f16_kres_persist(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+
+kernel.decl @ggml_linear_iq2_s_f16_kres_persist_kstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_iq3_s_f16_kres_persist_kstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_iq3_xxs_f16_kres_persist_kstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_iq4_xs_f16_kres_persist_kstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_q3_k_f16_kres_persist_kstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_q4_k_f16_kres_persist_kstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_q5_k_f16_kres_persist_kstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
+kernel.decl @ggml_linear_q6_k_f16_kres_persist_kstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, %input: buffer, %weight: buffer, %res: buffer, %output: buffer)
 
 kernel.decl @ggml_linear_iq3_s_f16_wmma_nstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %y_stride: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_iq3_xxs_f16_wmma_nstride(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %y_stride: index, %input: buffer, %weight: buffer, %output: buffer)
@@ -509,6 +535,205 @@ command.def public target(@qwen38_execution) @ud_proj_attn_qkv_prefill(%layer: i
   command.return
 }
 
+command.def public target(@qwen38_execution) @ud_proj_attn_qkv_prefill_f16(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)] {
+  scf.switch %layer {
+    case 0 {
+      %w = command.parameter %parameters, "blk.0.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 1 {
+      %w = command.parameter %parameters, "blk.1.attn_qkv.weight" : view<29491200xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<29491200xi8>, buffer)
+    }
+    case 2 {
+      %w = command.parameter %parameters, "blk.2.attn_qkv.weight" : view<29491200xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<29491200xi8>, buffer)
+    }
+    case 4 {
+      %w = command.parameter %parameters, "blk.4.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 5 {
+      %w = command.parameter %parameters, "blk.5.attn_qkv.weight" : view<29491200xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<29491200xi8>, buffer)
+    }
+    case 6 {
+      %w = command.parameter %parameters, "blk.6.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 8 {
+      %w = command.parameter %parameters, "blk.8.attn_qkv.weight" : view<29491200xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<29491200xi8>, buffer)
+    }
+    case 9 {
+      %w = command.parameter %parameters, "blk.9.attn_qkv.weight" : view<22528000xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<22528000xi8>, buffer)
+    }
+    case 10 {
+      %w = command.parameter %parameters, "blk.10.attn_qkv.weight" : view<20070400xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<20070400xi8>, buffer)
+    }
+    case 12 {
+      %w = command.parameter %parameters, "blk.12.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 13 {
+      %w = command.parameter %parameters, "blk.13.attn_qkv.weight" : view<29491200xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<29491200xi8>, buffer)
+    }
+    case 14 {
+      %w = command.parameter %parameters, "blk.14.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 16 {
+      %w = command.parameter %parameters, "blk.16.attn_qkv.weight" : view<22528000xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<22528000xi8>, buffer)
+    }
+    case 17 {
+      %w = command.parameter %parameters, "blk.17.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 18 {
+      %w = command.parameter %parameters, "blk.18.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 20 {
+      %w = command.parameter %parameters, "blk.20.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 21 {
+      %w = command.parameter %parameters, "blk.21.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 22 {
+      %w = command.parameter %parameters, "blk.22.attn_qkv.weight" : view<22528000xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<22528000xi8>, buffer)
+    }
+    case 24 {
+      %w = command.parameter %parameters, "blk.24.attn_qkv.weight" : view<29491200xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<29491200xi8>, buffer)
+    }
+    case 25 {
+      %w = command.parameter %parameters, "blk.25.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 26 {
+      %w = command.parameter %parameters, "blk.26.attn_qkv.weight" : view<29491200xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<29491200xi8>, buffer)
+    }
+    case 28 {
+      %w = command.parameter %parameters, "blk.28.attn_qkv.weight" : view<29491200xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<29491200xi8>, buffer)
+    }
+    case 29 {
+      %w = command.parameter %parameters, "blk.29.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 30 {
+      %w = command.parameter %parameters, "blk.30.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 32 {
+      %w = command.parameter %parameters, "blk.32.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 33 {
+      %w = command.parameter %parameters, "blk.33.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 34 {
+      %w = command.parameter %parameters, "blk.34.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 36 {
+      %w = command.parameter %parameters, "blk.36.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 37 {
+      %w = command.parameter %parameters, "blk.37.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 38 {
+      %w = command.parameter %parameters, "blk.38.attn_qkv.weight" : view<22528000xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<22528000xi8>, buffer)
+    }
+    case 40 {
+      %w = command.parameter %parameters, "blk.40.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 41 {
+      %w = command.parameter %parameters, "blk.41.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 42 {
+      %w = command.parameter %parameters, "blk.42.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 44 {
+      %w = command.parameter %parameters, "blk.44.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 45 {
+      %w = command.parameter %parameters, "blk.45.attn_qkv.weight" : view<22528000xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<22528000xi8>, buffer)
+    }
+    case 46 {
+      %w = command.parameter %parameters, "blk.46.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 48 {
+      %w = command.parameter %parameters, "blk.48.attn_qkv.weight" : view<29491200xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<29491200xi8>, buffer)
+    }
+    case 49 {
+      %w = command.parameter %parameters, "blk.49.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 50 {
+      %w = command.parameter %parameters, "blk.50.attn_qkv.weight" : view<29491200xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<29491200xi8>, buffer)
+    }
+    case 52 {
+      %w = command.parameter %parameters, "blk.52.attn_qkv.weight" : view<29491200xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<29491200xi8>, buffer)
+    }
+    case 53 {
+      %w = command.parameter %parameters, "blk.53.attn_qkv.weight" : view<22528000xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<22528000xi8>, buffer)
+    }
+    case 54 {
+      %w = command.parameter %parameters, "blk.54.attn_qkv.weight" : view<22528000xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<22528000xi8>, buffer)
+    }
+    case 56 {
+      %w = command.parameter %parameters, "blk.56.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 57 {
+      %w = command.parameter %parameters, "blk.57.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 58 {
+      %w = command.parameter %parameters, "blk.58.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 60 {
+      %w = command.parameter %parameters, "blk.60.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 61 {
+      %w = command.parameter %parameters, "blk.61.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    case 62 {
+      %w = command.parameter %parameters, "blk.62.attn_qkv.weight" : view<27852800xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27852800xi8>, buffer)
+    }
+    default {}
+  }
+  command.return
+}
+
 command.def public target(@qwen38_execution) @ud_proj_attn_gate_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)] {
   scf.switch %layer {
     case 0 {
@@ -901,6 +1126,205 @@ command.def public target(@qwen38_execution) @ud_proj_attn_gate_prefill(%layer: 
     case 62 {
       %w = command.parameter %parameters, "blk.62.attn_gate.weight" : view<16711680xi8>
       kernel.launch @ggml_linear_iq4_xs_f16_af512[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    default {}
+  }
+  command.return
+}
+
+command.def public target(@qwen38_execution) @ud_proj_attn_gate_prefill_f16(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)] {
+  scf.switch %layer {
+    case 0 {
+      %w = command.parameter %parameters, "blk.0.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 1 {
+      %w = command.parameter %parameters, "blk.1.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 2 {
+      %w = command.parameter %parameters, "blk.2.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 4 {
+      %w = command.parameter %parameters, "blk.4.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 5 {
+      %w = command.parameter %parameters, "blk.5.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 6 {
+      %w = command.parameter %parameters, "blk.6.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 8 {
+      %w = command.parameter %parameters, "blk.8.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 9 {
+      %w = command.parameter %parameters, "blk.9.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 10 {
+      %w = command.parameter %parameters, "blk.10.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 12 {
+      %w = command.parameter %parameters, "blk.12.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 13 {
+      %w = command.parameter %parameters, "blk.13.attn_gate.weight" : view<13516800xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<13516800xi8>, buffer)
+    }
+    case 14 {
+      %w = command.parameter %parameters, "blk.14.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 16 {
+      %w = command.parameter %parameters, "blk.16.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 17 {
+      %w = command.parameter %parameters, "blk.17.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 18 {
+      %w = command.parameter %parameters, "blk.18.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 20 {
+      %w = command.parameter %parameters, "blk.20.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 21 {
+      %w = command.parameter %parameters, "blk.21.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 22 {
+      %w = command.parameter %parameters, "blk.22.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 24 {
+      %w = command.parameter %parameters, "blk.24.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 25 {
+      %w = command.parameter %parameters, "blk.25.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 26 {
+      %w = command.parameter %parameters, "blk.26.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 28 {
+      %w = command.parameter %parameters, "blk.28.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 29 {
+      %w = command.parameter %parameters, "blk.29.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 30 {
+      %w = command.parameter %parameters, "blk.30.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 32 {
+      %w = command.parameter %parameters, "blk.32.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 33 {
+      %w = command.parameter %parameters, "blk.33.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 34 {
+      %w = command.parameter %parameters, "blk.34.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 36 {
+      %w = command.parameter %parameters, "blk.36.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 37 {
+      %w = command.parameter %parameters, "blk.37.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 38 {
+      %w = command.parameter %parameters, "blk.38.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 40 {
+      %w = command.parameter %parameters, "blk.40.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 41 {
+      %w = command.parameter %parameters, "blk.41.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 42 {
+      %w = command.parameter %parameters, "blk.42.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 44 {
+      %w = command.parameter %parameters, "blk.44.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 45 {
+      %w = command.parameter %parameters, "blk.45.attn_gate.weight" : view<13516800xi8>
+      kernel.launch @ggml_linear_q3_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<13516800xi8>, buffer)
+    }
+    case 46 {
+      %w = command.parameter %parameters, "blk.46.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 48 {
+      %w = command.parameter %parameters, "blk.48.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 49 {
+      %w = command.parameter %parameters, "blk.49.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 50 {
+      %w = command.parameter %parameters, "blk.50.attn_gate.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer)
+    }
+    case 52 {
+      %w = command.parameter %parameters, "blk.52.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 53 {
+      %w = command.parameter %parameters, "blk.53.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 54 {
+      %w = command.parameter %parameters, "blk.54.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 56 {
+      %w = command.parameter %parameters, "blk.56.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 57 {
+      %w = command.parameter %parameters, "blk.57.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 58 {
+      %w = command.parameter %parameters, "blk.58.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 60 {
+      %w = command.parameter %parameters, "blk.60.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 61 {
+      %w = command.parameter %parameters, "blk.61.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
+    }
+    case 62 {
+      %w = command.parameter %parameters, "blk.62.attn_gate.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer)
     }
     default {}
   }
@@ -1703,6 +2127,205 @@ command.def public target(@qwen38_execution) @ud_proj_ssm_out_prefill_res(%layer
   command.return
 }
 
+command.def public target(@qwen38_execution) @ud_proj_ssm_out_prefill_res2(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %res: buffer, %y: buffer) where [range(%layer, 0, 64)] {
+  scf.switch %layer {
+    case 0 {
+      %w = command.parameter %parameters, "blk.0.ssm_out.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 1 {
+      %w = command.parameter %parameters, "blk.1.ssm_out.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 2 {
+      %w = command.parameter %parameters, "blk.2.ssm_out.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 4 {
+      %w = command.parameter %parameters, "blk.4.ssm_out.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 5 {
+      %w = command.parameter %parameters, "blk.5.ssm_out.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 6 {
+      %w = command.parameter %parameters, "blk.6.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 8 {
+      %w = command.parameter %parameters, "blk.8.ssm_out.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 9 {
+      %w = command.parameter %parameters, "blk.9.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 10 {
+      %w = command.parameter %parameters, "blk.10.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 12 {
+      %w = command.parameter %parameters, "blk.12.ssm_out.weight" : view<13516800xi8>
+      kernel.launch @ggml_linear_q3_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<13516800xi8>, buffer, buffer)
+    }
+    case 13 {
+      %w = command.parameter %parameters, "blk.13.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 14 {
+      %w = command.parameter %parameters, "blk.14.ssm_out.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 16 {
+      %w = command.parameter %parameters, "blk.16.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 17 {
+      %w = command.parameter %parameters, "blk.17.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 18 {
+      %w = command.parameter %parameters, "blk.18.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 20 {
+      %w = command.parameter %parameters, "blk.20.ssm_out.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 21 {
+      %w = command.parameter %parameters, "blk.21.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 22 {
+      %w = command.parameter %parameters, "blk.22.ssm_out.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 24 {
+      %w = command.parameter %parameters, "blk.24.ssm_out.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 25 {
+      %w = command.parameter %parameters, "blk.25.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 26 {
+      %w = command.parameter %parameters, "blk.26.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 28 {
+      %w = command.parameter %parameters, "blk.28.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 29 {
+      %w = command.parameter %parameters, "blk.29.ssm_out.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 30 {
+      %w = command.parameter %parameters, "blk.30.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 32 {
+      %w = command.parameter %parameters, "blk.32.ssm_out.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 33 {
+      %w = command.parameter %parameters, "blk.33.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 34 {
+      %w = command.parameter %parameters, "blk.34.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 36 {
+      %w = command.parameter %parameters, "blk.36.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 37 {
+      %w = command.parameter %parameters, "blk.37.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 38 {
+      %w = command.parameter %parameters, "blk.38.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 40 {
+      %w = command.parameter %parameters, "blk.40.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 41 {
+      %w = command.parameter %parameters, "blk.41.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 42 {
+      %w = command.parameter %parameters, "blk.42.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 44 {
+      %w = command.parameter %parameters, "blk.44.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 45 {
+      %w = command.parameter %parameters, "blk.45.ssm_out.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 46 {
+      %w = command.parameter %parameters, "blk.46.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 48 {
+      %w = command.parameter %parameters, "blk.48.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 49 {
+      %w = command.parameter %parameters, "blk.49.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 50 {
+      %w = command.parameter %parameters, "blk.50.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 52 {
+      %w = command.parameter %parameters, "blk.52.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 53 {
+      %w = command.parameter %parameters, "blk.53.ssm_out.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 54 {
+      %w = command.parameter %parameters, "blk.54.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 56 {
+      %w = command.parameter %parameters, "blk.56.ssm_out.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 57 {
+      %w = command.parameter %parameters, "blk.57.ssm_out.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 58 {
+      %w = command.parameter %parameters, "blk.58.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 60 {
+      %w = command.parameter %parameters, "blk.60.ssm_out.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 61 {
+      %w = command.parameter %parameters, "blk.61.ssm_out.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 62 {
+      %w = command.parameter %parameters, "blk.62.ssm_out.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    default {}
+  }
+  command.return
+}
+
 command.def public target(@qwen38_execution) @ud_proj_attn_q_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)] {
   scf.switch %layer {
     case 3 {
@@ -1847,6 +2470,81 @@ command.def public target(@qwen38_execution) @ud_proj_attn_q_prefill(%layer: ind
     case 64 {
       %w = command.parameter %parameters, "blk.64.attn_q.weight" : view<51609600xi8>
       kernel.launch @ggml_linear_q6_k_f16_af512[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<51609600xi8>, buffer)
+    }
+    default {}
+  }
+  command.return
+}
+
+command.def public target(@qwen38_execution) @ud_proj_attn_q_prefill_f16(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)] {
+  scf.switch %layer {
+    case 3 {
+      %w = command.parameter %parameters, "blk.3.attn_q.weight" : view<35389440xi8>
+      kernel.launch @ggml_linear_iq4_nl_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<35389440xi8>, buffer)
+    }
+    case 7 {
+      %w = command.parameter %parameters, "blk.7.attn_q.weight" : view<35389440xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<35389440xi8>, buffer)
+    }
+    case 11 {
+      %w = command.parameter %parameters, "blk.11.attn_q.weight" : view<24084480xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<24084480xi8>, buffer)
+    }
+    case 15 {
+      %w = command.parameter %parameters, "blk.15.attn_q.weight" : view<20643840xi8>
+      kernel.launch @ggml_linear_q2_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<20643840xi8>, buffer)
+    }
+    case 19 {
+      %w = command.parameter %parameters, "blk.19.attn_q.weight" : view<24084480xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<24084480xi8>, buffer)
+    }
+    case 23 {
+      %w = command.parameter %parameters, "blk.23.attn_q.weight" : view<35389440xi8>
+      kernel.launch @ggml_linear_q4_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<35389440xi8>, buffer)
+    }
+    case 27 {
+      %w = command.parameter %parameters, "blk.27.attn_q.weight" : view<33423360xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<33423360xi8>, buffer)
+    }
+    case 31 {
+      %w = command.parameter %parameters, "blk.31.attn_q.weight" : view<33423360xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<33423360xi8>, buffer)
+    }
+    case 35 {
+      %w = command.parameter %parameters, "blk.35.attn_q.weight" : view<33423360xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<33423360xi8>, buffer)
+    }
+    case 39 {
+      %w = command.parameter %parameters, "blk.39.attn_q.weight" : view<33423360xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<33423360xi8>, buffer)
+    }
+    case 43 {
+      %w = command.parameter %parameters, "blk.43.attn_q.weight" : view<33423360xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<33423360xi8>, buffer)
+    }
+    case 47 {
+      %w = command.parameter %parameters, "blk.47.attn_q.weight" : view<33423360xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<33423360xi8>, buffer)
+    }
+    case 51 {
+      %w = command.parameter %parameters, "blk.51.attn_q.weight" : view<33423360xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<33423360xi8>, buffer)
+    }
+    case 55 {
+      %w = command.parameter %parameters, "blk.55.attn_q.weight" : view<27033600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<27033600xi8>, buffer)
+    }
+    case 59 {
+      %w = command.parameter %parameters, "blk.59.attn_q.weight" : view<33423360xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<33423360xi8>, buffer)
+    }
+    case 63 {
+      %w = command.parameter %parameters, "blk.63.attn_q.weight" : view<33423360xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<33423360xi8>, buffer)
+    }
+    case 64 {
+      %w = command.parameter %parameters, "blk.64.attn_q.weight" : view<51609600xi8>
+      kernel.launch @ggml_linear_q6_k_f16_af512_o16[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<51609600xi8>, buffer)
     }
     default {}
   }
@@ -2447,6 +3145,81 @@ command.def public target(@qwen38_execution) @ud_proj_attn_output_prefill_res(%l
     case 64 {
       %w = command.parameter %parameters, "blk.64.attn_output.weight" : view<25804800xi8>
       kernel.launch @ggml_linear_q6_k_f16_wmma_residual[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<25804800xi8>, buffer)
+    }
+    default {}
+  }
+  command.return
+}
+
+command.def public target(@qwen38_execution) @ud_proj_attn_output_prefill_res2(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %res: buffer, %y: buffer) where [range(%layer, 0, 64)] {
+  scf.switch %layer {
+    case 3 {
+      %w = command.parameter %parameters, "blk.3.attn_output.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 7 {
+      %w = command.parameter %parameters, "blk.7.attn_output.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 11 {
+      %w = command.parameter %parameters, "blk.11.attn_output.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 15 {
+      %w = command.parameter %parameters, "blk.15.attn_output.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 19 {
+      %w = command.parameter %parameters, "blk.19.attn_output.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 23 {
+      %w = command.parameter %parameters, "blk.23.attn_output.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 27 {
+      %w = command.parameter %parameters, "blk.27.attn_output.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 31 {
+      %w = command.parameter %parameters, "blk.31.attn_output.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 35 {
+      %w = command.parameter %parameters, "blk.35.attn_output.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 39 {
+      %w = command.parameter %parameters, "blk.39.attn_output.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 43 {
+      %w = command.parameter %parameters, "blk.43.attn_output.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 47 {
+      %w = command.parameter %parameters, "blk.47.attn_output.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 51 {
+      %w = command.parameter %parameters, "blk.51.attn_output.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 55 {
+      %w = command.parameter %parameters, "blk.55.attn_output.weight" : view<16711680xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<16711680xi8>, buffer, buffer)
+    }
+    case 59 {
+      %w = command.parameter %parameters, "blk.59.attn_output.weight" : view<17694720xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<17694720xi8>, buffer, buffer)
+    }
+    case 63 {
+      %w = command.parameter %parameters, "blk.63.attn_output.weight" : view<21626880xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<21626880xi8>, buffer, buffer)
+    }
+    case 64 {
+      %w = command.parameter %parameters, "blk.64.attn_output.weight" : view<25804800xi8>
+      kernel.launch @ggml_linear_q6_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<25804800xi8>, buffer, buffer)
     }
     default {}
   }
@@ -4589,6 +5362,273 @@ command.def public target(@qwen38_execution) @ud_proj_ffn_down_prefill_res(%laye
   command.return
 }
 
+command.def public target(@qwen38_execution) @ud_proj_ffn_down_prefill_res2(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %res: buffer, %y: buffer) where [range(%layer, 0, 64)] {
+  scf.switch %layer {
+    case 0 {
+      %w = command.parameter %parameters, "blk.0.ffn_down.weight" : view<34119680xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<34119680xi8>, buffer, buffer)
+    }
+    case 1 {
+      %w = command.parameter %parameters, "blk.1.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 2 {
+      %w = command.parameter %parameters, "blk.2.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 3 {
+      %w = command.parameter %parameters, "blk.3.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 4 {
+      %w = command.parameter %parameters, "blk.4.ffn_down.weight" : view<50135040xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<50135040xi8>, buffer, buffer)
+    }
+    case 5 {
+      %w = command.parameter %parameters, "blk.5.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 6 {
+      %w = command.parameter %parameters, "blk.6.ffn_down.weight" : view<50135040xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<50135040xi8>, buffer, buffer)
+    }
+    case 7 {
+      %w = command.parameter %parameters, "blk.7.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 8 {
+      %w = command.parameter %parameters, "blk.8.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 9 {
+      %w = command.parameter %parameters, "blk.9.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 10 {
+      %w = command.parameter %parameters, "blk.10.ffn_down.weight" : view<34119680xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<34119680xi8>, buffer, buffer)
+    }
+    case 11 {
+      %w = command.parameter %parameters, "blk.11.ffn_down.weight" : view<34119680xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<34119680xi8>, buffer, buffer)
+    }
+    case 12 {
+      %w = command.parameter %parameters, "blk.12.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 13 {
+      %w = command.parameter %parameters, "blk.13.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_q3_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 14 {
+      %w = command.parameter %parameters, "blk.14.ffn_down.weight" : view<34119680xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<34119680xi8>, buffer, buffer)
+    }
+    case 15 {
+      %w = command.parameter %parameters, "blk.15.ffn_down.weight" : view<28549120xi8>
+      kernel.launch @ggml_linear_iq2_s_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<28549120xi8>, buffer, buffer)
+    }
+    case 16 {
+      %w = command.parameter %parameters, "blk.16.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 17 {
+      %w = command.parameter %parameters, "blk.17.ffn_down.weight" : view<34119680xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<34119680xi8>, buffer, buffer)
+    }
+    case 18 {
+      %w = command.parameter %parameters, "blk.18.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 19 {
+      %w = command.parameter %parameters, "blk.19.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 20 {
+      %w = command.parameter %parameters, "blk.20.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 21 {
+      %w = command.parameter %parameters, "blk.21.ffn_down.weight" : view<50135040xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<50135040xi8>, buffer, buffer)
+    }
+    case 22 {
+      %w = command.parameter %parameters, "blk.22.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 23 {
+      %w = command.parameter %parameters, "blk.23.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 24 {
+      %w = command.parameter %parameters, "blk.24.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 25 {
+      %w = command.parameter %parameters, "blk.25.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 26 {
+      %w = command.parameter %parameters, "blk.26.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 27 {
+      %w = command.parameter %parameters, "blk.27.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 28 {
+      %w = command.parameter %parameters, "blk.28.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 29 {
+      %w = command.parameter %parameters, "blk.29.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 30 {
+      %w = command.parameter %parameters, "blk.30.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 31 {
+      %w = command.parameter %parameters, "blk.31.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 32 {
+      %w = command.parameter %parameters, "blk.32.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 33 {
+      %w = command.parameter %parameters, "blk.33.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 34 {
+      %w = command.parameter %parameters, "blk.34.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 35 {
+      %w = command.parameter %parameters, "blk.35.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 36 {
+      %w = command.parameter %parameters, "blk.36.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 37 {
+      %w = command.parameter %parameters, "blk.37.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 38 {
+      %w = command.parameter %parameters, "blk.38.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 39 {
+      %w = command.parameter %parameters, "blk.39.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 40 {
+      %w = command.parameter %parameters, "blk.40.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 41 {
+      %w = command.parameter %parameters, "blk.41.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 42 {
+      %w = command.parameter %parameters, "blk.42.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 43 {
+      %w = command.parameter %parameters, "blk.43.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 44 {
+      %w = command.parameter %parameters, "blk.44.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 45 {
+      %w = command.parameter %parameters, "blk.45.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 46 {
+      %w = command.parameter %parameters, "blk.46.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 47 {
+      %w = command.parameter %parameters, "blk.47.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 48 {
+      %w = command.parameter %parameters, "blk.48.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 49 {
+      %w = command.parameter %parameters, "blk.49.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 50 {
+      %w = command.parameter %parameters, "blk.50.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 51 {
+      %w = command.parameter %parameters, "blk.51.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 52 {
+      %w = command.parameter %parameters, "blk.52.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 53 {
+      %w = command.parameter %parameters, "blk.53.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 54 {
+      %w = command.parameter %parameters, "blk.54.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 55 {
+      %w = command.parameter %parameters, "blk.55.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 56 {
+      %w = command.parameter %parameters, "blk.56.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 57 {
+      %w = command.parameter %parameters, "blk.57.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 58 {
+      %w = command.parameter %parameters, "blk.58.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 59 {
+      %w = command.parameter %parameters, "blk.59.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 60 {
+      %w = command.parameter %parameters, "blk.60.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 61 {
+      %w = command.parameter %parameters, "blk.61.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 62 {
+      %w = command.parameter %parameters, "blk.62.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 63 {
+      %w = command.parameter %parameters, "blk.63.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 64 {
+      %w = command.parameter %parameters, "blk.64.ffn_down.weight" : view<73113600xi8>
+      kernel.launch @ggml_linear_q6_k_f16_kres_persist[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<73113600xi8>, buffer, buffer)
+    }
+    default {}
+  }
+  command.return
+}
+
 command.def public target(@qwen38_execution) @ud_proj_ffn_swiglu_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)] {
   scf.switch %layer {
     case 0 {
@@ -5182,6 +6222,273 @@ command.def public target(@qwen38_execution) @ud_proj_ffn_down_prefill_res_kstri
     case 64 {
       %w = command.parameter %parameters, "blk.64.ffn_down.weight" : view<73113600xi8>
       kernel.launch @ggml_linear_q6_k_f16_wmma_residual_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, index, buffer, view<73113600xi8>, buffer)
+    }
+    default {}
+  }
+  command.return
+}
+
+command.def public target(@qwen38_execution) @ud_proj_ffn_down_prefill_res2_kstride(%layer: index, %tok_cap: index, %k: index, %w_k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %res: buffer, %y: buffer) where [range(%layer, 0, 64)] {
+  scf.switch %layer {
+    case 0 {
+      %w = command.parameter %parameters, "blk.0.ffn_down.weight" : view<34119680xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<34119680xi8>, buffer, buffer)
+    }
+    case 1 {
+      %w = command.parameter %parameters, "blk.1.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 2 {
+      %w = command.parameter %parameters, "blk.2.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 3 {
+      %w = command.parameter %parameters, "blk.3.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 4 {
+      %w = command.parameter %parameters, "blk.4.ffn_down.weight" : view<50135040xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<50135040xi8>, buffer, buffer)
+    }
+    case 5 {
+      %w = command.parameter %parameters, "blk.5.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 6 {
+      %w = command.parameter %parameters, "blk.6.ffn_down.weight" : view<50135040xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<50135040xi8>, buffer, buffer)
+    }
+    case 7 {
+      %w = command.parameter %parameters, "blk.7.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 8 {
+      %w = command.parameter %parameters, "blk.8.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 9 {
+      %w = command.parameter %parameters, "blk.9.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 10 {
+      %w = command.parameter %parameters, "blk.10.ffn_down.weight" : view<34119680xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<34119680xi8>, buffer, buffer)
+    }
+    case 11 {
+      %w = command.parameter %parameters, "blk.11.ffn_down.weight" : view<34119680xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<34119680xi8>, buffer, buffer)
+    }
+    case 12 {
+      %w = command.parameter %parameters, "blk.12.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 13 {
+      %w = command.parameter %parameters, "blk.13.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_q3_k_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 14 {
+      %w = command.parameter %parameters, "blk.14.ffn_down.weight" : view<34119680xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<34119680xi8>, buffer, buffer)
+    }
+    case 15 {
+      %w = command.parameter %parameters, "blk.15.ffn_down.weight" : view<28549120xi8>
+      kernel.launch @ggml_linear_iq2_s_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<28549120xi8>, buffer, buffer)
+    }
+    case 16 {
+      %w = command.parameter %parameters, "blk.16.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 17 {
+      %w = command.parameter %parameters, "blk.17.ffn_down.weight" : view<34119680xi8>
+      kernel.launch @ggml_linear_iq3_xxs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<34119680xi8>, buffer, buffer)
+    }
+    case 18 {
+      %w = command.parameter %parameters, "blk.18.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 19 {
+      %w = command.parameter %parameters, "blk.19.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 20 {
+      %w = command.parameter %parameters, "blk.20.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 21 {
+      %w = command.parameter %parameters, "blk.21.ffn_down.weight" : view<50135040xi8>
+      kernel.launch @ggml_linear_q4_k_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<50135040xi8>, buffer, buffer)
+    }
+    case 22 {
+      %w = command.parameter %parameters, "blk.22.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 23 {
+      %w = command.parameter %parameters, "blk.23.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 24 {
+      %w = command.parameter %parameters, "blk.24.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 25 {
+      %w = command.parameter %parameters, "blk.25.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 26 {
+      %w = command.parameter %parameters, "blk.26.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 27 {
+      %w = command.parameter %parameters, "blk.27.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 28 {
+      %w = command.parameter %parameters, "blk.28.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 29 {
+      %w = command.parameter %parameters, "blk.29.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 30 {
+      %w = command.parameter %parameters, "blk.30.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 31 {
+      %w = command.parameter %parameters, "blk.31.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 32 {
+      %w = command.parameter %parameters, "blk.32.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 33 {
+      %w = command.parameter %parameters, "blk.33.ffn_down.weight" : view<38297600xi8>
+      kernel.launch @ggml_linear_iq3_s_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<38297600xi8>, buffer, buffer)
+    }
+    case 34 {
+      %w = command.parameter %parameters, "blk.34.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 35 {
+      %w = command.parameter %parameters, "blk.35.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 36 {
+      %w = command.parameter %parameters, "blk.36.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 37 {
+      %w = command.parameter %parameters, "blk.37.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 38 {
+      %w = command.parameter %parameters, "blk.38.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 39 {
+      %w = command.parameter %parameters, "blk.39.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 40 {
+      %w = command.parameter %parameters, "blk.40.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 41 {
+      %w = command.parameter %parameters, "blk.41.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 42 {
+      %w = command.parameter %parameters, "blk.42.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 43 {
+      %w = command.parameter %parameters, "blk.43.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 44 {
+      %w = command.parameter %parameters, "blk.44.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 45 {
+      %w = command.parameter %parameters, "blk.45.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 46 {
+      %w = command.parameter %parameters, "blk.46.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 47 {
+      %w = command.parameter %parameters, "blk.47.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 48 {
+      %w = command.parameter %parameters, "blk.48.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 49 {
+      %w = command.parameter %parameters, "blk.49.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 50 {
+      %w = command.parameter %parameters, "blk.50.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 51 {
+      %w = command.parameter %parameters, "blk.51.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 52 {
+      %w = command.parameter %parameters, "blk.52.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 53 {
+      %w = command.parameter %parameters, "blk.53.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 54 {
+      %w = command.parameter %parameters, "blk.54.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 55 {
+      %w = command.parameter %parameters, "blk.55.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 56 {
+      %w = command.parameter %parameters, "blk.56.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 57 {
+      %w = command.parameter %parameters, "blk.57.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 58 {
+      %w = command.parameter %parameters, "blk.58.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 59 {
+      %w = command.parameter %parameters, "blk.59.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 60 {
+      %w = command.parameter %parameters, "blk.60.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 61 {
+      %w = command.parameter %parameters, "blk.61.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 62 {
+      %w = command.parameter %parameters, "blk.62.ffn_down.weight" : view<47349760xi8>
+      kernel.launch @ggml_linear_iq4_xs_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<47349760xi8>, buffer, buffer)
+    }
+    case 63 {
+      %w = command.parameter %parameters, "blk.63.ffn_down.weight" : view<61276160xi8>
+      kernel.launch @ggml_linear_q5_k_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<61276160xi8>, buffer, buffer)
+    }
+    case 64 {
+      %w = command.parameter %parameters, "blk.64.ffn_down.weight" : view<73113600xi8>
+      kernel.launch @ggml_linear_q6_k_f16_kres_persist_kstride[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<73113600xi8>, buffer, buffer)
     }
     default {}
   }

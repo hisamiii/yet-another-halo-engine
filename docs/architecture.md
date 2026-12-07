@@ -42,17 +42,17 @@ Prefill processes up to `2048` tokens per epoch (`qwen38.npu.ffn_enabled = 1`, a
 
 1. **Phase 1a (GPU):** On layer 0 runs `attn_norm`; on layers `1..63` runs fused `gpu_unpack_down_rmsnorm_f16_2048` (unfolding previous layer's NPU FFN `C_down` directly into `residual` and computing fragment-major atiled F16 `attn_norm` in a single pass), followed by single-launch `gpu_pack_a_bfp16_2048`.
 2. **Phase 1b (Concurrent GPU + 32-core NPU):**
-   - **GDN layers (48):** NPU runs single-dispatch `M = 2048` `@npu_proj_2048_3584` (`qkv_hi[6656..10240)`) followed by `@npu_proj_2048_6144` (`attn_gate` `z`), concurrently with GPU `qkv_lo[0..6656)` + `alpha` + `beta`. As soon as `qkv_hi` finishes, GPU joins it (still concurrent with NPU `attn_gate`) and runs `unpack_qkv_hi`, block-16 parallel causal convolution, and chunkwise WY-transform GDN (`model/gen_gdn_chunk.py`, `C = 32`).
+   - **GDN layers (48):** NPU runs single-dispatch `M = 2048` `@npu_proj_2048_3584` (`qkv_hi[6656..10240)`) followed by `@npu_proj_2048_6144` (`attn_gate` `z`), concurrently with GPU `qkv_lo[0..6656)` + fused `alpha+beta` (`@ggml_linear_q8_0_ab48_f16_wmma`). As soon as `qkv_hi` finishes, GPU joins it (still concurrent with NPU `attn_gate`) and runs `unpack_qkv_hi`, block-16 parallel causal convolution, and state-stationary chunkwise WY-transform GDN (`model/gen_gdn_chunk.py`, `C = 32`, `DNO16` F16 output).
    - **Attention layers (16):** NPU runs single-dispatch `M = 2048` `@npu_proj_2048_6144` (`attn_q[6144..12288)`), concurrently with GPU `attn_q[0..6144)`, `attn_k`, `attn_v`, `q_prep_lo`, and KV8 `kv_prep`.
 3. **Phase 1c:**
-   - **GDN:** GPU unpacks `z`, runs `gdn_norm_gate_f16`, `ssm_out`, `post_attention_norm`, and `pack_a_2048`.
-   - **Attention (short context `start_pos < 8224` or multi-span):** GPU unpacks `qg_hi`, runs `q_prep_hi`, full-GPU `fa2x32` FlashAttention, `attn_output`, `post_attention_norm`, and `pack_a_2048`.
+   - **GDN:** GPU unpacks `z` into F16 (`@gpu_unpack_c_bf16_f16_2048`), runs `gdn_norm_gate_f16in_f16_prefill`, persistent residual-add `ssm_out` (`kres_persist` ping-pong `%residual -> %res_mid`), `post_attention_norm`, and `pack_a_2048`.
+   - **Attention (short context `start_pos < 8224` or multi-span):** GPU unpacks `qg_hi`, runs `q_prep_hi`, full-GPU `fa2x32` FlashAttention, persistent residual-add `attn_output`, `post_attention_norm`, and `pack_a_2048`.
    - **Attention (long context, single-span `start_pos >= 8224`):** runs the overlapped **3-GPU / 1-NPU KV-head FlashAttention split** described below.
 
 ### Phase 2: Strict 50/50 SwiGLU FFN (`I_gpu = 8704`, `I_npu = 8704`)
 
 1. **NPU (`model/gen_npu_ffn.py`, 32 AIE2P cores, 4 M-groups x 8 N-slices, `TK = 256`):** runs `@npu_ffn_swiglu_1024_lo` -> (if `tokens > 1024`) `@npu_ffn_swiglu_1024_hi` -> single-dispatch `@npu_ffn_down_2048` over rows `[8704..17408)` using ping-pong weight banks.
-2. **GPU (concurrent):** runs 192-VGPR fused `af512_sw` SwiGLU + `ffn_down` residual GEMM over rows `[0..8704)` while concurrently pre-decoding layer `L + 1` NPU weights (`W_gu`, `W_down`, `W_p1`, and `W_qkv_hi` for GDN) into the opposite ping-pong bank.
+2. **GPU (concurrent):** runs 192-VGPR fused `af512_sw` SwiGLU + persistent `kres_persist` `ffn_down` residual GEMM (`%res_mid -> %residual`) over rows `[0..8704)` while concurrently pre-decoding layer `L + 1` NPU weights (`W_gu`, `W_down`, `W_p1`, and `W_qkv_hi` for GDN) into the opposite ping-pong bank.
 
 ## 3-GPU / 1-NPU FlashAttention split (`model/gen_npu_attn.py`, `model/gen_gpu_attn_npu.py`)
 
@@ -77,7 +77,7 @@ Full-attention prefill runs `qwen38_attention_spans_f16_matrix` (and its split/t
 
 All 12 GGML formats in `UD-IQ4_XS` have native GPU kernels with zero host dequantization:
 
-- **Prefill (`AF512`):** `ud_f16_wmma.loom` + `wide1024/kernel/linear_*` consume fragment-major atiled F16 activations (`bpre` prefetch, LDS IQ3 lookup grids, F16S IQ3/IQ2 decode, 192-VGPR fused `af512_sw` SwiGLU, fused `res_f32`/`res_f16` residual adds).
+- **Prefill (`AF512` / `kres_persist`):** `ud_f16_wmma.loom` + `wide1024/kernel/linear_*` consume fragment-major atiled F16 activations with `v_fma_mix_f16` direct-LDS-store decoders (`Q2_K`/`Q3_K`/`Q4_K`/`Q5_K`), `bpre1 + scf.schedule.fence` (`fence_cf`, all 51 active prefill GEMM kernels `<= 192 VGPR` = 2 WGs/WGP), LDS IQ3/IQ4 lookup grids, `O16` (`f16` output) on `attn_qkv`/`attn_gate`/`attn_q`, fused `ab48` Q8_0 `alpha+beta`, 192-VGPR fused `af512_sw` SwiGLU, persistent 1-WG-per-N-tile `kres_persist` residual-add GEMMs (`%res -> %y` ping-pong), and Layer 63 last-token O+FFN trim when `draft_depth = 0`.
 - **Decode (`Q8_1 x4`):** `ud_q8_1_x4.loom` runs bandwidth-bound GEMVs with on-the-fly Q8_1 quantized activations and native GGML dot products, paired with split-KV8 decode attention (`attention_kv8_decode_split.loom`) and checkpoint MTP speculative verification (`draft_depth = 3`).
 
 ## Presets (`model/model.json`)

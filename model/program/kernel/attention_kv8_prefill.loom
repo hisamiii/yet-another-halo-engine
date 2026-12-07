@@ -3,6 +3,7 @@
 func.decl @qwen38_input_position(%mixed: index, %capacity: index, %inputs: buffer, %input: index, %lane: index, %linear_position: i32) -> (i32)
 template.decl @qwen38.attention.rope_text_value(%position: i32, %lane0: index, %normalized_head: buffer) -> (f32)
 template.decl @qwen38.attention.query_prepare(%head: index, %token0: index, %lane: index, %control: buffer, %epsilon: f32, %query_gate_projection: buffer, %norm_weight: buffer, %query: buffer, %gate: buffer, %source_position_base: i32, %control_origin: offset, %token_begin: index, %mixed_inputs: index, %input_tokens: buffer)
+template.decl @qwen38.attention.query_prepare_f16(%head: index, %token0: index, %lane: index, %control: buffer, %epsilon: f32, %query_gate_projection: buffer, %norm_weight: buffer, %query: buffer, %gate: buffer, %source_position_base: i32, %control_origin: offset, %token_begin: index, %mixed_inputs: index, %input_tokens: buffer)
 template.decl @qwen38.attention.query_prepare_half(%local_head: index, %head_base: index, %token0: index, %lane: index, %control: buffer, %epsilon: f32, %half_projection: buffer, %norm_weight: buffer, %query: buffer, %gate: buffer, %source_position_base: i32, %control_origin: offset, %token_begin: index, %mixed_inputs: index, %input_tokens: buffer)
 func.decl @qwen38_kv_position(%logical_capacity: index, %map: buffer, %map_origin: offset, %position: index, %pool_capacity: index) -> (index)
 template.decl @qwen38.attention.kv_prepare(%logical_capacity: index, %head: index, %token0: index, %lane: index, %control: buffer, %epsilon: f32, %key_projection: buffer, %value_projection: buffer, %norm_weight: buffer, %key_cache: buffer, %value_cache: buffer, %source_position_base: i32, %control_origin: offset, %token_begin: index, %key_origin: offset, %value_origin: offset, %map: buffer, %map_origin: offset, %pool_capacity: index, %mixed_inputs: index, %input_tokens: buffer)
@@ -63,6 +64,68 @@ template.def<@qwen38.attention.query_prepare> device @qwen38_attention_query_pre
     %gate_value = scalar.logisticf<afn> %raw_gate : f32
     view.store %rotated, %query_view[%token, %output_index] : f32, view<[%token_count]x6144xf32>
     view.store %gate_value, %gate_view[%token, %output_index] : f32, view<[%token_count]x6144xf32>
+  }
+  template.return
+}
+
+// F16-in / F16-out variant of query_prepare for wide O16 prefill (halves QG read + Q/gate write DRAM).
+template.def<@qwen38.attention.query_prepare_f16> device @qwen38_attention_query_prepare_f16(%head: index, %token0: index, %lane: index, %control: buffer, %epsilon: f32, %query_gate_projection: buffer, %norm_weight: buffer, %query: buffer, %gate: buffer, %source_position_base: i32, %control_origin: offset, %token_begin: index, %mixed_inputs: index, %input_tokens: buffer) {
+  %c0 = index.constant 0 : index
+  %c0_offset = index.constant 0 : offset
+  %c256 = index.constant 256 : index
+  %c512 = index.constant 512 : index
+  %control_view = buffer.view %control[%control_origin] : buffer -> view<2xi32>
+  %token_count_i32 = view.load %control_view[%c0] : view<2xi32> -> i32
+  %token_count0 = index.cast %token_count_i32 : i32 to index
+  %token_count = index.assume %token_count0 [range(%token_count0, 1, 2048)] : index
+  %token_active = index.cmp ult, %token0, %token_count : index
+  scf.if %token_active {
+    %token = index.assume %token0 [lt(%token0, %token_count)] : index
+    %position_base0 = index.cast %source_position_base : i32 to index
+    %position_base = index.assume %position_base0 [range(%position_base0, 0, 262143)] : index
+    %position = index.add %position_base, %token : index
+    %linear_position = index.cast %position : index to i32
+    %input = index.add %token_begin, %token : index
+    %input_cap_q = index.constant 2048 : index
+    %position_i32 = func.call @qwen38_input_position(%mixed_inputs, %input_cap_q, %input_tokens, %input, %lane, %linear_position) : (index, index, buffer, index, index, i32) -> (i32)
+    %projection_row_bytes = index.constant 24576 : offset
+    %activation_row_bytes = index.constant 12288 : offset
+    %projection_origin = index.scale %token_begin, %projection_row_bytes : index, offset -> offset
+    %activation_origin = index.scale %token_begin, %activation_row_bytes : index, offset -> offset
+    %projection_view = buffer.view %query_gate_projection[%projection_origin] : buffer -> view<[%token_count]x12288xf16>
+    %weight_view = buffer.view %norm_weight[%c0_offset] : buffer -> view<256xf32>
+    %query_view = buffer.view %query[%activation_origin] : buffer -> view<[%token_count]x6144xf16>
+    %gate_view = buffer.view %gate[%activation_origin] : buffer -> view<[%token_count]x6144xf16>
+    %head_projection_base = index.mul %head, %c512 : index
+    %query_index = index.add %head_projection_base, %lane : index
+    %gate_head_base = index.add %head_projection_base, %c256 : index
+    %gate_index = index.add %gate_head_base, %lane : index
+    %output_head_base = index.mul %head, %c256 : index
+    %output_index = index.add %output_head_base, %lane : index
+    %raw_query_h = view.load %projection_view[%token, %query_index] : view<[%token_count]x12288xf16> -> f16
+    %raw_gate_h = view.load %projection_view[%token, %gate_index] : view<[%token_count]x12288xf16> -> f16
+    %raw_query = scalar.extf %raw_query_h : f16 to f32
+    %raw_gate = scalar.extf %raw_gate_h : f16 to f32
+    %square = scalar.mulf<reassoc|nnan|ninf|nsz|contract> %raw_query, %raw_query : f32
+    %sum = kernel.workgroup.reduce<addf> %square : f32
+    %head_size_f32 = scalar.constant 256.0 : f32
+    %mean = scalar.divf<nnan|ninf|nsz|arcp> %sum, %head_size_f32 : f32
+    %biased_mean = scalar.addf<nnan|ninf|nsz> %mean, %epsilon : f32
+    %inverse_rms = scalar.rsqrtf<nnan|ninf|nsz|afn> %biased_mean : f32
+    %weight = view.load %weight_view[%lane] : view<256xf32> -> f32
+    %normalized0 = scalar.mulf<nnan|ninf|nsz> %raw_query, %inverse_rms : f32
+    %normalized = scalar.mulf<nnan|ninf|nsz> %normalized0, %weight : f32
+    %scratch_bytes = index.constant 1024 : offset
+    %scratch = buffer.alloca<workgroup> align(16) %scratch_bytes : buffer
+    %scratch_view = buffer.view %scratch[%c0_offset] : buffer -> view<256xf32>
+    view.store %normalized, %scratch_view[%lane] : f32, view<256xf32>
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    %rotated = template.apply<@qwen38.attention.rope_text_value>(%position_i32, %lane, %scratch) : (i32, index, buffer) -> (f32)
+    %gate_value = scalar.logisticf<afn> %raw_gate : f32
+    %rot_h = scalar.fptrunc %rotated : f32 to f16
+    %gate_h = scalar.fptrunc %gate_value : f32 to f16
+    view.store %rot_h, %query_view[%token, %output_index] : f16, view<[%token_count]x6144xf16>
+    view.store %gate_h, %gate_view[%token, %output_index] : f16, view<[%token_count]x6144xf16>
   }
   template.return
 }

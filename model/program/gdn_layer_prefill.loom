@@ -14,17 +14,22 @@ command.decl @ud_proj_ffn_gate_decode(%layer: index, %tok: index, %k: index, %n:
 command.decl @ud_proj_ffn_up_decode(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
 command.decl @ud_proj_ffn_down_decode_res(%layer: index, %tok: index, %k: index, %n: index) launch(%parameters: buffer, %q8_in: buffer, %out: buffer) where [range(%layer, 0, 64)]
 command.decl @ud_proj_attn_qkv_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_attn_qkv_prefill_f16(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
 command.decl @ud_proj_attn_gate_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_attn_gate_prefill_f16(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
 command.decl @ud_proj_ssm_out_prefill_res(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_ssm_out_prefill_res2(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %res: buffer, %y: buffer) where [range(%layer, 0, 64)]
 command.decl @ud_proj_ffn_gate_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
 command.decl @ud_proj_ffn_up_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
 command.decl @ud_proj_ffn_swiglu_prefill(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
 command.decl @ud_proj_ffn_down_prefill_res(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)]
+command.decl @ud_proj_ffn_down_prefill_res2(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %res: buffer, %y: buffer) where [range(%layer, 0, 64)]
 
 kernel.decl @ggml_quantize_q8_1_x4_f32(%token_count: index, %input_size: index) launch(%token_count_data: index, %input_size_data: index, %input: buffer, %output: buffer)
 kernel.decl @ud_swiglu_q8_1_x4_f32(%token_count: index) launch(%token_count_data: index, %gate: buffer, %up: buffer, %output_q8: buffer)
 kernel.decl @ggml_linear_q8_0_q8_1_x4_ud(%token_count: index, %input_size: index, %output_size: index) launch(%token_count_data: index, %input_size_data: index, %output_size_data: index, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @ggml_linear_q8_0_f16_wmma(%token_count: index, %input_size: index, %output_size: index) launch(%control: buffer, %input_size_data: index, %output_size_data: index, %input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @ggml_linear_q8_0_ab48_f16_wmma(%token_count: index, %input_size: index) launch(%control: buffer, %input_size_data: index, %input: buffer, %w_alpha: buffer, %w_beta: buffer, %y_alpha: buffer, %y_beta: buffer)
 
 kernel.decl @qwen38_rmsnorm_f32_prefill(%token_count: index) launch(%token_count_data: index, %epsilon: f32, %input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @qwen38_rmsnorm_f16_prefill(%token_count: index) launch(%token_count_data: index, %epsilon: f32, %input: buffer, %weight: buffer, %output: buffer)
@@ -38,16 +43,33 @@ kernel.decl @qwen38_gdn_recurrent_prefill(%token_count: index) launch(%token_cou
 kernel.decl @qwen38_gdn_recurrent_prefill_read_only(%token_count: index) launch(%token_count_data: buffer, %qkv_silu: buffer, %qk_inverse_norm: buffer, %alpha: buffer, %beta: buffer, %ssm_a: buffer, %dt_bias: buffer, %state: buffer, %raw_output: buffer)
 kernel.decl @qwen38_gdn_norm_gate_prefill(%live_rows: index) launch(%token_capacity: index, %control: buffer, %rms_epsilon: f32, %raw_output: buffer, %norm_weight: buffer, %z: buffer, %output: buffer)
 kernel.decl @qwen38_gdn_norm_gate_f16_prefill(%live_rows: index) launch(%token_capacity: index, %control: buffer, %rms_epsilon: f32, %raw_output: buffer, %norm_weight: buffer, %z: buffer, %output: buffer)
+kernel.decl @qwen38_gdn_norm_gate_f16in_f16_prefill(%live_rows: index) launch(%token_capacity: index, %control: buffer, %rms_epsilon: f32, %raw_output: buffer, %norm_weight: buffer, %z: buffer, %output: buffer)
 kernel.decl @qwen38_gdn_capture_transition_depth4() launch(%qkv: buffer, %alpha: buffer, %beta: buffer, %transition: buffer)
 kernel.decl @qwen38_gdn_conv_spans(%span_capacity: index) launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %epsilon: f32, %qkv: buffer, %weight: buffer, %state: buffer, %output: buffer, %inverse_norm: buffer)
 kernel.decl @qwen38_gdn_conv_snapshot_spans(%span_capacity: index) launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %state: buffer, %snapshot: buffer)
 kernel.decl @qwen38_gdn_conv_parallel_spans(%token_count: index, %span_capacity: index) launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %epsilon: f32, %qkv: buffer, %weight: buffer, %snapshot: buffer, %state: buffer, %output: buffer, %inverse_norm: buffer)
+kernel.decl @qwen38_gdn_conv_parallel_f16_spans(%token_count: index, %span_capacity: index) launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %epsilon: f32, %qkv: buffer, %weight: buffer, %snapshot: buffer, %state: buffer, %output: buffer)
 kernel.decl @qwen38_gdn_recurrent_spans(%span_capacity: index) launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer)
 kernel.decl @qwen38_gdn_chunk_spans(%span_capacity: index) launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer)
+kernel.decl @qwen38_gdn_chunk_f16_spans(%span_capacity: index) launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer)
 kernel.decl @qwen38_gdn_recurrent_tail_spans(%span_capacity: index) launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer)
+kernel.decl @qwen38_gdn_recurrent_tail_f16_spans(%span_capacity: index) launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer)
 kernel.decl @qwen38_gdn_conv_verify_spans(%span_capacity: index) launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %epsilon: f32, %qkv: buffer, %weight: buffer, %state: buffer, %output: buffer, %inverse_norm: buffer)
 kernel.decl @qwen38_gdn_recurrent_verify_spans(%span_capacity: index) launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer)
 kernel.decl @qwen38_gdn_capture_spans(%span_capacity: index, %width: index) launch(%token_capacity: index, %width_argument: index, %epoch: buffer, %qkv: buffer, %alpha: buffer, %beta: buffer, %capture: buffer, %layer_origin: offset)
+
+// Sequential conv -> chunked DNSS -> tail stage for concurrent overlap with attn_gate (z).
+command.def target(@qwen38_execution) @qwen38_gdn_conv_chunk_f16_stage(%token_count: index, %live_spans: index, %span_capacity: index, %layer_conv_offset: offset, %layer_rec_offset: offset) launch(%epoch: buffer, %rows: buffer, %qkv: buffer, %conv_weight: view<40960xf32>, %alpha: buffer, %beta: buffer, %ssm_a: view<48xf32>, %dt_bias: view<48xf32>, %gdn_state: buffer, %qkv_silu: buffer, %qk_inverse_norm: buffer, %raw_gdn: buffer) where [range(%token_count, 1, 2048), range(%span_capacity, 0, 2147483647)] {
+  %epsilon = scalar.constant 9.9999999999999995e-07 : f32
+  %conv_history_bytes = index.constant 122880 : offset
+  %snap_bytes = index.scale %span_capacity, %conv_history_bytes : index, offset -> offset
+  %conv_snap = buffer.alloca<global> align(256) %snap_bytes : buffer
+  kernel.launch @qwen38_gdn_conv_snapshot_spans[%live_spans](%epoch, %rows, %layer_conv_offset, %gdn_state, %conv_snap) : [index](buffer, buffer, offset, buffer, buffer)
+  kernel.launch @qwen38_gdn_conv_parallel_f16_spans[%token_count, %live_spans](%epoch, %rows, %layer_conv_offset, %epsilon, %qkv, %conv_weight, %conv_snap, %gdn_state, %qkv_silu) : [index, index](buffer, buffer, offset, f32, buffer, view<40960xf32>, buffer, buffer, buffer)
+  kernel.launch @qwen38_gdn_chunk_f16_spans[%live_spans](%epoch, %rows, %layer_rec_offset, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %gdn_state, %raw_gdn) : [index](buffer, buffer, offset, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, buffer, buffer)
+  kernel.launch @qwen38_gdn_recurrent_tail_f16_spans[%live_spans](%epoch, %rows, %layer_rec_offset, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %gdn_state, %raw_gdn) : [index](buffer, buffer, offset, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, buffer, buffer)
+  command.return
+}
 
 command.def public target(@qwen38_execution) @qwen38_gdn_layer_prefill(%live_rows: index, %live_spans: index, %token_count: index, %requested_schedule_token_count: index, %layer: index, %gdn_ordinal: index, %verification_depth: index, %span_capacity: index) launch(%parameters: buffer, %residual: buffer, %gdn_state: buffer, %token_count_data: buffer, %transition_capture: buffer, %rows: buffer) where [range(%token_count, 1, 2048), range(%requested_schedule_token_count, 1, 2048), range(%layer, 0, 63), range(%gdn_ordinal, 0, 47), range(%verification_depth, 0, 8), range(%span_capacity, 0, 2147483647)] {
   %token_capacity = index.constant 2048 : index
@@ -75,6 +97,11 @@ command.def public target(@qwen38_execution) @qwen38_gdn_layer_prefill(%live_row
   %narrow_tokens = index.cmp ule, %token_count, %c8 : index
   %uses_cohort = scalar.ori %isolated_verification, %narrow_tokens : i1
   %cohort_rows = scf.select %isolated_verification, %c4, %token_count : index
+  %c_true_g = scalar.constant true : i1
+  %not_verifying = scalar.xori %verifying, %c_true_g : i1
+  %not_cohort = scalar.xori %uses_cohort, %c_true_g : i1
+  %spans_no_verify = scalar.andi %uses_spans, %not_verifying : i1
+  %use_f16_pipe = scalar.andi %spans_no_verify, %not_cohort : i1
 
   %attention_norm_weight = command.parameter %parameters, "blk.{}.attn_norm.weight"[%layer] : view<5120xf32>
   %post_attention_norm_weight = command.parameter %parameters, "blk.{}.post_attention_norm.weight"[%layer] : view<5120xf32>
@@ -124,11 +151,17 @@ command.def public target(@qwen38_execution) @qwen38_gdn_layer_prefill(%live_row
     }
   } else {
     kernel.launch @qwen38_rmsnorm_f16_prefill[%token_count](%token_capacity, %epsilon, %residual, %attention_norm_weight, %normalized) : [index](index, f32, buffer, view<5120xf32>, buffer)
-    command.concurrent {
-      command.launch @ud_proj_attn_qkv_prefill[%layer, %token_count, %hidden_size, %qkv_size](%parameters, %token_count_data, %normalized, %qkv) : [index, index, index, index](buffer, buffer, buffer, buffer)
-      command.launch @ud_proj_attn_gate_prefill[%layer, %token_count, %hidden_size, %gdn_size](%parameters, %token_count_data, %normalized, %z) : [index, index, index, index](buffer, buffer, buffer, buffer)
-      kernel.launch @ggml_linear_q8_0_f16_wmma[%token_count, %hidden_size, %gate_size](%token_count_data, %hidden_size, %gate_size, %normalized, %alpha_weight, %alpha) : [index, index, index](buffer, index, index, buffer, view<261120xi8>, buffer)
-      kernel.launch @ggml_linear_q8_0_f16_wmma[%token_count, %hidden_size, %gate_size](%token_count_data, %hidden_size, %gate_size, %normalized, %beta_weight, %beta) : [index, index, index](buffer, index, index, buffer, view<261120xi8>, buffer)
+    scf.if %use_f16_pipe {
+      command.concurrent {
+        kernel.launch @ggml_linear_q8_0_ab48_f16_wmma[%token_count, %hidden_size](%token_count_data, %hidden_size, %normalized, %alpha_weight, %beta_weight, %alpha, %beta) : [index, index](buffer, index, buffer, view<261120xi8>, view<261120xi8>, buffer, buffer)
+        command.launch @ud_proj_attn_qkv_prefill_f16[%layer, %token_count, %hidden_size, %qkv_size](%parameters, %token_count_data, %normalized, %qkv) : [index, index, index, index](buffer, buffer, buffer, buffer)
+      }
+    } else {
+      command.concurrent {
+        kernel.launch @ggml_linear_q8_0_ab48_f16_wmma[%token_count, %hidden_size](%token_count_data, %hidden_size, %normalized, %alpha_weight, %beta_weight, %alpha, %beta) : [index, index](buffer, index, buffer, view<261120xi8>, view<261120xi8>, buffer, buffer)
+        command.launch @ud_proj_attn_qkv_prefill[%layer, %token_count, %hidden_size, %qkv_size](%parameters, %token_count_data, %normalized, %qkv) : [index, index, index, index](buffer, buffer, buffer, buffer)
+        command.launch @ud_proj_attn_gate_prefill[%layer, %token_count, %hidden_size, %gdn_size](%parameters, %token_count_data, %normalized, %z) : [index, index, index, index](buffer, buffer, buffer, buffer)
+      }
     }
   }
 
@@ -148,46 +181,32 @@ command.def public target(@qwen38_execution) @qwen38_gdn_layer_prefill(%live_row
 
   %qkv_silu = buffer.alloca<global> align(256) %qkv_bytes : buffer
   %qk_inverse_norm = buffer.alloca<global> align(256) %qk_norm_bytes : buffer
-  scf.if %uses_spans {
-    scf.if %verifying {
-      kernel.launch @qwen38_gdn_conv_verify_spans[%live_spans](%token_count_data, %rows, %layer_conv_history_offset, %epsilon, %qkv, %conv_weight, %gdn_state, %qkv_silu, %qk_inverse_norm) : [index](buffer, buffer, offset, f32, buffer, view<40960xf32>, buffer, buffer, buffer)
-    } else {
-      scf.if %uses_cohort {
-        kernel.launch @qwen38_gdn_conv_spans[%live_spans](%token_count_data, %rows, %layer_conv_history_offset, %epsilon, %qkv, %conv_weight, %gdn_state, %qkv_silu, %qk_inverse_norm) : [index](buffer, buffer, offset, f32, buffer, view<40960xf32>, buffer, buffer, buffer)
-      } else {
-        %snap_bytes = index.scale %span_capacity, %conv_history_bytes : index, offset -> offset
-        %conv_snap = buffer.alloca<global> align(256) %snap_bytes : buffer
-        kernel.launch @qwen38_gdn_conv_snapshot_spans[%live_spans](%token_count_data, %rows, %layer_conv_history_offset, %gdn_state, %conv_snap) : [index](buffer, buffer, offset, buffer, buffer)
-        kernel.launch @qwen38_gdn_conv_parallel_spans[%token_count, %live_spans](%token_count_data, %rows, %layer_conv_history_offset, %epsilon, %qkv, %conv_weight, %conv_snap, %gdn_state, %qkv_silu, %qk_inverse_norm) : [index, index](buffer, buffer, offset, f32, buffer, view<40960xf32>, buffer, buffer, buffer, buffer)
-      }
-    }
-  } else {
-    scf.if %isolated_verification {
-      kernel.launch @qwen38_gdn_conv_prepare_prefill_parallel_read_only[%token_count](%token_count_data, %epsilon, %qkv, %conv_weight, %conv_history, %qkv_silu, %qk_inverse_norm) : [index](buffer, f32, buffer, view<40960xf32>, view<30720xf32>, buffer, buffer)
-    } else {
-      %prior_history = buffer.alloca<global> align(256) %conv_history_bytes : buffer
-      kernel.launch @qwen38_gdn_snapshot_history(%conv_history, %prior_history) : (view<30720xf32>, buffer)
-      kernel.launch @qwen38_gdn_conv_prepare_prefill_parallel[%token_count](%token_count_data, %epsilon, %qkv, %conv_weight, %prior_history, %conv_history, %qkv_silu, %qk_inverse_norm) : [index](buffer, f32, buffer, view<40960xf32>, buffer, view<30720xf32>, buffer, buffer)
-    }
-  }
-
   %raw_gdn = buffer.alloca<global> align(256) %gdn_bytes : buffer
-  scf.if %uses_spans {
-    scf.if %verifying {
-      kernel.launch @qwen38_gdn_recurrent_verify_spans[%live_spans](%token_count_data, %rows, %layer_recurrent_state_offset, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %gdn_state, %raw_gdn) : [index](buffer, buffer, offset, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, buffer, buffer)
-    } else {
-      scf.if %uses_cohort {
-        kernel.launch @qwen38_gdn_recurrent_spans[%live_spans](%token_count_data, %rows, %layer_recurrent_state_offset, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %gdn_state, %raw_gdn) : [index](buffer, buffer, offset, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, buffer, buffer)
-      } else {
-        kernel.launch @qwen38_gdn_chunk_spans[%live_spans](%token_count_data, %rows, %layer_recurrent_state_offset, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %gdn_state, %raw_gdn) : [index](buffer, buffer, offset, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, buffer, buffer)
-        kernel.launch @qwen38_gdn_recurrent_tail_spans[%live_spans](%token_count_data, %rows, %layer_recurrent_state_offset, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %gdn_state, %raw_gdn) : [index](buffer, buffer, offset, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, buffer, buffer)
-      }
+  scf.if %use_f16_pipe {
+    // Overlap attn_gate (z) GEMM with conv -> DNSS -> tail to fill DNSS's 8-WG tail round.
+    command.concurrent {
+      command.launch @qwen38_gdn_conv_chunk_f16_stage[%token_count, %live_spans, %span_capacity, %layer_conv_history_offset, %layer_recurrent_state_offset](%token_count_data, %rows, %qkv, %conv_weight, %alpha, %beta, %ssm_a, %dt_bias, %gdn_state, %qkv_silu, %qk_inverse_norm, %raw_gdn) : [index, index, index, offset, offset](buffer, buffer, buffer, view<40960xf32>, buffer, buffer, view<48xf32>, view<48xf32>, buffer, buffer, buffer, buffer)
+      command.launch @ud_proj_attn_gate_prefill_f16[%layer, %token_count, %hidden_size, %gdn_size](%parameters, %token_count_data, %normalized, %z) : [index, index, index, index](buffer, buffer, buffer, buffer)
     }
   } else {
-    scf.if %isolated_verification {
-      kernel.launch @qwen38_gdn_recurrent_prefill_read_only[%token_count](%token_count_data, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %recurrent_state, %raw_gdn) : [index](buffer, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, view<786432xf32>, buffer)
+    scf.if %uses_spans {
+      scf.if %verifying {
+        kernel.launch @qwen38_gdn_conv_verify_spans[%live_spans](%token_count_data, %rows, %layer_conv_history_offset, %epsilon, %qkv, %conv_weight, %gdn_state, %qkv_silu, %qk_inverse_norm) : [index](buffer, buffer, offset, f32, buffer, view<40960xf32>, buffer, buffer, buffer)
+        kernel.launch @qwen38_gdn_recurrent_verify_spans[%live_spans](%token_count_data, %rows, %layer_recurrent_state_offset, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %gdn_state, %raw_gdn) : [index](buffer, buffer, offset, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, buffer, buffer)
+      } else {
+        kernel.launch @qwen38_gdn_conv_spans[%live_spans](%token_count_data, %rows, %layer_conv_history_offset, %epsilon, %qkv, %conv_weight, %gdn_state, %qkv_silu, %qk_inverse_norm) : [index](buffer, buffer, offset, f32, buffer, view<40960xf32>, buffer, buffer, buffer)
+        kernel.launch @qwen38_gdn_recurrent_spans[%live_spans](%token_count_data, %rows, %layer_recurrent_state_offset, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %gdn_state, %raw_gdn) : [index](buffer, buffer, offset, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, buffer, buffer)
+      }
     } else {
-      kernel.launch @qwen38_gdn_recurrent_prefill[%token_count](%token_count_data, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %recurrent_state, %raw_gdn) : [index](buffer, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, view<786432xf32>, buffer)
+      scf.if %isolated_verification {
+        kernel.launch @qwen38_gdn_conv_prepare_prefill_parallel_read_only[%token_count](%token_count_data, %epsilon, %qkv, %conv_weight, %conv_history, %qkv_silu, %qk_inverse_norm) : [index](buffer, f32, buffer, view<40960xf32>, view<30720xf32>, buffer, buffer)
+        kernel.launch @qwen38_gdn_recurrent_prefill_read_only[%token_count](%token_count_data, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %recurrent_state, %raw_gdn) : [index](buffer, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, view<786432xf32>, buffer)
+      } else {
+        %prior_history = buffer.alloca<global> align(256) %conv_history_bytes : buffer
+        kernel.launch @qwen38_gdn_snapshot_history(%conv_history, %prior_history) : (view<30720xf32>, buffer)
+        kernel.launch @qwen38_gdn_conv_prepare_prefill_parallel[%token_count](%token_count_data, %epsilon, %qkv, %conv_weight, %prior_history, %conv_history, %qkv_silu, %qk_inverse_norm) : [index](buffer, f32, buffer, view<40960xf32>, buffer, view<30720xf32>, buffer, buffer)
+        kernel.launch @qwen38_gdn_recurrent_prefill[%token_count](%token_count_data, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %recurrent_state, %raw_gdn) : [index](buffer, buffer, buffer, buffer, buffer, view<48xf32>, view<48xf32>, view<786432xf32>, buffer)
+      }
     }
   }
 
@@ -200,8 +219,12 @@ command.def public target(@qwen38_execution) @qwen38_gdn_layer_prefill(%live_row
     kernel.launch @ggml_quantize_q8_1_x4_f32[%cohort_rows, %gdn_size](%cohort_rows, %gdn_size, %gated_gdn, %gated_gdn_q8) : [index, index](index, index, buffer, buffer)
     command.launch @ud_proj_ssm_out_decode_res[%layer, %cohort_rows, %gdn_size, %hidden_size](%parameters, %gated_gdn_q8, %residual) : [index, index, index, index](buffer, buffer, buffer)
   } else {
-    kernel.launch @qwen38_gdn_norm_gate_f16_prefill[%live_rows](%token_capacity, %token_count_data, %epsilon, %raw_gdn, %ssm_norm_weight, %z, %gated_gdn) : [index](index, buffer, f32, buffer, view<128xf32>, buffer, buffer)
-    command.launch @ud_proj_ssm_out_prefill_res[%layer, %token_count, %gdn_size, %hidden_size](%parameters, %token_count_data, %gated_gdn, %residual) : [index, index, index, index](buffer, buffer, buffer, buffer)
+    scf.if %use_f16_pipe {
+      kernel.launch @qwen38_gdn_norm_gate_f16in_f16_prefill[%live_rows](%token_capacity, %token_count_data, %epsilon, %raw_gdn, %ssm_norm_weight, %z, %gated_gdn) : [index](index, buffer, f32, buffer, view<128xf32>, buffer, buffer)
+    } else {
+      kernel.launch @qwen38_gdn_norm_gate_f16_prefill[%live_rows](%token_capacity, %token_count_data, %epsilon, %raw_gdn, %ssm_norm_weight, %z, %gated_gdn) : [index](index, buffer, f32, buffer, view<128xf32>, buffer, buffer)
+    }
+    command.launch @ud_proj_ssm_out_prefill_res2[%layer, %token_count, %gdn_size, %hidden_size](%parameters, %token_count_data, %gated_gdn, %residual, %normalized) : [index, index, index, index](buffer, buffer, buffer, buffer, buffer)
   }
 
   %post_normalized = buffer.alloca<global> align(256) %hidden_bytes : buffer
@@ -224,9 +247,9 @@ command.def public target(@qwen38_execution) @qwen38_gdn_layer_prefill(%live_row
     command.launch @ud_proj_ffn_down_decode_res[%layer, %cohort_rows, %ffn_size, %hidden_size](%parameters, %swiglu_q8, %residual) : [index, index, index, index](buffer, buffer, buffer)
   } else {
     %swiglu = buffer.alloca<global> align(256) %ffn_bytes : buffer
-    kernel.launch @qwen38_rmsnorm_f16_prefill[%token_count](%token_capacity, %epsilon, %residual, %post_attention_norm_weight, %post_normalized) : [index](index, f32, buffer, view<5120xf32>, buffer)
+    kernel.launch @qwen38_rmsnorm_f16_prefill[%token_count](%token_capacity, %epsilon, %normalized, %post_attention_norm_weight, %post_normalized) : [index](index, f32, buffer, view<5120xf32>, buffer)
     command.launch @ud_proj_ffn_swiglu_prefill[%layer, %token_count, %hidden_size, %ffn_size](%parameters, %token_count_data, %post_normalized, %swiglu) : [index, index, index, index](buffer, buffer, buffer, buffer)
-    command.launch @ud_proj_ffn_down_prefill_res[%layer, %token_count, %ffn_size, %hidden_size](%parameters, %token_count_data, %swiglu, %residual) : [index, index, index, index](buffer, buffer, buffer, buffer)
+    command.launch @ud_proj_ffn_down_prefill_res2[%layer, %token_count, %ffn_size, %hidden_size](%parameters, %token_count_data, %swiglu, %normalized, %residual) : [index, index, index, index](buffer, buffer, buffer, buffer, buffer)
   }
   command.return
 }

@@ -32,6 +32,7 @@ ROLES = [
 RESIDUAL_ROLES = {"ssm_out", "attn_output", "ffn_down"}
 F32IN_RESIDUAL_ROLES: set[str] = set()
 WIDE_AF512_ROLES = {"attn_qkv", "attn_gate", "attn_q", "attn_k", "attn_v"}
+O16_AF512_ROLES = {"attn_qkv", "attn_gate", "attn_q"}
 
 DECODE_KERNEL = {
     "Q4_K":    "ggml_linear_q4_k_q8_1_x4_ud",
@@ -70,6 +71,8 @@ def main() -> None:
     used_decode = set()
     used_wmma = set()
     used_wmma_res = set()
+    used_kres_persist = set()
+    used_kres_persist_kstride = set()
 
     for t in manifest["tensors"]:
         name = t["name"]
@@ -89,11 +92,14 @@ def main() -> None:
         if role in RESIDUAL_ROLES:
             used_decode.add(dk + "_residual")
         used_wmma.add(pk_store)
+        if role in O16_AF512_ROLES:
+            used_wmma.add(pk_store + "_o16")
         if role in RESIDUAL_ROLES:
             if role in F32IN_RESIDUAL_ROLES:
                 used_wmma_res.add(wk.replace("_f16_wmma", "_f32in_wmma_residual"))
             else:
                 used_wmma_res.add(wk + "_residual")
+                used_kres_persist.add(wk.replace("_f16_wmma", "_f16_kres_persist"))
         by_role[role].append((layer, name, qtype, nbytes, dk, wk))
 
     lines = [
@@ -143,6 +149,7 @@ def main() -> None:
     for layer, (_, dname, dtype, dbytes, _, _) in sorted(down_by_layer.items()):
         used_pack_dn.add(f"gpu_pack_w_down_{dtype.lower()}")
         used_wmma_kstride.add(f"ggml_linear_{dtype.lower()}_f16_wmma_residual_kstride")
+        used_kres_persist_kstride.add(f"ggml_linear_{dtype.lower()}_f16_kres_persist_kstride")
     for layer, (_, qname, qtype, qbytes, _, _) in sorted(attn_qkv_by_layer.items()):
         used_wmma_nstride.add(f"ggml_linear_{qtype.lower()}_f16_wmma_nstride")
         used_pack_p1.add(f"gpu_pack_w_p1_{qtype.lower()}")
@@ -164,6 +171,20 @@ def main() -> None:
             f"kernel.decl @{ks}(%token_count: index, %input_size: index, %output_size: index) "
             f"launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, "
             f"%input: buffer, %weight: buffer, %output: buffer)"
+        )
+    lines.append("")
+    for kp in sorted(used_kres_persist):
+        lines.append(
+            f"kernel.decl @{kp}(%token_count: index, %input_size: index, %output_size: index) "
+            f"launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, "
+            f"%input: buffer, %weight: buffer, %res: buffer, %output: buffer)"
+        )
+    lines.append("")
+    for kpk in sorted(used_kres_persist_kstride):
+        lines.append(
+            f"kernel.decl @{kpk}(%token_count: index, %input_size: index, %output_size: index) "
+            f"launch(%control: buffer, %input_size_arg: index, %weight_stride_k: index, %output_size_arg: index, "
+            f"%input: buffer, %weight: buffer, %res: buffer, %output: buffer)"
         )
     lines.append("")
     for ns in sorted(used_wmma_nstride):
@@ -255,6 +276,28 @@ def main() -> None:
             "}",
         ]
 
+        # Prefill command (store F16 for O16 roles: halves output DRAM writes and consumer reads)
+        if role in O16_AF512_ROLES:
+            lines += [
+                "",
+                f"command.def public target(@qwen38_execution) @ud_proj_{role}_prefill_f16(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)] {{",
+                "  scf.switch %layer {",
+            ]
+            for layer, tname, qtype, nbytes, _, wk in items:
+                sk16 = wk.replace("_f16_wmma", "_f16_af512_o16")
+                lines += [
+                    f"    case {layer} {{",
+                    f'      %w = command.parameter %parameters, "{tname}" : view<{nbytes}xi8>',
+                    f"      kernel.launch @{sk16}[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<{nbytes}xi8>, buffer)",
+                    "    }",
+                ]
+            lines += [
+                "    default {}",
+                "  }",
+                "  command.return",
+                "}",
+            ]
+
         # Prefill residual-add command for output/down projections
         if role in RESIDUAL_ROLES:
             lines += [
@@ -268,6 +311,27 @@ def main() -> None:
                     f"    case {layer} {{",
                     f'      %w = command.parameter %parameters, "{tname}" : view<{nbytes}xi8>',
                     f"      kernel.launch @{rk}[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, buffer, view<{nbytes}xi8>, buffer)",
+                    "    }",
+                ]
+            lines += [
+                "    default {}",
+                "  }",
+                "  command.return",
+                "}",
+            ]
+
+            # Persistent 1-WG-per-N-tile residual-add command (disjoint %res -> %y)
+            lines += [
+                "",
+                f"command.def public target(@qwen38_execution) @ud_proj_{role}_prefill_res2(%layer: index, %tok_cap: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %res: buffer, %y: buffer) where [range(%layer, 0, 64)] {{",
+                "  scf.switch %layer {",
+            ]
+            for layer, tname, qtype, nbytes, _, wk in items:
+                kp = wk.replace("_f16_wmma", "_f16_kres_persist")
+                lines += [
+                    f"    case {layer} {{",
+                    f'      %w = command.parameter %parameters, "{tname}" : view<{nbytes}xi8>',
+                    f"      kernel.launch @{kp}[%tok_cap, %k, %n](%control, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, buffer, view<{nbytes}xi8>, buffer, buffer)",
                     "    }",
                 ]
             lines += [
@@ -310,6 +374,27 @@ def main() -> None:
             f"    case {layer} {{",
             f'      %w = command.parameter %parameters, "{dname}" : view<{dbytes}xi8>',
             f"      kernel.launch @{ks}[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, index, buffer, view<{dbytes}xi8>, buffer)",
+            "    }",
+        ]
+    lines += [
+        "    default {}",
+        "  }",
+        "  command.return",
+        "}",
+    ]
+
+    # Persistent strided-K FFN down residual-add prefill (disjoint %res -> %y, GPU half of hybrid FFN split)
+    lines += [
+        "",
+        "command.def public target(@qwen38_execution) @ud_proj_ffn_down_prefill_res2_kstride(%layer: index, %tok_cap: index, %k: index, %w_k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %res: buffer, %y: buffer) where [range(%layer, 0, 64)] {",
+        "  scf.switch %layer {",
+    ]
+    for layer, (_, dname, dtype, dbytes, _, _) in sorted(down_by_layer.items()):
+        kpk = f"ggml_linear_{dtype.lower()}_f16_kres_persist_kstride"
+        lines += [
+            f"    case {layer} {{",
+            f'      %w = command.parameter %parameters, "{dname}" : view<{dbytes}xi8>',
+            f"      kernel.launch @{kpk}[%tok_cap, %k, %n](%control, %k, %w_k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<{dbytes}xi8>, buffer, buffer)",
             "    }",
         ]
     lines += [

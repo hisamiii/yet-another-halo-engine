@@ -449,6 +449,56 @@ kernel.def target(@t) @test_kernel() {{
     return True, f"max_abs={max_abs:.3e} max_rel_norm={max_rel:.3e}"
 
 
+def check_kres_persist(common_src: str, fmt_id: int, name: str, gtype, bbytes: int, d_offs, M: int, K: int, W_K: int, N: int, loom_run, device, sanitizer) -> tuple[bool, str]:
+    rng = np.random.default_rng(9000 + fmt_id * 17 + M + K)
+    x = rng.normal(0.0, 0.25, size=(M, K)).astype(np.float32)
+    x_raw = to_atiled_f16(x.astype(np.float16))
+    w_bytes, w_deq_full = make_weight_matrix(N, W_K, gtype, bbytes, d_offs, seed=9500 + fmt_id + W_K)
+    w_deq = w_deq_full[:, :K]
+    res_in = rng.normal(0.0, 1.0, size=(M, N)).astype(np.float32)
+    x_h = x.astype(np.float16).astype(np.float64)
+    w_h = w_deq.astype(np.float16).astype(np.float64)
+    expected = (res_in.astype(np.float64) + x_h @ w_h.T).reshape(-1)
+    gx = (N + 127) // 128
+    harness = f"""
+amdgpu.target<gfx11-generic> @t {{subgroup_size = 32}}
+global.rodata.def @g_x = align(64) bytes("{x_raw.tobytes().hex()}")
+global.rodata.def @g_w = align(64) bytes("{w_bytes.hex()}")
+global.rodata.def @g_res = align(64) bytes("{res_in.tobytes().hex()}")
+
+kernel.def target(@t) @test_kernel() {{
+  %gx = index.constant {gx} : index
+  %c1 = index.constant 1 : index
+  %wg = index.constant 512 : index
+  kernel.launch.config workgroups(%gx, %c1, %c1) workgroup_size(%wg, %c1, %c1) : index
+}} launch(%out: buffer) {{
+  %fmt = index.constant {fmt_id} : index
+  %bb = index.constant {bbytes} : offset
+  %m = index.constant {M} : index
+  %k = index.constant {K} : index
+  %wk = index.constant {W_K} : index
+  %n = index.constant {N} : index
+  %x = global.load @g_x : buffer
+  %w = global.load @g_w : buffer
+  %res = global.load @g_res : buffer
+  template.apply<@ggml.ud.f16_af512.body_kres_persist>(%fmt, %bb, %m, %k, %wk, %n, %x, %w, %res, %out) : (index, offset, index, index, index, index, buffer, buffer, buffer, buffer)
+  kernel.return
+}}
+"""
+    actual = run_loom(common_src + "\n" + harness, M * N, loom_run, device, sanitizer, init_buf=f"--kernel-input-buffer={M * N}xi32=0")
+    if not np.all(np.isfinite(actual)):
+        return False, "NaN/Inf in kres_persist output"
+    diff = np.abs(actual.astype(np.float64) - expected)
+    abs_norm = (np.abs(x_h) @ np.abs(w_h).T + np.abs(res_in.astype(np.float64))).reshape(-1)
+    denom = np.maximum(abs_norm, 1.0)
+    max_abs = float(np.max(diff))
+    max_rel = float(np.max(diff / denom))
+    if max_rel > 5e-4:
+        idx = int(np.argmax(diff / denom))
+        return False, f"max_abs={max_abs:.3e} max_rel_norm={max_rel:.3e} at {idx} (got={actual[idx]} exp={expected[idx]})"
+    return True, f"max_abs={max_abs:.3e} max_rel_norm={max_rel:.3e}"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Verify all 8 custom GGML GEMV and WMMA kernels on GPU.")
     ap.add_argument("--device", default="rdna://0")
@@ -532,6 +582,31 @@ def main() -> int:
         tag = f"af512_sw {gs[1]}+{us[1]}"
         try:
             ok, detail = check_swiglu_af512(common_src, gs, us, args.loom_run, args.device, args.sanitizer)
+        except Exception as e:
+            ok, detail = False, str(e)
+        print(f"[{'PASS' if ok else 'FAIL'}] {tag:22s}: {detail}")
+        if not ok:
+            failures += 1
+
+    # 5) Persistent 1-WG-per-N-tile kres_persist (multi-tile M, short & long K, strided w_k, tail N)
+    kp_cases = [
+        (0,  "iq4_xs",  GGMLQuantizationType.IQ4_XS,  136, (0,),   530,  512,  512, 135),
+        (0,  "iq4_xs",  GGMLQuantizationType.IQ4_XS,  136, (0,),   1030, 4352, 4352, 130),
+        (0,  "iq4_xs",  GGMLQuantizationType.IQ4_XS,  136, (0,),   530,  512, 1024, 135),
+        (2,  "iq3_s",   GGMLQuantizationType.IQ3_S,   110, (0,),   530,  512,  512, 135),
+        (2,  "iq3_s",   GGMLQuantizationType.IQ3_S,   110, (0,),   1030, 4352, 4352, 130),
+        (3,  "iq3_xxs", GGMLQuantizationType.IQ3_XXS,  98, (0,),   530,  512,  512, 135),
+        (8,  "q4_k",    GGMLQuantizationType.Q4_K,    144, (0, 2), 530,  512,  512, 135),
+        (9,  "q5_k",    GGMLQuantizationType.Q5_K,    176, (0, 2), 530,  512,  512, 135),
+        (10, "q6_k",    GGMLQuantizationType.Q6_K,    210, (208,), 530,  512,  512, 135),
+        (1,  "q3_k",    GGMLQuantizationType.Q3_K,    110, (108,), 530,  512,  512, 135),
+        (4,  "iq2_s",   GGMLQuantizationType.IQ2_S,    82, (0,),   530,  512,  512, 135),
+    ]
+    for fid, name, gtype, bb, doffs, M, K, WK, N in kp_cases:
+        total += 1
+        tag = f"kres_p {name} {M}x{K}" + (f"/{WK}" if WK != K else "")
+        try:
+            ok, detail = check_kres_persist(common_src, fid, name, gtype, bb, doffs, M, K, WK, N, args.loom_run, args.device, args.sanitizer)
         except Exception as e:
             ok, detail = False, str(e)
         print(f"[{'PASS' if ok else 'FAIL'}] {tag:22s}: {detail}")

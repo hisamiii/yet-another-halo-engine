@@ -218,7 +218,7 @@ func.def public inline @ggml_iq3_xxs_store_group32_f16s(%weight: buffer, %row_by
   %c28_i32 = scalar.constant 28 : i32
   %c255_i32 = scalar.constant 255 : i32
   %c_half_f = scalar.constant 0.5 : f32
-  %f16p24 = scalar.constant 16777216.0 : f32
+  %f16p23 = scalar.constant 8388608.0 : f32
 
   %g = index.assume %group_arg [range(%group_arg, 0, 7)] : index
   %block_delta = index.scale %block, %c_block_bytes : index, offset -> offset
@@ -236,8 +236,7 @@ func.def public inline @ggml_iq3_xxs_store_group32_f16s(%weight: buffer, %row_by
   %sc4_f = scalar.uitofp %sc4 : i32 to f32
   %sc_plus = scalar.addf %sc4_f, %c_half_f : f32
   %d_sc = scalar.mulf %d, %sc_plus : f32
-  %dsc = scalar.mulf %d_sc, %c_half_f : f32
-  %dsc24 = scalar.mulf %dsc, %f16p24 : f32
+  %dsc24 = scalar.mulf %d_sc, %f16p23 : f32
 
   %qs_delta = index.scale %g, %c_eight_bytes : index, offset -> offset
   %qs_off0 = index.add %block_origin, %c_qs_base : offset

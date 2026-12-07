@@ -1835,8 +1835,8 @@ kernel.def target(@npu_carrier_wave32) export("gpu_unpack_c_bf16_f32_512") @gpu_
   %n_panels = index.div %bn, %c512 : index
   %x_wgs = index.mul %n_panels, %c8 : index
   kernel.launch.config workgroups(%x_wgs, %cy, %c8) workgroup_size(%c128, %c1, %c1) : index
-} launch(%control: buffer, %n_out_arg: index, %c_bf16: buffer, %dst_f32: buffer) {
-  %c_in, %dst = buffer.assume.noalias %c_bf16, %dst_f32 : buffer, buffer
+} launch(%control: buffer, %n_out_arg: index, %c_bf16: buffer, %dst_out: buffer) {
+  %c_in, %dst = buffer.assume.noalias %c_bf16, %dst_out : buffer, buffer
   %n_out = index.assume %n_out_arg [range(%n_out_arg, 512, 32768), multiple_of(%n_out_arg, 512)] : index
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -1923,8 +1923,8 @@ kernel.def target(@npu_carrier_wave32) export("gpu_unpack_c_bf16_f32_2048") @gpu
   %n_panels = index.div %bn, %c512 : index
   %x_wgs = index.mul %n_panels, %c8 : index
   kernel.launch.config workgroups(%x_wgs, %cy, %c8) workgroup_size(%c128, %c1, %c1) : index
-} launch(%control: buffer, %n_out_arg: index, %c_bf16: buffer, %dst_f32: buffer) {
-  %c_in, %dst = buffer.assume.noalias %c_bf16, %dst_f32 : buffer, buffer
+} launch(%control: buffer, %n_out_arg: index, %c_bf16: buffer, %dst_out: buffer) {
+  %c_in, %dst = buffer.assume.noalias %c_bf16, %dst_out : buffer, buffer
   %n_out = index.assume %n_out_arg [range(%n_out_arg, 512, 32768), multiple_of(%n_out_arg, 512)] : index
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -2001,6 +2001,99 @@ kernel.def target(@npu_carrier_wave32) export("gpu_unpack_c_bf16_f32_2048") @gpu
     %v_lds = vector.load %lds_v[%row16, %col64] : view<16x68xf32> -> vector<8xf32>
     %dv = buffer.view %dst[%origin] : buffer -> view<[%live_rows]x[%n_panels]x8x8x8xf32>
     vector.store %v_lds, %dv[%btok, %panel, %ns, %col8, 0] : vector<8xf32>, view<[%live_rows]x[%n_panels]x8x8x8xf32>
+  }
+  kernel.return
+}
+
+kernel.def target(@npu_carrier_wave32) export("gpu_unpack_c_bf16_f16_2048") @gpu_unpack_c_bf16_f16_2048(%n_out: index) {
+  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index
+  %c1 = index.constant 1 : index
+  %cy = index.constant 16 : index
+  %c8 = index.constant 8 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %n_panels = index.div %bn, %c512 : index
+  %x_wgs = index.mul %n_panels, %c8 : index
+  kernel.launch.config workgroups(%x_wgs, %cy, %c8) workgroup_size(%c128, %c1, %c1) : index
+} launch(%control: buffer, %n_out_arg: index, %c_bf16: buffer, %dst_out: buffer) {
+  %c_in, %dst = buffer.assume.noalias %c_bf16, %dst_out : buffer, buffer
+  %n_out = index.assume %n_out_arg [range(%n_out_arg, 512, 32768), multiple_of(%n_out_arg, 512)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %c1024 = index.constant 1024 : index
+  %origin = index.constant 0 : offset
+  %ctrl_view = buffer.view %control[%origin] : buffer -> view<1xi32>
+  %live_i32 = view.load %ctrl_view[0] : view<1xi32> -> i32
+  %live_rows0 = index.cast %live_i32 : i32 to index
+  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 2048)] : index
+  %n_panels = index.div %n_out, %c512 : index
+  %pm = kernel.workgroup.id<x> : index
+  %y0_wg = kernel.workgroup.id<y> : index
+  %y_wg = index.assume %y0_wg [range(%y0_wg, 0, 15)] : index
+  %mb = index.div %y_wg, %c4 : index
+  %r = index.rem %y_wg, %c4 : index
+  %col0_wg = kernel.workgroup.id<z> : index
+  %col = index.assume %col0_wg [range(%col0_wg, 0, 7)] : index
+  %g = index.div %col, %c2 : index
+  %col_off = index.rem %col, %c2 : index
+  %ns0 = index.madd %col_off, %c4, %r : index
+  %ns = index.assume %ns0 [range(%ns0, 0, 7)] : index
+  %panel0 = index.div %pm, %c8 : index
+  %panel = index.assume %panel0 [lt(%panel0, %n_panels)] : index
+  %m16 = index.rem %pm, %c8 : index
+  %t0 = kernel.workitem.id<x> : index
+  %t = index.assume %t0 [range(%t0, 0, 127)] : index
+  %np = index.div %t, %c32 : index
+  %rem32 = index.rem %t, %c32 : index
+  %hm = index.div %rem32, %c16 : index
+  %rem16 = index.rem %rem32, %c16 : index
+  %hn = index.div %rem16, %c8 : index
+  %r0 = index.rem %rem16, %c8 : index
+  %c_row = index.madd %hm, %c8, %r0 : index
+  %c_col0 = index.mul %np, %c16 : index
+  %c_col = index.madd %hn, %c8, %c_col0 : index
+  %lds_bytes = index.constant 2304 : offset
+  %lds = buffer.alloca<workgroup> align(16) %lds_bytes : buffer
+  %lds_loc = buffer.assume.memory_space<workgroup> %lds : buffer
+  %lds_v = buffer.view %lds_loc[%origin] : buffer -> view<16x72xf16>
+  %cr = index.madd %col, %c4, %r : index
+  %c_mb = index.constant 4 : index
+  %cr_mb = index.madd %cr, %c_mb, %mb : index
+  %u16_stride = index.constant 2 : offset
+  %sh16 = vector.splati 16 : vector<8xi32>
+  %b0p = index.madd %cr_mb, %n_panels, %panel : index
+  %b0pm = index.madd %b0p, %c8, %m16 : index
+  %b0_tile = index.mul %b0pm, %c1024 : index
+  %b0_u16 = index.madd %t, %c8, %b0_tile : index
+  %b0_off = index.scale %b0_u16, %u16_stride : index, offset -> offset
+  %cv0 = buffer.view %c_in[%b0_off] : buffer -> view<8xi16>
+  %raw0 = vector.load %cv0[0] : view<8xi16> -> vector<8xi16>
+  %u32_0 = vector.extui %raw0 : vector<8xi16> to vector<8xi32>
+  %bits0 = vector.shli %u32_0, %sh16 : vector<8xi32>
+  %val = vector.bitcast %bits0 : vector<8xi32> to vector<8xf32>
+  %val_out = vector.fptrunc %val : vector<8xf32> to vector<8xf16>
+  vector.store %val_out, %lds_v[%c_row, %c_col] : vector<8xf16>, view<16x72xf16>
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  %row16 = index.div %t, %c8 : index
+  %col8 = index.rem %t, %c8 : index
+  %col64 = index.mul %col8, %c8 : index
+  %tok0 = index.mul %g, %c128 : index
+  %tok1 = index.madd %m16, %c16, %tok0 : index
+  %tok_loc = index.add %tok1, %row16 : index
+  %tok = index.madd %mb, %c512, %tok_loc : index
+  %tok_live = index.cmp ult, %tok, %live_rows : index
+  scf.if %tok_live {
+    %btok = index.assume %tok [lt(%tok, %live_rows)] : index
+    %v_lds = vector.load %lds_v[%row16, %col64] : view<16x72xf16> -> vector<8xf16>
+    %dv = buffer.view %dst[%origin] : buffer -> view<[%live_rows]x[%n_panels]x8x8x8xf16>
+    vector.store %v_lds, %dv[%btok, %panel, %ns, %col8, 0] : vector<8xf16>, view<[%live_rows]x[%n_panels]x8x8x8xf16>
   }
   kernel.return
 }
