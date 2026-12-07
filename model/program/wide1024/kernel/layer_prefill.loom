@@ -52,6 +52,7 @@ kernel.def target(@qwen38_rmsnorm_wave32) export("qwen38_rmsnorm_f16_prefill") @
   %c3 = index.constant 3 : index
   %c4 = index.constant 4 : index
   %c8 = index.constant 8 : index
+  %c10 = index.constant 10 : index
   %c15 = index.constant 15 : index
   %c16 = index.constant 16 : index
   %c20 = index.constant 20 : index
@@ -65,7 +66,7 @@ kernel.def target(@qwen38_rmsnorm_wave32) export("qwen38_rmsnorm_f16_prefill") @
   %origin = index.constant 0 : offset
   %red_off = index.constant 20480 : offset
   %tile_off = index.constant 20544 : offset
-  %lds_bytes = index.constant 24640 : offset
+  %lds_bytes = index.constant 28736 : offset
 
   %in_na, %w_na, %out_na = buffer.assume.noalias %input, %weight, %output : buffer, buffer, buffer
   %in_view = buffer.view %in_na[%origin] : buffer -> view<[%cap]x5120xf32>
@@ -79,7 +80,7 @@ kernel.def target(@qwen38_rmsnorm_wave32) export("qwen38_rmsnorm_f16_prefill") @
   %lds_loc = buffer.assume.memory_space<workgroup> %lds_buf : buffer
   %w_lds = buffer.view %lds_loc[%origin] : buffer -> view<5120xf32>
   %red_lds = buffer.view %lds_loc[%red_off] : buffer -> view<16xf32>
-  %tile_lds = buffer.view %lds_loc[%tile_off] : buffer -> view<16x8x16xf16>
+  %tile_lds = buffer.view %lds_loc[%tile_off] : buffer -> view<32x8x16xf16>
 
   %wg_id = kernel.workgroup.id<x> : index
   %t_base = index.mul %wg_id, %c8 : index
@@ -155,30 +156,35 @@ kernel.def target(@qwen38_rmsnorm_wave32) export("qwen38_rmsnorm_f16_prefill") @
   %k_in_blk = index.rem %lane64, %c4 : index
   %k_in4 = index.mul %k_in_blk, %c4 : index
 
-  // Output mapping: 512 threads = 16 wave32s; wave w writes k_sub w (8 rows x 16 cols = 256 contiguous bytes).
-  %o_ksub = index.div %thread, %c32 : index
-  %o_rem = index.rem %thread, %c32 : index
-  %o_tin_loc = index.div %o_rem, %c4 : index
+  // Output mapping: 512 threads = 32 k_tiles x 8 rows x 2 vec8xf16 (16B contiguous stores, 2x fewer barriers).
+  %o_ksub = index.div %thread, %c16 : index
+  %o_rem = index.rem %thread, %c16 : index
+  %o_tin_loc = index.div %o_rem, %c2 : index
   %o_tin = index.add %t_half_off, %o_tin_loc : index
-  %o_k4 = index.rem %o_rem, %c4 : index
-  %o_kin = index.mul %o_k4, %c4 : index
+  %o_half = index.rem %o_rem, %c2 : index
+  %o_kin = index.mul %o_half, %c8 : index
   %z4h = vector.splatf 0.0 : vector<4xf16>
 
-  scf.for %p = [%c0 to %c20 step %c1] unroll {
-    %col0 = index.madd %p, %c256, %lane64_c4 : index
-    %col = index.assume %col0 [range(%col0, 0, 5116), multiple_of(%col0, 4)] : index
-    %x4 = vector.extract %vals[%p] : vector<20x4xf32> -> vector<4xf32>
-    %wv = vector.load %w_lds[%col] : view<5120xf32> -> vector<4xf32>
-    %n0 = vector.mulf<nnan|ninf|nsz> %x4, %inv_v : vector<4xf32>
-    %n1 = vector.mulf<nnan|ninf|nsz> %n0, %wv : vector<4xf32>
-    %rh0 = vector.fptrunc %n1 : vector<4xf32> to vector<4xf16>
-    %rh = scf.select %tok_ok, %rh0, %z4h : vector<4xf16>
-    vector.store %rh, %tile_lds[%k_sub, %tok_loc, %k_in4] : vector<4xf16>, view<16x8x16xf16>
+  scf.for %g = [%c0 to %c10 step %c1] unroll {
+    %p_base = index.mul %g, %c2 : index
+    scf.for %dp = [%c0 to %c2 step %c1] unroll {
+      %p = index.add %p_base, %dp : index
+      %col0 = index.madd %p, %c256, %lane64_c4 : index
+      %col = index.assume %col0 [range(%col0, 0, 5116), multiple_of(%col0, 4)] : index
+      %x4 = vector.extract %vals[%p] : vector<20x4xf32> -> vector<4xf32>
+      %wv = vector.load %w_lds[%col] : view<5120xf32> -> vector<4xf32>
+      %n0 = vector.mulf<nnan|ninf|nsz> %x4, %inv_v : vector<4xf32>
+      %n1 = vector.mulf<nnan|ninf|nsz> %n0, %wv : vector<4xf32>
+      %rh0 = vector.fptrunc %n1 : vector<4xf32> to vector<4xf16>
+      %rh = scf.select %tok_ok, %rh0, %z4h : vector<4xf16>
+      %ks_loc = index.madd %dp, %c16, %k_sub : index
+      vector.store %rh, %tile_lds[%ks_loc, %tok_loc, %k_in4] : vector<4xf16>, view<32x8x16xf16>
+    }
     kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
-    %o_ktile0 = index.madd %p, %c16, %o_ksub : index
+    %o_ktile0 = index.madd %g, %c32, %o_ksub : index
     %o_ktile = index.assume %o_ktile0 [range(%o_ktile0, 0, 319)] : index
-    %v4 = vector.load %tile_lds[%o_ksub, %o_tin_loc, %o_kin] : view<16x8x16xf16> -> vector<4xf16>
-    vector.store %v4, %out_tiled[%t_tile, %o_ktile, %o_tin, %o_kin] : vector<4xf16>, view<[%t_tiles]x320x16x16xf16>
+    %v8 = vector.load %tile_lds[%o_ksub, %o_tin_loc, %o_kin] : view<32x8x16xf16> -> vector<8xf16>
+    vector.store %v8, %out_tiled[%t_tile, %o_ktile, %o_tin, %o_kin] : vector<8xf16>, view<[%t_tiles]x320x16x16xf16>
     kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
   }
   kernel.return

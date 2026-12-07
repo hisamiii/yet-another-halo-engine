@@ -517,6 +517,7 @@ template.def<@qwen38.attention.matrix_fa2x32_impl> device requires [#target.subg
     %m_vv_0 = vector.concat<0> %m_v0_0, %m_v1_0 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_0 = vector.fragment<lhs> %m_vv_0 shape [%c16, %c16] : vector<16xf16>
     %m_om_0 = vector.mma %m_vf_0, %m_pfrag, %m_oi_0 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_1 = vector.fragment<init> %m_os_1 shape [%c16, %c16] : vector<8xf32>
     %m_cc_1 = index.constant 1 : index
     %m_db_1 = index.add %d_blk_base, %m_cc_1 : index
@@ -525,6 +526,7 @@ template.def<@qwen38.attention.matrix_fa2x32_impl> device requires [#target.subg
     %m_vv_1 = vector.concat<0> %m_v0_1, %m_v1_1 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_1 = vector.fragment<lhs> %m_vv_1 shape [%c16, %c16] : vector<16xf16>
     %m_om_1 = vector.mma %m_vf_1, %m_pfrag, %m_oi_1 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_2 = vector.fragment<init> %m_os_2 shape [%c16, %c16] : vector<8xf32>
     %m_cc_2 = index.constant 2 : index
     %m_db_2 = index.add %d_blk_base, %m_cc_2 : index
@@ -533,6 +535,7 @@ template.def<@qwen38.attention.matrix_fa2x32_impl> device requires [#target.subg
     %m_vv_2 = vector.concat<0> %m_v0_2, %m_v1_2 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_2 = vector.fragment<lhs> %m_vv_2 shape [%c16, %c16] : vector<16xf16>
     %m_om_2 = vector.mma %m_vf_2, %m_pfrag, %m_oi_2 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_3 = vector.fragment<init> %m_os_3 shape [%c16, %c16] : vector<8xf32>
     %m_cc_3 = index.constant 3 : index
     %m_db_3 = index.add %d_blk_base, %m_cc_3 : index
@@ -541,6 +544,7 @@ template.def<@qwen38.attention.matrix_fa2x32_impl> device requires [#target.subg
     %m_vv_3 = vector.concat<0> %m_v0_3, %m_v1_3 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_3 = vector.fragment<lhs> %m_vv_3 shape [%c16, %c16] : vector<16xf16>
     %m_om_3 = vector.mma %m_vf_3, %m_pfrag, %m_oi_3 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_4 = vector.fragment<init> %m_os_4 shape [%c16, %c16] : vector<8xf32>
     %m_cc_4 = index.constant 4 : index
     %m_db_4 = index.add %d_blk_base, %m_cc_4 : index
@@ -549,6 +553,7 @@ template.def<@qwen38.attention.matrix_fa2x32_impl> device requires [#target.subg
     %m_vv_4 = vector.concat<0> %m_v0_4, %m_v1_4 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_4 = vector.fragment<lhs> %m_vv_4 shape [%c16, %c16] : vector<16xf16>
     %m_om_4 = vector.mma %m_vf_4, %m_pfrag, %m_oi_4 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_5 = vector.fragment<init> %m_os_5 shape [%c16, %c16] : vector<8xf32>
     %m_cc_5 = index.constant 5 : index
     %m_db_5 = index.add %d_blk_base, %m_cc_5 : index
@@ -557,6 +562,7 @@ template.def<@qwen38.attention.matrix_fa2x32_impl> device requires [#target.subg
     %m_vv_5 = vector.concat<0> %m_v0_5, %m_v1_5 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_5 = vector.fragment<lhs> %m_vv_5 shape [%c16, %c16] : vector<16xf16>
     %m_om_5 = vector.mma %m_vf_5, %m_pfrag, %m_oi_5 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_6 = vector.fragment<init> %m_os_6 shape [%c16, %c16] : vector<8xf32>
     %m_cc_6 = index.constant 6 : index
     %m_db_6 = index.add %d_blk_base, %m_cc_6 : index
@@ -565,6 +571,7 @@ template.def<@qwen38.attention.matrix_fa2x32_impl> device requires [#target.subg
     %m_vv_6 = vector.concat<0> %m_v0_6, %m_v1_6 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_6 = vector.fragment<lhs> %m_vv_6 shape [%c16, %c16] : vector<16xf16>
     %m_om_6 = vector.mma %m_vf_6, %m_pfrag, %m_oi_6 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_7 = vector.fragment<init> %m_os_7 shape [%c16, %c16] : vector<8xf32>
     %m_cc_7 = index.constant 7 : index
     %m_db_7 = index.add %d_blk_base, %m_cc_7 : index
@@ -573,6 +580,7 @@ template.def<@qwen38.attention.matrix_fa2x32_impl> device requires [#target.subg
     %m_vv_7 = vector.concat<0> %m_v0_7, %m_v1_7 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_7 = vector.fragment<lhs> %m_vv_7 shape [%c16, %c16] : vector<16xf16>
     %m_om_7 = vector.mma %m_vf_7, %m_pfrag, %m_oi_7 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
 
     %m_hn = index.cmp ult, %m_ke, %context_count : index
     scf.if %m_hn {
@@ -1373,6 +1381,7 @@ template.def<@qwen38.attention.matrix_fa2x32_f16_io> device requires [#target.su
     %m_vv_0 = vector.concat<0> %m_v0_0, %m_v1_0 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_0 = vector.fragment<lhs> %m_vv_0 shape [%c16, %c16] : vector<16xf16>
     %m_om_0 = vector.mma %m_vf_0, %m_pfrag, %m_oi_0 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_1 = vector.fragment<init> %m_os_1 shape [%c16, %c16] : vector<8xf32>
     %m_cc_1 = index.constant 1 : index
     %m_db_1 = index.add %d_blk_base, %m_cc_1 : index
@@ -1381,6 +1390,7 @@ template.def<@qwen38.attention.matrix_fa2x32_f16_io> device requires [#target.su
     %m_vv_1 = vector.concat<0> %m_v0_1, %m_v1_1 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_1 = vector.fragment<lhs> %m_vv_1 shape [%c16, %c16] : vector<16xf16>
     %m_om_1 = vector.mma %m_vf_1, %m_pfrag, %m_oi_1 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_2 = vector.fragment<init> %m_os_2 shape [%c16, %c16] : vector<8xf32>
     %m_cc_2 = index.constant 2 : index
     %m_db_2 = index.add %d_blk_base, %m_cc_2 : index
@@ -1389,6 +1399,7 @@ template.def<@qwen38.attention.matrix_fa2x32_f16_io> device requires [#target.su
     %m_vv_2 = vector.concat<0> %m_v0_2, %m_v1_2 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_2 = vector.fragment<lhs> %m_vv_2 shape [%c16, %c16] : vector<16xf16>
     %m_om_2 = vector.mma %m_vf_2, %m_pfrag, %m_oi_2 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_3 = vector.fragment<init> %m_os_3 shape [%c16, %c16] : vector<8xf32>
     %m_cc_3 = index.constant 3 : index
     %m_db_3 = index.add %d_blk_base, %m_cc_3 : index
@@ -1397,6 +1408,7 @@ template.def<@qwen38.attention.matrix_fa2x32_f16_io> device requires [#target.su
     %m_vv_3 = vector.concat<0> %m_v0_3, %m_v1_3 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_3 = vector.fragment<lhs> %m_vv_3 shape [%c16, %c16] : vector<16xf16>
     %m_om_3 = vector.mma %m_vf_3, %m_pfrag, %m_oi_3 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_4 = vector.fragment<init> %m_os_4 shape [%c16, %c16] : vector<8xf32>
     %m_cc_4 = index.constant 4 : index
     %m_db_4 = index.add %d_blk_base, %m_cc_4 : index
@@ -1405,6 +1417,7 @@ template.def<@qwen38.attention.matrix_fa2x32_f16_io> device requires [#target.su
     %m_vv_4 = vector.concat<0> %m_v0_4, %m_v1_4 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_4 = vector.fragment<lhs> %m_vv_4 shape [%c16, %c16] : vector<16xf16>
     %m_om_4 = vector.mma %m_vf_4, %m_pfrag, %m_oi_4 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_5 = vector.fragment<init> %m_os_5 shape [%c16, %c16] : vector<8xf32>
     %m_cc_5 = index.constant 5 : index
     %m_db_5 = index.add %d_blk_base, %m_cc_5 : index
@@ -1413,6 +1426,7 @@ template.def<@qwen38.attention.matrix_fa2x32_f16_io> device requires [#target.su
     %m_vv_5 = vector.concat<0> %m_v0_5, %m_v1_5 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_5 = vector.fragment<lhs> %m_vv_5 shape [%c16, %c16] : vector<16xf16>
     %m_om_5 = vector.mma %m_vf_5, %m_pfrag, %m_oi_5 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_6 = vector.fragment<init> %m_os_6 shape [%c16, %c16] : vector<8xf32>
     %m_cc_6 = index.constant 6 : index
     %m_db_6 = index.add %d_blk_base, %m_cc_6 : index
@@ -1421,6 +1435,7 @@ template.def<@qwen38.attention.matrix_fa2x32_f16_io> device requires [#target.su
     %m_vv_6 = vector.concat<0> %m_v0_6, %m_v1_6 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_6 = vector.fragment<lhs> %m_vv_6 shape [%c16, %c16] : vector<16xf16>
     %m_om_6 = vector.mma %m_vf_6, %m_pfrag, %m_oi_6 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %m_oi_7 = vector.fragment<init> %m_os_7 shape [%c16, %c16] : vector<8xf32>
     %m_cc_7 = index.constant 7 : index
     %m_db_7 = index.add %d_blk_base, %m_cc_7 : index
@@ -1429,6 +1444,7 @@ template.def<@qwen38.attention.matrix_fa2x32_f16_io> device requires [#target.su
     %m_vv_7 = vector.concat<0> %m_v0_7, %m_v1_7 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %m_vf_7 = vector.fragment<lhs> %m_vv_7 shape [%c16, %c16] : vector<16xf16>
     %m_om_7 = vector.mma %m_vf_7, %m_pfrag, %m_oi_7 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
 
     %m_hn = index.cmp ult, %m_ke, %context_count : index
     scf.if %m_hn {
@@ -2192,6 +2208,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %s_vv_0 = vector.concat<0> %s_v0_0, %s_v1_0 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %s_vf_0 = vector.fragment<lhs> %s_vv_0 shape [%c16, %c16] : vector<16xf16>
     %s_om_0 = vector.mma %s_vf_0, %s_pfrag, %s_oi_0 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %s_oi_1 = vector.fragment<init> %s_os_1 shape [%c16, %c16] : vector<8xf32>
     %s_cc_1 = index.constant 1 : index
     %s_db_1 = index.add %d_blk_base, %s_cc_1 : index
@@ -2200,6 +2217,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %s_vv_1 = vector.concat<0> %s_v0_1, %s_v1_1 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %s_vf_1 = vector.fragment<lhs> %s_vv_1 shape [%c16, %c16] : vector<16xf16>
     %s_om_1 = vector.mma %s_vf_1, %s_pfrag, %s_oi_1 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %s_oi_2 = vector.fragment<init> %s_os_2 shape [%c16, %c16] : vector<8xf32>
     %s_cc_2 = index.constant 2 : index
     %s_db_2 = index.add %d_blk_base, %s_cc_2 : index
@@ -2208,6 +2226,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %s_vv_2 = vector.concat<0> %s_v0_2, %s_v1_2 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %s_vf_2 = vector.fragment<lhs> %s_vv_2 shape [%c16, %c16] : vector<16xf16>
     %s_om_2 = vector.mma %s_vf_2, %s_pfrag, %s_oi_2 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %s_oi_3 = vector.fragment<init> %s_os_3 shape [%c16, %c16] : vector<8xf32>
     %s_cc_3 = index.constant 3 : index
     %s_db_3 = index.add %d_blk_base, %s_cc_3 : index
@@ -2216,6 +2235,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %s_vv_3 = vector.concat<0> %s_v0_3, %s_v1_3 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %s_vf_3 = vector.fragment<lhs> %s_vv_3 shape [%c16, %c16] : vector<16xf16>
     %s_om_3 = vector.mma %s_vf_3, %s_pfrag, %s_oi_3 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %s_oi_4 = vector.fragment<init> %s_os_4 shape [%c16, %c16] : vector<8xf32>
     %s_cc_4 = index.constant 4 : index
     %s_db_4 = index.add %d_blk_base, %s_cc_4 : index
@@ -2224,6 +2244,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %s_vv_4 = vector.concat<0> %s_v0_4, %s_v1_4 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %s_vf_4 = vector.fragment<lhs> %s_vv_4 shape [%c16, %c16] : vector<16xf16>
     %s_om_4 = vector.mma %s_vf_4, %s_pfrag, %s_oi_4 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %s_oi_5 = vector.fragment<init> %s_os_5 shape [%c16, %c16] : vector<8xf32>
     %s_cc_5 = index.constant 5 : index
     %s_db_5 = index.add %d_blk_base, %s_cc_5 : index
@@ -2232,6 +2253,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %s_vv_5 = vector.concat<0> %s_v0_5, %s_v1_5 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %s_vf_5 = vector.fragment<lhs> %s_vv_5 shape [%c16, %c16] : vector<16xf16>
     %s_om_5 = vector.mma %s_vf_5, %s_pfrag, %s_oi_5 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %s_oi_6 = vector.fragment<init> %s_os_6 shape [%c16, %c16] : vector<8xf32>
     %s_cc_6 = index.constant 6 : index
     %s_db_6 = index.add %d_blk_base, %s_cc_6 : index
@@ -2240,6 +2262,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %s_vv_6 = vector.concat<0> %s_v0_6, %s_v1_6 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %s_vf_6 = vector.fragment<lhs> %s_vv_6 shape [%c16, %c16] : vector<16xf16>
     %s_om_6 = vector.mma %s_vf_6, %s_pfrag, %s_oi_6 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %s_oi_7 = vector.fragment<init> %s_os_7 shape [%c16, %c16] : vector<8xf32>
     %s_cc_7 = index.constant 7 : index
     %s_db_7 = index.add %d_blk_base, %s_cc_7 : index
@@ -2248,6 +2271,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %s_vv_7 = vector.concat<0> %s_v0_7, %s_v1_7 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %s_vf_7 = vector.fragment<lhs> %s_vv_7 shape [%c16, %c16] : vector<16xf16>
     %s_om_7 = vector.mma %s_vf_7, %s_pfrag, %s_oi_7 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
 
     %s_hn = index.cmp ult, %s_ke, %sink_end : index
     scf.if %s_hn {
@@ -2421,6 +2445,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %t_vv_0 = vector.concat<0> %t_v0_0, %t_v1_0 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %t_vf_0 = vector.fragment<lhs> %t_vv_0 shape [%c16, %c16] : vector<16xf16>
     %t_om_0 = vector.mma %t_vf_0, %t_pfrag, %t_oi_0 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %t_oi_1 = vector.fragment<init> %t_os_1 shape [%c16, %c16] : vector<8xf32>
     %t_cc_1 = index.constant 1 : index
     %t_db_1 = index.add %d_blk_base, %t_cc_1 : index
@@ -2429,6 +2454,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %t_vv_1 = vector.concat<0> %t_v0_1, %t_v1_1 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %t_vf_1 = vector.fragment<lhs> %t_vv_1 shape [%c16, %c16] : vector<16xf16>
     %t_om_1 = vector.mma %t_vf_1, %t_pfrag, %t_oi_1 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %t_oi_2 = vector.fragment<init> %t_os_2 shape [%c16, %c16] : vector<8xf32>
     %t_cc_2 = index.constant 2 : index
     %t_db_2 = index.add %d_blk_base, %t_cc_2 : index
@@ -2437,6 +2463,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %t_vv_2 = vector.concat<0> %t_v0_2, %t_v1_2 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %t_vf_2 = vector.fragment<lhs> %t_vv_2 shape [%c16, %c16] : vector<16xf16>
     %t_om_2 = vector.mma %t_vf_2, %t_pfrag, %t_oi_2 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %t_oi_3 = vector.fragment<init> %t_os_3 shape [%c16, %c16] : vector<8xf32>
     %t_cc_3 = index.constant 3 : index
     %t_db_3 = index.add %d_blk_base, %t_cc_3 : index
@@ -2445,6 +2472,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %t_vv_3 = vector.concat<0> %t_v0_3, %t_v1_3 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %t_vf_3 = vector.fragment<lhs> %t_vv_3 shape [%c16, %c16] : vector<16xf16>
     %t_om_3 = vector.mma %t_vf_3, %t_pfrag, %t_oi_3 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %t_oi_4 = vector.fragment<init> %t_os_4 shape [%c16, %c16] : vector<8xf32>
     %t_cc_4 = index.constant 4 : index
     %t_db_4 = index.add %d_blk_base, %t_cc_4 : index
@@ -2453,6 +2481,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %t_vv_4 = vector.concat<0> %t_v0_4, %t_v1_4 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %t_vf_4 = vector.fragment<lhs> %t_vv_4 shape [%c16, %c16] : vector<16xf16>
     %t_om_4 = vector.mma %t_vf_4, %t_pfrag, %t_oi_4 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %t_oi_5 = vector.fragment<init> %t_os_5 shape [%c16, %c16] : vector<8xf32>
     %t_cc_5 = index.constant 5 : index
     %t_db_5 = index.add %d_blk_base, %t_cc_5 : index
@@ -2461,6 +2490,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %t_vv_5 = vector.concat<0> %t_v0_5, %t_v1_5 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %t_vf_5 = vector.fragment<lhs> %t_vv_5 shape [%c16, %c16] : vector<16xf16>
     %t_om_5 = vector.mma %t_vf_5, %t_pfrag, %t_oi_5 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %t_oi_6 = vector.fragment<init> %t_os_6 shape [%c16, %c16] : vector<8xf32>
     %t_cc_6 = index.constant 6 : index
     %t_db_6 = index.add %d_blk_base, %t_cc_6 : index
@@ -2469,6 +2499,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %t_vv_6 = vector.concat<0> %t_v0_6, %t_v1_6 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %t_vf_6 = vector.fragment<lhs> %t_vv_6 shape [%c16, %c16] : vector<16xf16>
     %t_om_6 = vector.mma %t_vf_6, %t_pfrag, %t_oi_6 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
     %t_oi_7 = vector.fragment<init> %t_os_7 shape [%c16, %c16] : vector<8xf32>
     %t_cc_7 = index.constant 7 : index
     %t_db_7 = index.add %d_blk_base, %t_cc_7 : index
@@ -2477,6 +2508,7 @@ template.def<@qwen38.attention.matrix_fa2x32_tail_merge> device requires [#targe
     %t_vv_7 = vector.concat<0> %t_v0_7, %t_v1_7 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
     %t_vf_7 = vector.fragment<lhs> %t_vv_7 shape [%c16, %c16] : vector<16xf16>
     %t_om_7 = vector.mma %t_vf_7, %t_pfrag, %t_oi_7 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+    scf.schedule.fence
 
     %t_hn = index.cmp ult, %t_ke, %context_count : index
     scf.if %t_hn {

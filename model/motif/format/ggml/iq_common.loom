@@ -139,3 +139,135 @@ func.def public inline @ggml_iq_store_pair8_f16s(%gw0: i32, %gw1: i32, %s8: i32,
   vector.store %vh, %wv[%row, %col] : vector<8xf16>, view<128x136xf16>
   func.return
 }
+
+// Spread 4-bit sign nibble into byte sign bits (bit 7 of each byte in i32).
+func.def public inline @ggml_iq_spread_nibble_s7(%nib: i32) -> (i32) {
+  %c7 = scalar.constant 7 : i32
+  %c15 = scalar.constant 15 : i32
+  %c128 = scalar.constant 128 : i32
+  %c16384 = scalar.constant 16384 : i32
+  %c80x4 = scalar.constant -2139062144 : i32
+  %sn = scalar.andi %nib, %c15 : i32
+  %st = scalar.fmai %sn, %c128, %sn : i32
+  %sp = scalar.fmai %st, %c16384, %st : i32
+  %sq = scalar.shli %sp, %c7 : i32
+  %s7 = scalar.andi %sq, %c80x4 : i32
+  func.return %s7 : i32
+}
+
+// Stage 256-entry (1 KiB) packed sign table for IQ3_S: entry[s8] = s7_0 | (s7_1 >> 4).
+func.def public inline @ggml_iq3_s_stage_sgt1_lds(%thread: index, %sgt1_lds: view<256xi32>) {
+  %c256 = index.constant 256 : index
+  %live = index.cmp ult, %thread, %c256 : index
+  scf.if %live {
+    %t = index.assume %thread [range(%thread, 0, 255)] : index
+    %s8 = index.cast %t : index to i32
+    %c4 = scalar.constant 4 : i32
+    %s7_0 = func.call @ggml_iq_spread_nibble_s7(%s8) : (i32) -> (i32)
+    %hi = scalar.shrui %s8, %c4 : i32
+    %s7_1 = func.call @ggml_iq_spread_nibble_s7(%hi) : (i32) -> (i32)
+    %s7_1s = scalar.shrui %s7_1, %c4 : i32
+    %pk = scalar.ori %s7_0, %s7_1s : i32
+    view.store %pk, %sgt1_lds[%t] : i32, view<256xi32>
+  }
+  func.return
+}
+
+// Stage 128-entry (512 B) packed ksigns table for IQ3_XXS: entry[s7] = pack(ksigns(s7)).
+func.def public inline @ggml_iq3_xxs_stage_sgt1_lds(%thread: index, %sgt1_lds: view<128xi32>) {
+  %c128 = index.constant 128 : index
+  %live = index.cmp ult, %thread, %c128 : index
+  scf.if %live {
+    %t = index.assume %thread [range(%thread, 0, 127)] : index
+    %s7_in = index.cast %t : index to i32
+    %s8 = func.call @ggml_iq_ksigns(%s7_in) : (i32) -> (i32)
+    %c4 = scalar.constant 4 : i32
+    %s7_0 = func.call @ggml_iq_spread_nibble_s7(%s8) : (i32) -> (i32)
+    %hi = scalar.shrui %s8, %c4 : i32
+    %s7_1 = func.call @ggml_iq_spread_nibble_s7(%hi) : (i32) -> (i32)
+    %s7_1s = scalar.shrui %s7_1, %c4 : i32
+    %pk = scalar.ori %s7_0, %s7_1s : i32
+    view.store %pk, %sgt1_lds[%t] : i32, view<128xi32>
+  }
+  func.return
+}
+
+// Fast packed F16S LDS storer taking packed sign word pk = s7_0 | (s7_1 >> 4) from LDS.
+func.def public inline @ggml_iq_store_pair8_f16s_sgt1(%gw0: i32, %gw1: i32, %pk: i32, %dsc24: f32, %wv: view<128x136xf16>, %row: index, %col: index) {
+  %c4 = scalar.constant 4 : i32
+  %c80x4 = scalar.constant -2139062144 : i32
+  %f0 = scalar.constant 0.0 : f32
+  %s7_0 = scalar.andi %pk, %c80x4 : i32
+  %pk4 = scalar.shli %pk, %c4 : i32
+  %s7_1 = scalar.andi %pk4, %c80x4 : i32
+
+  %pair0 = vector.from_elements %gw0, %s7_0 : vector<2xi32>
+  %pb0 = vector.bitcast %pair0 : vector<2xi32> to vector<8xi8>
+  %sh_e0 = vector.shuffle<[0, 4, 2, 6, 0, 0, 0, 0]> %pb0 : vector<8xi8>
+  %w2_e0 = vector.bitcast %sh_e0 : vector<8xi8> to vector<2xi32>
+  %w0_e0 = vector.extract %w2_e0[0] : vector<2xi32> -> i32
+  %v1_e0 = vector.from_elements %w0_e0 : vector<1xi32>
+  %h2_e0 = vector.bitcast %v1_e0 : vector<1xi32> to vector<2xf16>
+  %sh_o0 = vector.shuffle<[1, 5, 3, 7, 0, 0, 0, 0]> %pb0 : vector<8xi8>
+  %w2_o0 = vector.bitcast %sh_o0 : vector<8xi8> to vector<2xi32>
+  %w0_o0 = vector.extract %w2_o0[0] : vector<2xi32> -> i32
+  %v1_o0 = vector.from_elements %w0_o0 : vector<1xi32>
+  %h2_o0 = vector.bitcast %v1_o0 : vector<1xi32> to vector<2xf16>
+
+  %pair1 = vector.from_elements %gw1, %s7_1 : vector<2xi32>
+  %pb1 = vector.bitcast %pair1 : vector<2xi32> to vector<8xi8>
+  %sh_e1 = vector.shuffle<[0, 4, 2, 6, 0, 0, 0, 0]> %pb1 : vector<8xi8>
+  %w2_e1 = vector.bitcast %sh_e1 : vector<8xi8> to vector<2xi32>
+  %w0_e1 = vector.extract %w2_e1[0] : vector<2xi32> -> i32
+  %v1_e1 = vector.from_elements %w0_e1 : vector<1xi32>
+  %h2_e1 = vector.bitcast %v1_e1 : vector<1xi32> to vector<2xf16>
+  %sh_o1 = vector.shuffle<[1, 5, 3, 7, 0, 0, 0, 0]> %pb1 : vector<8xi8>
+  %w2_o1 = vector.bitcast %sh_o1 : vector<8xi8> to vector<2xi32>
+  %w0_o1 = vector.extract %w2_o1[0] : vector<2xi32> -> i32
+  %v1_o1 = vector.from_elements %w0_o1 : vector<1xi32>
+  %h2_o1 = vector.bitcast %v1_o1 : vector<1xi32> to vector<2xf16>
+
+  %fh0 = vector.extract %h2_e0[0] : vector<2xf16> -> f16
+  %ff0 = scalar.extf %fh0 : f16 to f32
+  %fm0 = scalar.fmaf %dsc24, %ff0, %f0 : f32
+  %fo0 = scalar.fptrunc %fm0 : f32 to f16
+
+  %fh1 = vector.extract %h2_o0[0] : vector<2xf16> -> f16
+  %ff1 = scalar.extf %fh1 : f16 to f32
+  %fm1 = scalar.fmaf %dsc24, %ff1, %f0 : f32
+  %fo1 = scalar.fptrunc %fm1 : f32 to f16
+
+  %fh2 = vector.extract %h2_e0[1] : vector<2xf16> -> f16
+  %ff2 = scalar.extf %fh2 : f16 to f32
+  %fm2 = scalar.fmaf %dsc24, %ff2, %f0 : f32
+  %fo2 = scalar.fptrunc %fm2 : f32 to f16
+
+  %fh3 = vector.extract %h2_o0[1] : vector<2xf16> -> f16
+  %ff3 = scalar.extf %fh3 : f16 to f32
+  %fm3 = scalar.fmaf %dsc24, %ff3, %f0 : f32
+  %fo3 = scalar.fptrunc %fm3 : f32 to f16
+
+  %fh4 = vector.extract %h2_e1[0] : vector<2xf16> -> f16
+  %ff4 = scalar.extf %fh4 : f16 to f32
+  %fm4 = scalar.fmaf %dsc24, %ff4, %f0 : f32
+  %fo4 = scalar.fptrunc %fm4 : f32 to f16
+
+  %fh5 = vector.extract %h2_o1[0] : vector<2xf16> -> f16
+  %ff5 = scalar.extf %fh5 : f16 to f32
+  %fm5 = scalar.fmaf %dsc24, %ff5, %f0 : f32
+  %fo5 = scalar.fptrunc %fm5 : f32 to f16
+
+  %fh6 = vector.extract %h2_e1[1] : vector<2xf16> -> f16
+  %ff6 = scalar.extf %fh6 : f16 to f32
+  %fm6 = scalar.fmaf %dsc24, %ff6, %f0 : f32
+  %fo6 = scalar.fptrunc %fm6 : f32 to f16
+
+  %fh7 = vector.extract %h2_o1[1] : vector<2xf16> -> f16
+  %ff7 = scalar.extf %fh7 : f16 to f32
+  %fm7 = scalar.fmaf %dsc24, %ff7, %f0 : f32
+  %fo7 = scalar.fptrunc %fm7 : f32 to f16
+
+  %vh = vector.from_elements %fo0, %fo1, %fo2, %fo3, %fo4, %fo5, %fo6, %fo7 : vector<8xf16>
+  vector.store %vh, %wv[%row, %col] : vector<8xf16>, view<128x136xf16>
+  func.return
+}

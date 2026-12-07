@@ -1197,10 +1197,10 @@ kernel.def export("qwen38_gdn_conv_parallel_spans") @qwen38_gdn_conv_parallel_sp
 kernel.def target(@qwen38_gdn_ng_wave32) export("qwen38_gdn_conv_parallel_f16_spans") @qwen38_gdn_conv_parallel_f16_spans(%token_count: index, %span_capacity: index) {
   %bt = index.assume %token_count [range(%token_count, 1, 2048)] : index
   %spans = index.assume %span_capacity [range(%span_capacity, 1, 2147483647)] : index
-  %c15 = index.constant 15 : index
-  %c16 = index.constant 16 : index
-  %bt_p15 = index.add %bt, %c15 : index
-  %t_blocks = index.div %bt_p15, %c16 : index
+  %c127 = index.constant 127 : index
+  %c128_blk = index.constant 128 : index
+  %bt_p127 = index.add %bt, %c127 : index
+  %t_blocks = index.div %bt_p127, %c128_blk : index
   %heads = index.constant 16 : index
   %threads = index.constant 160 : index
   %unit = index.constant 1 : index
@@ -1211,17 +1211,17 @@ kernel.def target(@qwen38_gdn_ng_wave32) export("qwen38_gdn_conv_parallel_f16_sp
   scf.if %active {
     %control_origin, %token_begin, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
     %c0 = index.constant 0 : index
-    %c16 = index.constant 16 : index
+    %c128_blk = index.constant 128 : index
     %ctrl_view = buffer.view %epoch[%control_origin] : buffer -> view<1xi32>
     %live_i32 = view.load %ctrl_view[%c0] : view<1xi32> -> i32
     %live0 = index.cast %live_i32 : i32 to index
     %span_live = index.assume %live0 [range(%live0, 1, 2048)] : index
     %blk = kernel.workgroup.id<y> : index
-    %t_start = index.mul %blk, %c16 : index
+    %t_start = index.mul %blk, %c128_blk : index
     %blk_active = index.cmp ult, %t_start, %span_live : index
     scf.if %blk_active {
       %qkv_na, %w_na, %snap_na, %st_na, %out_na = buffer.assume.noalias %qkv, %weight, %snapshot, %state, %output : buffer, buffer, buffer, buffer, buffer
-      %t_end_raw = index.add %t_start, %c16 : index
+      %t_end_raw = index.add %t_start, %c128_blk : index
       %t_end = index.min %t_end_raw, %span_live : index
       %head0 = kernel.workgroup.id<x> : index
       %head = index.assume %head0 [range(%head0, 0, 15)] : index

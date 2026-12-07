@@ -169,6 +169,7 @@ def _emit_fa2x32_kv_loop(
         e(f"    %{p}_vv_{c} = vector.concat<0> %{p}_v0_{c}, %{p}_v1_{c} : vector<8xf16>, vector<8xf16> -> vector<16xf16>")
         e(f"    %{p}_vf_{c} = vector.fragment<lhs> %{p}_vv_{c} shape [%c16, %c16] : vector<16xf16>")
         e(f"    %{p}_om_{c} = vector.mma %{p}_vf_{c}, %{p}_pfrag, %{p}_oi_{c} : vector<16xf16>, vector<16xf16>, vector<8xf32>")
+        e("    scf.schedule.fence")
     e("")
     e(f"    %{p}_hn = index.cmp ult, %{p}_ke, {k_end_var} : index")
     e(f"    scf.if %{p}_hn {{")

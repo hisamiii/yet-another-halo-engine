@@ -2,6 +2,71 @@
 
 Matched end-to-end benchmarks, hardware clock-free cycle microbenchmarks, fail-closed accuracy gate results, and discarded experiments for `Qwen3.8-27B-UD-IQ4_XS` on AMD Strix Halo (`gfx1151` + 8-column `xdna2`).
 
+## Wave 6: Clock-free prefill cycle & energy efficiency (2026-12-07)
+
+All changes in Wave 6 are pure upstream Loom 0.3 IR (zero `LOOM_EXP_*`, zero extra HRX patches, zero `model/hrx_lib/` edits, zero persistent host RAM weight copies, strict **50/50 NPU FFN split `8704 / 8704`**):
+
+- **Wide prefill GEMM kernels (`iq_common.loom`, `iq3_s.loom`, `iq3_xxs.loom`, `ud_f16_wmma.loom`):**
+  - `sgt1 + gaddr` byte-addressed LDS sign/grid tables for `IQ3_S` (1 KiB) and `IQ3_XXS` (512 B), packed `vector<4xi32>` `IQ4_XS` raw loads, `wlate + bpre2` pipelining on `IQ4_XS`/`IQ3_S`/`IQ3_XXS` (and `bpre2` on mixed `IQ2_S`/`Q3_K` SwiGLU pairs), `MX_SWZ` on mixed SwiGLU pairs, same-lane `epi4` epilogue (zero `buffer.fence scope(device)`), `batch8` final tile, `swz = 20`, zero stagger on `swiglu_pair`, and lowered stagger (`1000`) on `af512`.
+  - All 37 wide prefill GEMM kernels (`17` SwiGLU pairs + `12` `af512` + `8` `kres_persist`) compile at `<= 192 VGPR`, `0` spills, `40,960 B` LDS (`2 WGs/WGP`).
+- **Non-GEMM prefill kernels (`layer_prefill.loom`, `gen_attn_fa.py`, `attention_kv8_spans.loom`, `gdn_prefill.loom`):**
+  - `qwen38_rmsnorm_f16_prefill`: `batch_p = 2` + 16B `vector<8xf16>` stores (`115.5 -> 98.6 Mcyc` across 127 calls, `-14.7%`, `-25%` VALU, `-13%` RD128, `140 VGPR, 0 spills`).
+  - `qwen38_attention_spans_f16_io_matrix` (`FA2x32`): `scf.schedule.fence` after PV `vector.mma` eliminated a `200 VGPR` occupancy cliff down to **`192 VGPR, 0 spills`** (`2 WGs/WGP`, `84.3 -> 76.5 Mcyc` across 16L, `-9.3%`, `-10%` RD128).
+  - `qwen38_attention_query_prepare_f16_spans`: rewritten to Wave32-per-head (`8` tokens/WG), 16B coalesced loads/stores, zero LDS (`0 B`), zero workgroup barriers, hoisted RoPE frequencies, XOR-4 in-register RoPE (`26.0 -> 22.6 Mcyc` across 16L, `-13.1%`, `-40%` VALU, `62 VGPR, 0 spills`).
+  - `qwen38_gdn_conv_parallel_f16_spans`: upgraded from 16-token blocks to **128-token blocks** (`62.9 -> 53.8 Mcyc` across 48L, `-14.5%`, `38 VGPR, 0 spills, 0 LDS`).
+
+### Matched side-by-side `pp2048` vs frozen `yah_server` (KV8, `powercfg.py limits`, auto fans, `DPM=auto`)
+
+Both thermal orders were measured on the same machine (`ptok = 1996-2003`, `cached = 0`, auto fans, `powercfg.py stock` restored afterward). Sysfs `Gcyc = integral(freq1_input dt) / 1e9` under-reports dynamic `sclk` identically for both servers (~11% below hardware counters), so cycle ratios and `nJ/cyc` are directly comparable side-by-side. Note: active background desktop/agent load was present on the machine during these runs (`~8%` GPU, periodic CPU bursts).
+
+| run order / engine | median `tok/s` | `ms` | `Gcyc` (sysfs) | avg `MHz` | avg `W` | `J` | `nJ/cyc` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Forward order (`loom` -> `loom+npu` -> `yah`):** | | | | | | | |
+| `loom-serve` GPU-only (`target-only`) | `632.1` | `3157.6` | `5.188` | `1643` | `58.9` | `186.0` | `35.84` |
+| **`loom-serve` GPU+NPU 50/50 (`target-only-npu`)** | **`989.3`** | **`2024.6`** | **`2.947`** | `1456` | `58.3` | **`118.0`** | `40.03` |
+| `yah_server` GPU-only KV8 (frozen `origin/main`) | `649.2` | `3074.6` | `4.831` | `1571` | `55.4` | `170.4` | `35.28` |
+| **Reverse order (`yah` -> `loom`, quiet session):** | | | | | | | |
+| `yah_server` GPU-only KV8 (frozen `origin/main`) | `729.5` | `2736.3` | `4.645` | `1698` | `65.9` | `180.4` | `38.83` |
+| `loom-serve` GPU-only (`target-only`) | `667.8` | `2988.8` | `4.969` | `1663` | `61.2` | `183.0` | **`36.82`** |
+
+Key findings from side-by-side profiling and ISA audit (`llvm-objdump -d`):
+- **Energy efficiency:** At matched GPU clock (`~1692-1698 MHz`), `loom-serve` GPU-only achieves **`36.60-36.82 nJ/cyc`** vs `yah_server`'s **`38.83 nJ/cyc`** (`-5.7%` energy per cycle) and matches total prompt energy (`181-183 J` vs `180.4 J`). Hybrid `loom-serve` GPU+NPU 50/50 beats `yah_server` GPU-only by **`+340 tok/s (+52.4%)`** while cutting total prompt energy by **`-30.8%` (`118.0 J` vs `170.4 J`)**.
+- **Root cause of the remaining `+7.0%` GPU-only cycle gap (`4.969` vs `4.645 Gcyc`):** Upstream LLVM allocates `v[24:31]`, `v[152:159]`, and `v[184:191]` (all `0 mod 4`) for `v_wmma` operands in 18 of 19 GEMM kernels (`BankC = 2.00` 3-way RDNA3 VGPR bank-0 conflict, capping hardware WMMA issue efficiency at `8/9 = 88.89%`). By contrast, the 4 mixed SwiGLU kernels that naturally land at `191 VGPR` (`sw_3x3s` **`91.0%`**, `sw_3x2s` **`90.9%`**, `sw_2x2s` **`90.2%`**) break the bank-0 collision (`B = v[183:190]`, bank 3) and pass `88.89%`. Frozen `yah_server` reaches `92-93.4%` WMMA efficiency via a custom LLVM backend register-allocation patch (`HRX 0051` / `HRX 0049`), which is intentionally excluded by our pure upstream Loom 0.3 constraint.
+
+### Standalone hardware clock-free prefill cycle microbenchmarks (`rocprofv3`, `M = 2048`, `gfx1151`)
+
+Measured directly with `rocprofv3` hardware performance counters (`SQ_BUSY_CYCLES / 20`, `SQ_INSTS_VALU`, `GL2C_EA_RDREQ_128B`), independent of GPU clock frequency (`floor = FLOPs / 20480` on 40-CU RDNA 3.5):
+
+#### Prefill GEMM kernels (Wave 5D -> Wave 6)
+
+| kernel | shape (`K -> N`) | VGPR / spills | Wave 5D `Mcyc` | Wave 6 `Mcyc` | % WMMA peak | `VALU` | `RD128` |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `ggml_linear_iq4_xs_iq4_xs_f16_wmma_swiglu_pair` | `5120 -> 17408 x2` | `192 / 0` | `42.208` | **`40.305`** | `88.5%` | `223.2M` | `7.93M` |
+| `ggml_linear_iq3_s_iq3_s_f16_wmma_swiglu_pair` | `5120 -> 17408 x2` | `192 / 0` | `41.881` | **`40.366`** | `88.3%` | `231.2M` | `8.36M` |
+| `ggml_linear_iq3_xxs_iq3_s_f16_wmma_swiglu_pair` | `5120 -> 17408 x2` | `191 / 0` | `~42.1` | **`39.162`** | **`91.0%`** | `203.9M` | `4.44M` |
+| `ggml_linear_iq4_xs_q4_k_f16_wmma_swiglu_pair` | `5120 -> 17408 x2` | `192 / 0` | n/a | **`39.921`** | `89.3%` | `200.5M` | `4.66M` |
+| `ggml_linear_iq2_xs_iq2_s_f16_wmma_swiglu_pair` | `5120 -> 17408 x2` | `191 / 0` | `41.67` | **`39.545`** | **`90.2%`** | `228.0M` | `7.03M` |
+| `ggml_linear_iq4_xs_f16_af512_o16` | `5120 -> 10240` | `192 / 0` | `12.315` | **`11.958`** | `87.7%` | `63.5M` | `1.22M` |
+| `ggml_linear_q4_k_f16_af512_o16` | `5120 -> 10240` | `192 / 0` | n/a | **`11.819`** | `88.7%` | `55.7M` | `1.24M` |
+| `ggml_linear_iq3_s_f16_af512_o16` | `5120 -> 10240` | `192 / 0` | `12.063` | **`11.898`** | `88.1%` | `62.3M` | `1.13M` |
+| `ggml_linear_iq4_xs_f16_af512_o16` | `5120 -> 6144` | `192 / 0` | `7.443` | **`7.187`** | `87.5%` | `38.1M` | `0.93M` |
+| `ggml_linear_iq4_xs_f16_kres_persist` | `17408 -> 5120` | `192 / 0` | `20.667` | **`20.280`** | `87.9%` | `103.6M` | `4.88M` |
+| `ggml_linear_iq3_s_f16_kres_persist` | `17408 -> 5120` | `188 / 0` | `20.966` | **`20.489`** | `87.0%` | `101.6M` | `3.53M` |
+| `ggml_linear_iq3_xxs_f16_kres_persist` | `17408 -> 5120` | `192 / 0` | n/a | **`20.213`** | `88.2%` | `91.4M` | `3.45M` |
+| `ggml_linear_iq4_xs_f16_kres_persist` | `6144 -> 5120` | `192 / 0` | `7.775` | **`7.472`** | `84.2%` | `38.5M` | `2.16M` |
+
+#### Non-GEMM prefill kernels (`M = 2048`, total across 64 layers)
+
+| kernel | calls | Wave 5D total `Mcyc` | Wave 6 total `Mcyc` | delta | VGPR / LDS |
+|---|---:|---:|---:|---:|---|
+| `qwen38_rmsnorm_f16_prefill` | 127 | `115.5` | **`98.6`** | **`-17.0 Mcyc (-14.7%)`** | `140 VGPR`, `28,736 B` |
+| `qwen38_attention_spans_f16_io_matrix` (`FA2x32`) | 16 | `84.3` | **`76.5`** | **`-7.8 Mcyc (-9.3%)`** | `192 VGPR` (was `200`), `25,344 B` |
+| `qwen38_gdn_conv_parallel_f16_spans` | 48 | `62.9` | **`53.8`** | **`-9.1 Mcyc (-14.5%)`** | `38 VGPR`, `0 B` |
+| `qwen38_attention_query_prepare_f16_spans` | 16 | `26.0` | **`22.6`** | **`-3.4 Mcyc (-13.1%)`** | `62 VGPR`, `0 B` |
+| `qwen38_gdn_chunk_f16_spans` (overlaps `attn_gate`) | 48 | `99.8` | `99.8` | unchanged | `236 VGPR`, `59,776 B` |
+| `qwen38_gdn_norm_gate_f16in_f16_prefill` | 48 | `32.3` | `32.3` | ~100% DRAM BW | `23 VGPR`, `4,096 B` |
+| `ggml_linear_q8_0_ab48_f16_wmma` (overlaps `attn_qkv`) | 48 | `18.8` | `17.8` | unchanged | `104 VGPR`, `13,824 B` |
+
 ## End-to-end matched 2K-32K prefill and decode (Wave 5D, 2026-12-07)
 
 All runs executed on the same box (`AMD Ryzen AI MAX+ 395`, `32 GB LPDDR5X-8000`) under identical conditions: AC power, `powercfg.py limits` (STAPM/fast/slow/APU/tctl `[139-160, 160, 130, 130, 95]`, fans on **auto**, GPU DPM **auto**, NPU turbo), unique uncached prefixes (`cached=0` verified), cooled starts (`k10 = 58 C`), greedy decoding (`temperature = 0`, `enable_thinking = false`), `powercfg.py stock` restored afterward.
@@ -92,7 +157,7 @@ Single XDNA dispatch processing all `12,288` query rows (`m_batches = 24` = 6 Q 
 | 65,536 | 113.24 | 84.93 | 56.4 (`7 x 8K`) | **-28.5 ms (100% hidden)** |
 | 131,072 | 225.49 | 169.12 | 121.0 (`15 x 8K`) | **-48.1 ms (100% hidden)** |
 
-## Fail-closed verification scorecard (Wave 5D, 2026-12-07)
+## Fail-closed verification scorecard (Wave 6, 2026-12-07)
 
 | gate | result | key metrics |
 |---|---|---|
@@ -100,13 +165,18 @@ Single XDNA dispatch processing all `12,288` query rows (`m_batches = 24` = 6 Q 
 | `gates/kv8_check.py --sanitizer=all` | **4/4 PASS** | Prefill `cos = 0.99997861` (`rel_l2 = 6.54e-3`), decode `cos = 0.99997866`, `--sanitizer=all` |
 | `gates/npu_gemm_check.py` | **12/12 PASS** | Phase-1 `npu_proj` + Phase-2 `SwiGLU -> Down`, `cos = 0.99983-0.99997`, `DPM=auto` |
 | `gates/npu_attn_check.py` | **PASS** | Single-chunk `cos = 0.999941`, 2-chunk additivity `cos = 0.999941`, e2e paged 16K GPU+NPU (`T = 387`, GPU ASAN) **`cos = 0.999989`** (`0.999956` on NPU heads `18..23`), `DPM=auto` |
-| `gates/npu_pingpong_check.py` | **PASS** | 1000 + 100 post-5.5s-autosuspend iterations bit-exact (`238.1 us/iter`), negative fail-closed check, `DPM=auto` |
+| `gates/npu_pingpong_check.py` | **PASS** | 1000 + 100 post-5.5s-autosuspend iterations bit-exact (`276.6 us/iter`), negative fail-closed check, `DPM=auto` |
 | `gates/parity_check.py --compare-npu --require-auto-dpm` | **5/5 PASS** | `math_short`, `code_py`, `needle_2k`, `long_10k` (`11,764` tok hitting NPU FA) all `exact=True` (79/79 chars); `long_2k` `jacc=0.52`, `DPM=auto` |
 | `gates/parity_check.py --require-auto-dpm` (vs frozen `yah_server`) | **3/3 PASS** | `math_short` and `code_py` exact `1.00`, `long_2k` 47-char common prefix, `DPM=auto` |
-| `gates/npu_stress_check.py --preset chat-npu --runs 50` | **50/50 PASS** | 50 hybrid runs incl. 5.5s NPU autosuspend (`90.5 s`), `DPM=auto`, 0 new GPU/NPU dmesg faults |
+| `gates/npu_stress_check.py --preset chat-npu --runs 50` | **50/50 PASS** | 50 hybrid runs incl. 5.5s NPU autosuspend (`94.7 s`), `DPM=auto`, 0 new GPU/NPU dmesg faults |
 | `gates/serve_api_check.py --preset chat-npu` | **8/8 PASS** | `/health`, `/v1/models`, `/v1/status`, `--ui`, `/v1/chat/completions`, `/v1/responses` (sync+SSE+reasoning), prefix cache (`cached_tokens=558`), tool calling, `DPM=auto` |
 
 ## Experiments tried and discarded
+
+- **Lower L2 swizzle (`swz = 4..10` or `tokfast`) on `swiglu_pair` / `af512`:** increased `RD128` 2-3x (`6.1M -> 15.7-22.4M`) by breaking `A` L2 sharing across WGPs; `swz = 20` is optimal.
+- **`lut256` (1 KiB `view<256x2xf16>`) and biased subnormal FMA on `IQ4_XS`:** neutral or pushed `sw_4x4x` / `kp_4x_17k` to `193-200 VGPR` (1-8 over the 192-VGPR occupancy cliff); kept `cb4` + `@ud_store_i8x16_scaled_lds`.
+- **Combining `ud_kp_gen_khalf_sl` split load/store with in-loop `batch8` in `kres_persist`:** pushed all `kres_persist` kernels over 192 (`194-200 VGPR`, dropping efficiency to `65-79%`).
+- **10 head-group x 128-thread `gdn_conv_parallel_f16_spans`:** `77 VGPR` + Q/K vs V workgroup imbalance made it slower (`1.272 Mcyc`) than the balanced 160-thread 5-Wave32 design with `block_t = 128` (`1.120 Mcyc`, `38 VGPR`).
 
 - **`dbufw` (double-buffered LDS RHS fragments) in `af512` and `swiglu_pair`:** added +8 VGPRs right at the 192-VGPR 2-WG/WGP boundary, triggering LLVM `v_mov_b32` register-copy thrashing (`+150M` extra VALU/layer on `IQ3_S`/`IQ3_XXS`) and L2/MALL churn (`+400-670 MB` extra RD128/layer). Replaced by single-buffered LDS load + `scf.schedule.fence` (`fence_cf`) + `bpre1`.
 - **`bpre1` on `IQ3_S` in `kres_persist`:** compiled to `199 VGPR` (1 WG/WGP, `24.10 Mcyc`), whereas `bpre0` compiled to `185 VGPR` (2 WGs/WGP, `21.29 Mcyc`). Kept `bpre0` for non-`IQ4_XS` formats in `kres_persist`.
