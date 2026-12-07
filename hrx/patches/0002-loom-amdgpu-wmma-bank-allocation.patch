@@ -1,0 +1,539 @@
+diff --git a/loom/py/loom/target/arch/amdgpu/descriptors/matrix.py b/loom/py/loom/target/arch/amdgpu/descriptors/matrix.py
+index 36244de8..c59a6c44 100644
+--- a/loom/py/loom/target/arch/amdgpu/descriptors/matrix.py
++++ b/loom/py/loom/target/arch/amdgpu/descriptors/matrix.py
+@@ -27,6 +27,7 @@ from .common import *
+ MATRIX_OPERAND_PLACEMENT_QUALIFICATIONS = (
+     ("gfx1100", 32, "amdgpu.v_wmma_f32_16x16x16_bf16"),
+     ("gfx1151", 32, "amdgpu.v_wmma_f32_16x16x16_bf16"),
++    ("gfx1151", 32, "amdgpu.v_wmma_f32_16x16x16_f16"),
+ )
+ 
+ _WMMA_GFX11_WAVE64_ACCUMULATOR_SIZE_REASON = "gfx11-wave64-wmma-half-width-accumulator"
+diff --git a/loom/src/loom/codegen/low/allocation.c b/loom/src/loom/codegen/low/allocation.c
+index 5a0174c5..87bffced 100644
+--- a/loom/src/loom/codegen/low/allocation.c
++++ b/loom/src/loom/codegen/low/allocation.c
+@@ -192,6 +192,16 @@ loom_low_allocation_make_interval_assignment_context(
+   };
+ }
+ 
++static uint32_t loom_low_allocation_residency_tier(
++    const loom_low_allocation_build_state_t* state, const uint32_t* extents) {
++  if (loom_target_residency_model_is_empty(state->options->residency.model)) {
++    return 0;
++  }
++  return loom_target_residency_evaluate_tier(
++      state->options->residency, extents,
++      state->options->residency.model->direct_resources.resource_count);
++}
++
+ // Compares the retained coloring with one isolated alternative assignment. A
+ // winning alternative retains its owned arrays and recycles the prior state.
+ static iree_status_t loom_low_allocation_try_alternative_assignment(
+@@ -201,6 +211,7 @@ static iree_status_t loom_low_allocation_try_alternative_assignment(
+     loom_low_allocation_search_strategy_t search_strategy,
+     loom_target_residency_view_t residency,
+     iree_bitmap_t fragmentation_repair_reg_classes,
++    bool use_instruction_preferences,
+     const loom_low_allocation_numbering_analysis_t* baseline_numbering,
+     const iree_arena_checkpoint_t* assignment_checkpoint,
+     iree_arena_allocator_t* decision_arena) {
+@@ -262,12 +273,52 @@ static iree_status_t loom_low_allocation_try_alternative_assignment(
+                 ? &state->interval_assignment.spill_traffic_bytes
+                 : NULL);
+     scratch_context.residency = residency;
++    if (use_instruction_preferences) {
++      scratch_context.preferences = state->preferences.instruction_aware;
++    }
+     status = loom_low_allocation_interval_assignment_build(
+         &scratch_context, decision_arena, &scratch_result);
+   }
+   if (iree_status_is_ok(status)) {
+     bool use_repair = false;
+-    if (baseline_numbering != NULL &&
++    if (use_instruction_preferences &&
++        !scratch_result.reached_spill_traffic_limit &&
++        scratch_target_constraints.error_count == 0 &&
++        scratch_result.spill_count == 0 &&
++        scratch_result.spill_plan_count == 0) {
++      const uint32_t baseline_tier = loom_low_allocation_residency_tier(
++          state,
++          state->target_constraints.max_assigned_location_end_by_reg_class);
++      const uint32_t candidate_tier = loom_low_allocation_residency_tier(
++          state,
++          scratch_target_constraints.max_assigned_location_end_by_reg_class);
++      if (candidate_tier >= baseline_tier) {
++        if (baseline_numbering != NULL) {
++          loom_low_allocation_numbering_analysis_t candidate_numbering = {0};
++          const loom_low_allocation_numbering_context_t numbering_context = {
++              .placement = &state->placement,
++              .preferences = &state->preferences,
++              .target_constraints = &scratch_target_constraints,
++              .entry_locations = state->options->entry_locations,
++              .entry_location_count = state->options->entry_location_count,
++              .unit_liveness = &state->unit_liveness,
++              .interval_assignment = &scratch_result,
++              .storage_leases = &scratch_storage_leases,
++          };
++          status = loom_low_allocation_numbering_analyze(
++              &numbering_context,
++              /*unavoidable_instruction_reg_classes=*/(iree_bitmap_t){0},
++              decision_arena, &candidate_numbering);
++          use_repair = iree_status_is_ok(status) &&
++                       (candidate_numbering.instruction_cost <
++                            baseline_numbering->instruction_cost ||
++                        candidate_numbering.unavoidable_instruction_cost <
++                            baseline_numbering->unavoidable_instruction_cost);
++        } else {
++          use_repair = true;
++        }
++      }
++    } else if (baseline_numbering != NULL &&
+         !scratch_result.reached_spill_traffic_limit &&
+         scratch_target_constraints.error_count == 0 &&
+         scratch_result.spill_count == 0 &&
+@@ -991,6 +1042,7 @@ static iree_status_t loom_low_allocate_function_impl(
+         LOOM_LOW_ALLOCATION_SEARCH_STRATEGY_PRESSURE_EFFICIENCY,
+         state.options->residency,
+         /*fragmentation_repair_reg_classes=*/(iree_bitmap_t){0},
++        /*use_instruction_preferences=*/false,
+         /*baseline_numbering=*/NULL, &interval_assignment_checkpoint,
+         &decision_arena);
+   }
+@@ -1041,9 +1093,43 @@ static iree_status_t loom_low_allocate_function_impl(
+       status = loom_low_allocation_try_alternative_assignment(
+           &state, model, value_domain,
+           LOOM_LOW_ALLOCATION_SEARCH_STRATEGY_FRAGMENTATION_REPAIR,
+-          state.options->residency, repair_reg_classes, &baseline_numbering,
++          state.options->residency, repair_reg_classes,
++          /*use_instruction_preferences=*/false, &baseline_numbering,
+           &interval_assignment_checkpoint, &decision_arena);
+     }
++    // Also try bank-aware first-fit whose queries see instruction operand
++    // preferences directly; keep it only without spills, without dropping
++    // residency tier, and when it lowers instruction preference cost.
++    if (iree_status_is_ok(status) &&
++        state.preferences.instruction_aware != NULL &&
++        (baseline_numbering.instruction_cost != 0 ||
++         baseline_numbering.unavoidable_instruction_cost != 0)) {
++      const loom_low_allocation_numbering_context_t cur_ctx = {
++          .placement = &state.placement,
++          .preferences = &state.preferences,
++          .target_constraints = &state.target_constraints,
++          .entry_locations = options->entry_locations,
++          .entry_location_count = options->entry_location_count,
++          .unit_liveness = &state.unit_liveness,
++          .interval_assignment = &state.interval_assignment,
++          .storage_leases = &state.storage_leases,
++      };
++      loom_low_allocation_numbering_analysis_t cur_numbering = {0};
++      status = loom_low_allocation_numbering_analyze(
++          &cur_ctx, /*unavoidable_instruction_reg_classes=*/(iree_bitmap_t){0},
++          &decision_arena, &cur_numbering);
++      if (iree_status_is_ok(status) &&
++          (cur_numbering.instruction_cost != 0 ||
++           cur_numbering.unavoidable_instruction_cost != 0)) {
++        status = loom_low_allocation_try_alternative_assignment(
++            &state, model, value_domain,
++            LOOM_LOW_ALLOCATION_SEARCH_STRATEGY_FIRST_FIT,
++            state.options->residency,
++            /*fragmentation_repair_reg_classes=*/(iree_bitmap_t){0},
++            /*use_instruction_preferences=*/true, &cur_numbering,
++            &interval_assignment_checkpoint, &decision_arena);
++      }
++    }
+   }
+   // Required register values can fail placement through fragmentation just as
+   // spillable values can. Their retained failure is provisional until the
+@@ -1059,6 +1145,7 @@ static iree_status_t loom_low_allocate_function_impl(
+         LOOM_LOW_ALLOCATION_SEARCH_STRATEGY_FRAGMENTATION_REPAIR,
+         state.options->residency,
+         /*fragmentation_repair_reg_classes=*/(iree_bitmap_t){0},
++        /*use_instruction_preferences=*/false,
+         /*baseline_numbering=*/NULL, &interval_assignment_checkpoint,
+         &decision_arena);
+   }
+@@ -1082,6 +1169,7 @@ static iree_status_t loom_low_allocate_function_impl(
+         LOOM_LOW_ALLOCATION_SEARCH_STRATEGY_FRAGMENTATION_REPAIR,
+         /*residency=*/(loom_target_residency_view_t){0},
+         /*fragmentation_repair_reg_classes=*/(iree_bitmap_t){0},
++        /*use_instruction_preferences=*/false,
+         /*baseline_numbering=*/NULL, &interval_assignment_checkpoint,
+         &decision_arena);
+   }
+diff --git a/loom/src/loom/codegen/low/allocation/numbering.c b/loom/src/loom/codegen/low/allocation/numbering.c
+index 214451cf..97835179 100644
+--- a/loom/src/loom/codegen/low/allocation/numbering.c
++++ b/loom/src/loom/codegen/low/allocation/numbering.c
+@@ -68,8 +68,6 @@ typedef struct loom_low_numbering_state_t {
+   uint32_t* incidences;
+   // Original concatenated unit per binding, or UINT32_MAX outside the search.
+   uint32_t* locations;
+-  // Original costs bounding every accepted preference use.
+-  uint32_t* limits;
+   // Accepted per-use costs.
+   uint32_t* scores;
+   // Trial per-use costs.
+@@ -82,8 +80,6 @@ typedef struct loom_low_numbering_state_t {
+   uint32_t affected_count;
+   // Number of trial components violating their retained domain.
+   uint32_t illegal_blocks;
+-  // Number of trial uses exceeding their original cost.
+-  uint32_t regressing_uses;
+   // Largest retained location period minus one, bounding moved run widths.
+   uint32_t maximum_move_width;
+   // Accepted weighted objective, summed without per-use saturation overflow.
+@@ -593,8 +589,7 @@ static void loom_low_numbering_index_preferences(
+       ++state->offsets[block + 1];
+       state->blocks[block].period_mask |= period_mask;
+     }
+-    state->scores[i] = state->limits[i] =
+-        loom_low_numbering_score_use(state, i, state->bases);
++    state->scores[i] = loom_low_numbering_score_use(state, i, state->bases);
+     state->score += state->scores[i];
+   }
+   for (uint32_t i = 0; i < state->block_count; ++i) {
+@@ -660,8 +655,6 @@ static void loom_low_numbering_score_crossing(
+         loom_low_numbering_score_use(state, use_index, state->trial_bases);
+     state->trial_scores[use_index] = after;
+     state->trial_score = state->trial_score - before + after;
+-    state->regressing_uses -= before > state->limits[use_index];
+-    state->regressing_uses += after > state->limits[use_index];
+   }
+ }
+ 
+@@ -695,7 +688,7 @@ static bool loom_low_numbering_search(loom_low_numbering_state_t* state) {
+                  use_count * sizeof(uint32_t));
+           state->work += block_count + use_count;
+           state->trial_score = state->score;
+-          state->illegal_blocks = state->regressing_uses = 0;
++          state->illegal_blocks = 0;
+           const uint32_t distance = direction == 0 ? begin : block_count - end;
+           for (uint32_t step = 0;
+                step < distance && state->work < state->work_limit; ++step) {
+@@ -720,7 +713,9 @@ static bool loom_low_numbering_search(loom_low_numbering_state_t* state) {
+                     &state->blocks[crossed], state->trial_bases[crossed])) {
+               break;
+             }
+-            if (state->illegal_blocks != 0 || state->regressing_uses != 0) {
++            // A lower total may worsen single uses: in a packed register file
++            // every bank-improving permutation also moves some other operand.
++            if (state->illegal_blocks != 0) {
+               continue;
+             }
+             const uint32_t destination =
+@@ -989,7 +984,7 @@ iree_status_t loom_low_allocation_number_registers(
+   }
+   const uint64_t word_count = (uint64_t)state.extent * 6 + 1 +
+                               (uint64_t)preferences->binding_count * 2 +
+-                              (uint64_t)preferences->use_count * 5;
++                              (uint64_t)preferences->use_count * 4;
+   const uint64_t workspace_size =
+       (uint64_t)state.extent * sizeof(*state.blocks) +
+       word_count * sizeof(uint32_t);
+@@ -1019,8 +1014,6 @@ iree_status_t loom_low_allocation_number_registers(
+   cursor += preferences->binding_count;
+   state.locations = cursor;
+   cursor += preferences->binding_count;
+-  state.limits = cursor;
+-  cursor += preferences->use_count;
+   state.scores = cursor;
+   cursor += preferences->use_count;
+   state.trial_scores = cursor;
+diff --git a/loom/src/loom/codegen/low/allocation/placement.c b/loom/src/loom/codegen/low/allocation/placement.c
+index 7a8148a8..f65993ac 100644
+--- a/loom/src/loom/codegen/low/allocation/placement.c
++++ b/loom/src/loom/codegen/low/allocation/placement.c
+@@ -1141,39 +1141,17 @@ static iree_status_t loom_low_placement_build_storage_value_order(
+   return iree_ok_status();
+ }
+ 
+-static iree_status_t loom_low_placement_index_preferences(
+-    loom_low_placement_build_state_t* state,
+-    loom_low_placement_preference_index_t* out_index) {
+-  const uint32_t use_count = (uint32_t)state->preferences.use_count;
+-  if (use_count == 0) {
+-    return iree_ok_status();
+-  }
+-  const uint32_t binding_count = (uint32_t)state->preferences.binding_count;
+-  const uint32_t instruction_use_count =
+-      state->preferences.instruction_use_count;
+-  loom_low_placement_preference_use_t* uses = NULL;
+-  IREE_RETURN_IF_ERROR(iree_arena_allocate_array(
+-      state->preference_arena, use_count, sizeof(*uses), (void**)&uses));
+-  memcpy(uses, state->preferences.uses, use_count * sizeof(*uses));
+-  loom_low_placement_preference_binding_t* bindings = NULL;
+-  IREE_RETURN_IF_ERROR(
+-      iree_arena_allocate_array(state->preference_arena, binding_count,
+-                                sizeof(*bindings), (void**)&bindings));
+-  memcpy(bindings, state->preferences.bindings,
+-         binding_count * sizeof(*bindings));
+-  *out_index = (loom_low_placement_preference_index_t){
+-      .uses = uses,
+-      .bindings = bindings,
+-      .use_count = use_count,
+-      .instruction_use_count = instruction_use_count,
+-      .binding_count = binding_count,
+-  };
+-  if (instruction_use_count == use_count) {
+-    return iree_ok_status();
+-  }
++// Groups uses [first_use, use_count) of |index| by preference origin and
++// retains each binding's representative slot in |bindings|. A NULL |origins|
++// groups by value ordinal.
++static iree_status_t loom_low_placement_index_preference_incidence(
++    loom_low_placement_build_state_t* state, uint32_t first_use,
++    const loom_value_ordinal_t* origins,
++    loom_low_placement_preference_binding_t* bindings,
++    loom_low_placement_preference_index_t* index) {
+   const loom_value_ordinal_t value_count = state->value_domain->value_count;
+-  const loom_value_ordinal_t* origins =
+-      state->tied_storage_origins_by_value_ordinal;
++  const loom_low_placement_preference_use_t* uses = index->uses;
++  const uint32_t use_count = index->use_count;
+   uint32_t* offsets = NULL;
+   IREE_RETURN_IF_ERROR(iree_arena_allocate_array(
+       state->preference_arena, (iree_host_size_t)value_count + 1,
+@@ -1185,7 +1163,7 @@ static iree_status_t loom_low_placement_index_preferences(
+       (void**)&last_bindings));
+   memset(last_bindings, 0, value_count * sizeof(*last_bindings));
+   uint32_t max_memo_entry_count = 0;
+-  for (uint32_t i = instruction_use_count; i < use_count; ++i) {
++  for (uint32_t i = first_use; i < use_count; ++i) {
+     const loom_low_placement_preference_use_t* use = &uses[i];
+     if (use->memo.index_bit_count_plus_one != 0) {
+       max_memo_entry_count =
+@@ -1221,7 +1199,7 @@ static iree_status_t loom_low_placement_index_preferences(
+       iree_arena_allocate_array(state->preference_arena, incidence_count,
+                                 sizeof(*use_indices), (void**)&use_indices));
+   uint32_t max_incident_binding_count = 0;
+-  for (uint32_t i = use_count; i > instruction_use_count; --i) {
++  for (uint32_t i = use_count; i > first_use; --i) {
+     const loom_low_placement_preference_use_t* use = &uses[i - 1];
+     for (uint16_t slot = 0; slot < use->preference->value_count; ++slot) {
+       const loom_low_placement_preference_binding_t* binding =
+@@ -1241,11 +1219,135 @@ static iree_status_t loom_low_placement_index_preferences(
+     offsets[i] = offsets[i + 1];
+   }
+   offsets[value_count] = incidence_count;
+-  out_index->use_indices = use_indices;
+-  out_index->offsets_by_origin = offsets;
+-  out_index->max_incident_use_count = max_incident_use_count;
+-  out_index->max_incident_binding_count = max_incident_binding_count;
+-  out_index->max_memo_entry_count = max_memo_entry_count;
++  index->use_indices = use_indices;
++  index->offsets_by_origin = offsets;
++  index->max_incident_use_count = max_incident_use_count;
++  index->max_incident_binding_count = max_incident_binding_count;
++  index->max_memo_entry_count = max_memo_entry_count;
++  return iree_ok_status();
++}
++
++static loom_value_ordinal_t loom_low_placement_chain_root(
++    loom_value_ordinal_t* origins, loom_value_ordinal_t ordinal) {
++  loom_value_ordinal_t root = ordinal;
++  while (origins[root] != root) {
++    root = origins[root];
++  }
++  while (origins[ordinal] != root) {
++    const loom_value_ordinal_t parent = origins[ordinal];
++    origins[ordinal] = root;
++    ordinal = parent;
++  }
++  return root;
++}
++
++// Extends tied storage origins across whole-value copies, moves and edge
++// payloads, which coalescing normally places in one storage. An accumulator
++// seeded by a copy or loop entry then sees the instruction uses of its chain.
++static iree_status_t loom_low_placement_build_chain_origins(
++    loom_low_placement_build_state_t* state,
++    loom_value_ordinal_t** out_origins) {
++  const loom_value_ordinal_t value_count = state->value_domain->value_count;
++  loom_value_ordinal_t* origins = NULL;
++  IREE_RETURN_IF_ERROR(iree_arena_allocate_array(
++      state->preference_arena, value_count, sizeof(*origins),
++      (void**)&origins));
++  for (loom_value_ordinal_t i = 0; i < value_count; ++i) {
++    origins[i] = state->tied_storage_origins_by_value_ordinal
++                     ? state->tied_storage_origins_by_value_ordinal[i]
++                     : i;
++  }
++  for (uint32_t i = 0; i < state->relation_count; ++i) {
++    const loom_low_placement_relation_t* relation = &state->relations[i];
++    if (relation->kind != LOOM_LOW_PLACEMENT_RELATION_SAME_STORAGE ||
++        !(loom_low_placement_cause_is_edge(relation->cause) ||
++          loom_low_placement_cause_is_defining_transfer(relation->cause)) ||
++        !loom_low_placement_relation_can_alias(relation) ||
++        relation->result_unit_offset != 0 ||
++        relation->source_unit_offset != 0) {
++      continue;
++    }
++    const loom_liveness_interval_t* result =
++        loom_liveness_interval_for_value_ordinal(state->liveness,
++                                                 relation->result_ordinal);
++    const loom_liveness_interval_t* source =
++        loom_liveness_interval_for_value_ordinal(state->liveness,
++                                                 relation->source_ordinal);
++    if (result->unit_count != relation->unit_count ||
++        source->unit_count != relation->unit_count) {
++      continue;
++    }
++    const loom_value_ordinal_t a =
++        loom_low_placement_chain_root(origins, relation->result_ordinal);
++    const loom_value_ordinal_t b =
++        loom_low_placement_chain_root(origins, relation->source_ordinal);
++    origins[iree_max(a, b)] = iree_min(a, b);
++  }
++  for (loom_value_ordinal_t i = 0; i < value_count; ++i) {
++    origins[i] = loom_low_placement_chain_root(origins, i);
++  }
++  *out_origins = origins;
++  return iree_ok_status();
++}
++
++static iree_status_t loom_low_placement_index_preferences(
++    loom_low_placement_build_state_t* state,
++    loom_low_placement_preference_index_t* out_index) {
++  const uint32_t use_count = (uint32_t)state->preferences.use_count;
++  if (use_count == 0) {
++    return iree_ok_status();
++  }
++  const uint32_t binding_count = (uint32_t)state->preferences.binding_count;
++  const uint32_t instruction_use_count =
++      state->preferences.instruction_use_count;
++  loom_low_placement_preference_use_t* uses = NULL;
++  IREE_RETURN_IF_ERROR(iree_arena_allocate_array(
++      state->preference_arena, use_count, sizeof(*uses), (void**)&uses));
++  memcpy(uses, state->preferences.uses, use_count * sizeof(*uses));
++  loom_low_placement_preference_binding_t* bindings = NULL;
++  IREE_RETURN_IF_ERROR(
++      iree_arena_allocate_array(state->preference_arena, binding_count,
++                                sizeof(*bindings), (void**)&bindings));
++  memcpy(bindings, state->preferences.bindings,
++         binding_count * sizeof(*bindings));
++  *out_index = (loom_low_placement_preference_index_t){
++      .uses = uses,
++      .bindings = bindings,
++      .use_count = use_count,
++      .instruction_use_count = instruction_use_count,
++      .binding_count = binding_count,
++  };
++  if (instruction_use_count != use_count) {
++    IREE_RETURN_IF_ERROR(loom_low_placement_index_preference_incidence(
++        state, instruction_use_count,
++        state->tied_storage_origins_by_value_ordinal, bindings, out_index));
++  }
++  if (instruction_use_count == 0) {
++    return iree_ok_status();
++  }
++  loom_low_placement_preference_index_t* aware = NULL;
++  IREE_RETURN_IF_ERROR(iree_arena_allocate(
++      state->preference_arena, sizeof(*aware), (void**)&aware));
++  loom_low_placement_preference_binding_t* aware_bindings = NULL;
++  IREE_RETURN_IF_ERROR(
++      iree_arena_allocate_array(state->preference_arena, binding_count,
++                                sizeof(*aware_bindings),
++                                (void**)&aware_bindings));
++  memcpy(aware_bindings, state->preferences.bindings,
++         binding_count * sizeof(*aware_bindings));
++  loom_value_ordinal_t* chain_origins = NULL;
++  IREE_RETURN_IF_ERROR(
++      loom_low_placement_build_chain_origins(state, &chain_origins));
++  *aware = (loom_low_placement_preference_index_t){
++      .uses = uses,
++      .bindings = aware_bindings,
++      .origins_by_value_ordinal = chain_origins,
++      .use_count = use_count,
++      .binding_count = binding_count,
++  };
++  IREE_RETURN_IF_ERROR(loom_low_placement_index_preference_incidence(
++      state, 0, chain_origins, aware_bindings, aware));
++  out_index->instruction_aware = aware;
+   return iree_ok_status();
+ }
+ 
+diff --git a/loom/src/loom/codegen/low/allocation/preference.c b/loom/src/loom/codegen/low/allocation/preference.c
+index 106d9f7d..b10ff514 100644
+--- a/loom/src/loom/codegen/low/allocation/preference.c
++++ b/loom/src/loom/codegen/low/allocation/preference.c
+@@ -49,7 +49,11 @@ iree_status_t loom_low_allocation_preference_workspace_initialize(
+ }
+ 
+ static loom_value_ordinal_t loom_low_allocation_preference_origin(
++    const loom_low_placement_preference_index_t* index,
+     const loom_low_placement_table_t* placement, loom_value_ordinal_t ordinal) {
++  if (index != NULL && index->origins_by_value_ordinal != NULL) {
++    return index->origins_by_value_ordinal[ordinal];
++  }
+   return placement->tied_storage_origins_by_value_ordinal
+              ? placement->tied_storage_origins_by_value_ordinal[ordinal]
+              : ordinal;
+@@ -62,7 +66,7 @@ bool loom_low_allocation_preference_has_uses(
+     return false;
+   }
+   const loom_value_ordinal_t origin =
+-      loom_low_allocation_preference_origin(placement, ordinal);
++      loom_low_allocation_preference_origin(index, placement, ordinal);
+   return index->offsets_by_origin[origin] !=
+          index->offsets_by_origin[origin + 1];
+ }
+@@ -132,7 +136,7 @@ static void loom_low_allocation_preference_prepare_use(
+   for (uint16_t i = 0; i < use->preference->value_count; ++i) {
+     const loom_value_ordinal_t ordinal = bindings[i].value_ordinal;
+     const loom_value_ordinal_t origin =
+-        loom_low_allocation_preference_origin(placement, ordinal);
++        loom_low_allocation_preference_origin(index, placement, ordinal);
+     locations[i] = (loom_low_allocation_preference_location_t){
+         .representative = bindings[i].representative,
+         .candidate_index = origin == primary_origin     ? 1
+@@ -156,7 +160,7 @@ static void loom_low_allocation_preference_prepare_use(
+       continue;
+     }
+     const loom_value_ordinal_t origin = loom_low_allocation_preference_origin(
+-        placement, bindings[i].value_ordinal);
++        index, placement, bindings[i].value_ordinal);
+     if (origin != bindings[i].value_ordinal) {
+       locations[i].assignment = loom_low_allocation_preference_assignment(
+           assignments, constraints, origin);
+@@ -225,7 +229,7 @@ static bool loom_low_allocation_preference_hard_ordinal_copy_prediction(
+     const loom_low_allocation_preference_query_t* query,
+     const loom_low_placement_table_t* placement, loom_value_ordinal_t ordinal,
+     loom_low_allocation_assignment_t* out_prediction) {
+-  ordinal = loom_low_allocation_preference_origin(placement, ordinal);
++  ordinal = loom_low_allocation_preference_origin(NULL, placement, ordinal);
+   if (loom_low_allocation_preference_assignment(query->structural.assignments,
+                                                 query->structural.constraints,
+                                                 ordinal) != NULL) {
+@@ -399,11 +403,12 @@ loom_low_allocation_preference_query_t loom_low_allocation_preference_prepare(
+     return query;
+   }
+   const loom_value_ordinal_t primary_origin =
+-      loom_low_allocation_preference_origin(placement, primary_ordinal);
++      loom_low_allocation_preference_origin(index, placement, primary_ordinal);
+   const loom_value_ordinal_t secondary_origin =
+       secondary_ordinal == LOOM_VALUE_ORDINAL_INVALID
+           ? LOOM_VALUE_ORDINAL_INVALID
+-          : loom_low_allocation_preference_origin(placement, secondary_ordinal);
++          : loom_low_allocation_preference_origin(index, placement,
++                                                  secondary_ordinal);
+   uint32_t primary = index->offsets_by_origin[primary_origin];
+   const uint32_t primary_end = index->offsets_by_origin[primary_origin + 1];
+   uint32_t secondary = 0;
+diff --git a/loom/src/loom/codegen/low/placement.h b/loom/src/loom/codegen/low/placement.h
+index 362cc4af..4e97107c 100644
+--- a/loom/src/loom/codegen/low/placement.h
++++ b/loom/src/loom/codegen/low/placement.h
+@@ -429,6 +429,11 @@ typedef struct loom_low_placement_preference_index_t {
+   const uint32_t* use_indices;
+   // Offsets into use_indices, with value_count + 1 entries; NULL when inert.
+   const uint32_t* offsets_by_origin;
++  // Preference origin by value ordinal; NULL groups by tied storage origin.
++  const loom_value_ordinal_t* origins_by_value_ordinal;
++  // Companion index whose assignment queries also see instruction uses,
++  // grouped across whole-value copies and edges; NULL without instruction uses.
++  const struct loom_low_placement_preference_index_t* instruction_aware;
+   // Number of bound uses.
+   uint32_t use_count;
+   // Leading instruction uses deferred until final register numbering.

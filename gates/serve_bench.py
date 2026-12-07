@@ -231,7 +231,7 @@ def main() -> int:
         else:
             cmd = [
                 str(LOOM_SERVE),
-                "--device=rdna://0",
+                "--device=rdna://0?completion_spin_ns=50000",
                 f"--model={ROOT / 'model'}",
                 f"--preset={args.preset}",
                 f"--listen=127.0.0.1:{args.port}",

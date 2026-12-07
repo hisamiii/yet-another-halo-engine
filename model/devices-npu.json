@@ -1,7 +1,7 @@
 {
   "devices": {
     "gpu": {
-      "uri": "rdna://0"
+      "uri": "rdna://0?completion_spin_ns=50000"
     },
     "npu": {
       "uri": "xdna://0?columns=8"

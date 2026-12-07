@@ -652,7 +652,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="YAH Loom 0.3 server with /v1/responses and optional --ui web chat.")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8080)
-    ap.add_argument("--device", default="rdna://0")
+    ap.add_argument("--device", default="rdna://0?completion_spin_ns=50000")
     ap.add_argument("--devices", type=pathlib.Path, default=None, help="Multi-device JSON (auto-selected when --npu or *-npu preset)")
     ap.add_argument("--npu", action="store_true", help="Enable hybrid GPU+NPU FFN prefill (auto-selects -npu preset and devices-npu.json)")
     ap.add_argument("--model", type=pathlib.Path, default=DEFAULT_MODEL_JSON)
