@@ -4,7 +4,7 @@ How to build `loom-serve` from the pinned upstream `ROCm/hrx-system` v0.3.0 rele
 
 ## Prerequisites
 
-- **HRX / Loom 0.3.0:** pinned in `hrx/PIN` (`ROCm/hrx-system` tag `v0.3.0`, commit `e2c41a72`) plus the single multi-device stage patch `hrx/patches/0001-loom-multi-device-stage-execution.patch`.
+- **HRX / Loom 0.3.0:** pinned in `hrx/PIN` (`ROCm/hrx-system` tag `v0.3.0`, commit `e2c41a72`) plus the three minimal patches in `hrx/patches/` (`0001` multi-device stages, `0002` WMMA bank allocation, `0003` prefill codegen opts).
 - **Upstream Loom model library:** `ROCm/hrx-loom-library` (`279afe36`), symlinked at `model/hrx_lib` and kept completely unmodified.
 - **Model weights:** `Qwen3.8-27B-UD-IQ4_XS.gguf` symlinked at `model/parameter/model.gguf` and matching Hugging Face `tokenizer.json` at `model/tokenizer.json`.
 - **Python 3 venv:** with `numpy` and `gguf` installed (for kernel generators and fail-closed oracle gates). `serve/yah_serve.py` itself is stdlib-only.
@@ -12,7 +12,7 @@ How to build `loom-serve` from the pinned upstream `ROCm/hrx-system` v0.3.0 rele
 
 ## Building `loom-serve`
 
-`hrx/build_hrx.sh` applies `hrx/patches/0001-loom-multi-device-stage-execution.patch` to a clean `v0.3.0` checkout and builds `loom-serve`, `loom-compile`, `loom-run`, and `loom-test` with RDNA GPU, XDNA NPU, and C++ importer enabled:
+`hrx/build_hrx.sh` applies `hrx/patches/*.patch` in order to a clean `v0.3.0` checkout and builds `loom-serve`, `loom-compile`, `loom-run`, and `loom-test` with RDNA GPU, XDNA NPU, and C++ importer enabled:
 
 ```sh
 HRX_APPLY_PATCHES=1 bash hrx/build_hrx.sh

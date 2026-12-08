@@ -142,12 +142,11 @@ command.def public target(@qwen38_execution) @qwen38_attention_layer_prefill(%li
       command.launch @ud_proj_attn_v_prefill[%layer, %token_count, %hidden_size, %key_value_size](%parameters, %control, %normalized_t, %val_proj_t) : [index, index, index, index](buffer, buffer, buffer, buffer)
     }
     %query_t = buffer.alloca<global> align(256) %attention_bytes : buffer
-    %gate_t = buffer.alloca<global> align(256) %attention_bytes : buffer
     command.concurrent {
-      kernel.launch @qwen38_attention_query_prepare_f16_spans[%live_rows, %live_spans](%mixed_inputs, %control, %epsilon, %qg_proj_t, %query_norm_weight, %query_t, %gate_t, %input_tokens) : [index, index](index, buffer, f32, buffer, view<256xf32>, buffer, buffer, buffer)
+      kernel.launch @qwen38_attention_query_prepare_f16_spans[%live_rows, %live_spans](%mixed_inputs, %control, %epsilon, %qg_proj_t, %query_norm_weight, %query_t, %qg_proj_t, %input_tokens) : [index, index](index, buffer, f32, buffer, view<256xf32>, buffer, buffer, buffer)
       kernel.launch @qwen38_attention_kv_prepare_spans[%live_rows, %live_spans](%mixed_inputs, %control, %rows, %layer_key_cache_offset, %epsilon, %key_proj_t, %val_proj_t, %key_norm_weight, %attention_cache, %input_tokens) : [index, index](index, buffer, buffer, offset, f32, buffer, buffer, view<256xf32>, buffer, buffer)
     }
-    kernel.launch @qwen38_attention_spans_f16_io_matrix[%token_count, %live_spans](%control, %rows, %layer_key_cache_offset, %query_t, %gate_t, %attention_cache, %attention_output) : [index, index](buffer, buffer, offset, buffer, buffer, buffer, buffer)
+    kernel.launch @qwen38_attention_spans_f16_io_matrix[%token_count, %live_spans](%control, %rows, %layer_key_cache_offset, %query_t, %qg_proj_t, %attention_cache, %attention_output) : [index, index](buffer, buffer, offset, buffer, buffer, buffer, buffer)
 
     %sel_rows = index.assume %span_capacity [range(%span_capacity, 1, 8)] : index
     %sel_attn_bytes = index.constant 196608 : offset
@@ -233,7 +232,7 @@ command.def public target(@qwen38_execution) @qwen38_attention_layer_prefill(%li
         kernel.launch @qwen38_attention_query_prepare_f16_spans[%live_rows, %live_spans](%mixed_inputs, %control, %epsilon, %query_gate_projection, %query_norm_weight, %query, %gate, %input_tokens) : [index, index](index, buffer, f32, buffer, view<256xf32>, buffer, buffer, buffer)
         kernel.launch @qwen38_attention_kv_prepare_spans[%live_rows, %live_spans](%mixed_inputs, %control, %rows, %layer_key_cache_offset, %epsilon, %key_projection, %value_projection, %key_norm_weight, %attention_cache, %input_tokens) : [index, index](index, buffer, buffer, offset, f32, buffer, buffer, view<256xf32>, buffer, buffer)
       }
-      kernel.launch @qwen38_attention_spans_f16_io_matrix[%token_count, %live_spans](%control, %rows, %layer_key_cache_offset, %query, %gate, %attention_cache, %attention_output) : [index, index](buffer, buffer, offset, buffer, buffer, buffer, buffer)
+      kernel.launch @qwen38_attention_spans_f16_io_matrix[%token_count, %live_spans](%control, %rows, %layer_key_cache_offset, %query, %query_gate_projection, %attention_cache, %attention_output) : [index, index](buffer, buffer, offset, buffer, buffer, buffer, buffer)
     }
   } else {
     command.concurrent {
@@ -272,18 +271,18 @@ command.def public target(@qwen38_execution) @qwen38_attention_layer_prefill(%li
   } else {
     scf.if %uses_spans {
       // qwen38_attention_spans_f16_io_matrix writes fragment-major F16 directly into %attention_output.
-      command.launch @ud_proj_attn_output_prefill_res2[%layer, %token_count, %attention_size, %hidden_size](%parameters, %control, %attention_output, %residual, %normalized) : [index, index, index, index](buffer, buffer, buffer, buffer, buffer)
+      command.launch @ud_proj_attn_output_prefill_res2[%layer, %token_count, %attention_size, %hidden_size](%parameters, %control, %attention_output, %residual, %residual) : [index, index, index, index](buffer, buffer, buffer, buffer, buffer)
     } else {
       %attn_f16_row_bytes = index.constant 12288 : offset
       %attn_f16_bytes = index.scale %token_count, %attn_f16_row_bytes : index, offset -> offset
       %attn_out_f16 = buffer.alloca<global> align(256) %attn_f16_bytes : buffer
       kernel.launch @ud_cast_f32_to_f16_6144[%token_count](%control, %attention_output, %attn_out_f16) : [index](buffer, buffer, buffer)
-      command.launch @ud_proj_attn_output_prefill_res2[%layer, %token_count, %attention_size, %hidden_size](%parameters, %control, %attn_out_f16, %residual, %normalized) : [index, index, index, index](buffer, buffer, buffer, buffer, buffer)
+      command.launch @ud_proj_attn_output_prefill_res2[%layer, %token_count, %attention_size, %hidden_size](%parameters, %control, %attn_out_f16, %residual, %residual) : [index, index, index, index](buffer, buffer, buffer, buffer, buffer)
     }
   }
 
-  %post_normalized = buffer.alloca<global> align(256) %hidden_bytes : buffer
   scf.if %uses_cohort {
+    %post_normalized = buffer.alloca<global> align(256) %hidden_bytes : buffer
     %ffn_gate = buffer.alloca<global> align(256) %ffn_bytes : buffer
     %ffn_up = buffer.alloca<global> align(256) %ffn_bytes : buffer
     kernel.launch @qwen38_rmsnorm_f32_prefill[%token_count](%token_capacity, %epsilon, %residual, %post_attention_norm_weight, %post_normalized) : [index](index, f32, buffer, view<5120xf32>, buffer)
@@ -302,9 +301,9 @@ command.def public target(@qwen38_execution) @qwen38_attention_layer_prefill(%li
     command.launch @ud_proj_ffn_down_decode_res[%layer, %cohort_rows, %ffn_size, %hidden_size](%parameters, %swiglu_q8, %residual) : [index, index, index, index](buffer, buffer, buffer)
   } else {
     %swiglu = buffer.alloca<global> align(256) %ffn_bytes : buffer
-    kernel.launch @qwen38_rmsnorm_f16_prefill[%token_count](%token_capacity, %epsilon, %normalized, %post_attention_norm_weight, %post_normalized) : [index](index, f32, buffer, view<5120xf32>, buffer)
-    command.launch @ud_proj_ffn_swiglu_prefill[%layer, %token_count, %hidden_size, %ffn_size](%parameters, %control, %post_normalized, %swiglu) : [index, index, index, index](buffer, buffer, buffer, buffer)
-    command.launch @ud_proj_ffn_down_prefill_res2[%layer, %token_count, %ffn_size, %hidden_size](%parameters, %control, %swiglu, %normalized, %residual) : [index, index, index, index](buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @qwen38_rmsnorm_f16_prefill[%token_count](%token_capacity, %epsilon, %residual, %post_attention_norm_weight, %normalized) : [index](index, f32, buffer, view<5120xf32>, buffer)
+    command.launch @ud_proj_ffn_swiglu_prefill[%layer, %token_count, %hidden_size, %ffn_size](%parameters, %control, %normalized, %swiglu) : [index, index, index, index](buffer, buffer, buffer, buffer)
+    command.launch @ud_proj_ffn_down_prefill_res2[%layer, %token_count, %ffn_size, %hidden_size](%parameters, %control, %swiglu, %residual, %residual) : [index, index, index, index](buffer, buffer, buffer, buffer, buffer)
   }
   }
   command.return

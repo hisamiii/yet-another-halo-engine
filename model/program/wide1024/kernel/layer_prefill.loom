@@ -82,10 +82,16 @@ kernel.def target(@qwen38_rmsnorm_wave32) export("qwen38_rmsnorm_f16_prefill") @
   %red_lds = buffer.view %lds_loc[%red_off] : buffer -> view<16xf32>
   %tile_lds = buffer.view %lds_loc[%tile_off] : buffer -> view<32x8x16xf16>
 
-  %wg_id = kernel.workgroup.id<x> : index
+  // Process token groups in reverse order so tokens 512..2047 written last by
+  // kres_persist are read first while still hot in the 32 MiB MALL.
+  %wg_cnt = kernel.workgroup.count<x> : index
+  %wg_raw = kernel.workgroup.id<x> : index
+  %wg_m1 = index.sub %wg_cnt, %c1 : index
+  %wg_id0 = index.sub %wg_m1, %wg_raw : index
+  %wg_id = index.assume %wg_id0 [ge(%wg_id0, %c0), lt(%wg_id0, %wg_cnt)] : index
   %t_base = index.mul %wg_id, %c8 : index
   %t_tile0 = index.div %wg_id, %c2 : index
-  %t_tile = index.assume %t_tile0 [lt(%t_tile0, %t_tiles)] : index
+  %t_tile = index.assume %t_tile0 [ge(%t_tile0, %c0), lt(%t_tile0, %t_tiles)] : index
   %t_half = index.rem %wg_id, %c2 : index
   %t_half_off = index.mul %t_half, %c8 : index
 

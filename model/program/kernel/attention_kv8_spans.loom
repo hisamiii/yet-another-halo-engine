@@ -79,7 +79,7 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
   %row_workers, %span_workers = func.call pure @qwen38_span_workers(%tok_groups, %spans, %heads, %target_limit) : (index, index, index, index) -> (index, index)
   kernel.launch.config workgroups(%heads, %row_workers, %span_workers) workgroup_size(%threads, %c1, %c1) : index
 } launch(%mixed_inputs: index, %epoch: buffer, %epsilon: f32, %projection: buffer, %weight: buffer, %query: buffer, %gate: buffer, %input_tokens: buffer) {
-  %proj_na, %w_na, %q_na, %g_na = buffer.assume.noalias %projection, %weight, %query, %gate : buffer, buffer, buffer, buffer
+  %proj_na, %w_na, %q_na = buffer.assume.noalias %projection, %weight, %query : buffer, buffer, buffer
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
@@ -113,8 +113,6 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
 
   %head_proj_base = index.mul %head, %c512 : index
   %q_col8 = index.add %head_proj_base, %col8 : index
-  %g_head_base = index.add %head_proj_base, %c256 : index
-  %g_col8 = index.add %g_head_base, %col8 : index
   %out_head_base = index.mul %head, %c256 : index
   %out_col8 = index.add %out_head_base, %col8 : index
 
@@ -180,17 +178,18 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
     %act_origin = index.scale %token_begin, %act_row_bytes : index, offset -> offset
     %proj_view = buffer.view %proj_na[%proj_origin] : buffer -> view<[%token_count]x12288xf16>
     %q_view = buffer.view %q_na[%act_origin] : buffer -> view<[%token_count]x6144xf16>
-    %g_view = buffer.view %g_na[%act_origin] : buffer -> view<[%token_count]x6144xf16>
     %tc_p7 = index.add %token_count, %c7 : index
     %tg_count = index.div %tc_p7, %c8 : index
 
-    scf.for %tg = [%first_tg to %tg_count step %tg_step] {
+    %tg_m1 = index.sub %tg_count, %c1 : index
+    scf.for %tg_raw = [%first_tg to %tg_count step %tg_step] {
+      %tg0 = index.sub %tg_m1, %tg_raw : index
+      %tg = index.assume %tg0 [ge(%tg0, %c0), lt(%tg0, %tg_count)] : index
       %tok0 = index.madd %tg, %c8, %wave : index
       %tok_active = index.cmp ult, %tok0, %token_count : index
       scf.if %tok_active {
         %tok = index.assume %tok0 [lt(%tok0, %token_count)] : index
         %rq8h = vector.load %proj_view[%tok, %q_col8] : view<[%token_count]x12288xf16> -> vector<8xf16>
-        %rg8h = vector.load %proj_view[%tok, %g_col8] : view<[%token_count]x12288xf16> -> vector<8xf16>
         %rq8 = vector.extf %rq8h : vector<8xf16> to vector<8xf32>
         %sq8 = vector.mulf<reassoc|nnan|ninf|nsz|contract> %rq8, %rq8 : vector<8xf32>
         %sq0 = vector.extract %sq8[0] : vector<8xf32> -> f32
@@ -324,27 +323,6 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
         }
         %rot8h = vector.fptrunc %rot8 : vector<8xf32> to vector<8xf16>
         vector.store %rot8h, %q_view[%tok, %out_col8] : vector<8xf16>, view<[%token_count]x6144xf16>
-
-        %rg8 = vector.extf %rg8h : vector<8xf16> to vector<8xf32>
-        %g0 = vector.extract %rg8[0] : vector<8xf32> -> f32
-        %g1 = vector.extract %rg8[1] : vector<8xf32> -> f32
-        %g2 = vector.extract %rg8[2] : vector<8xf32> -> f32
-        %g3 = vector.extract %rg8[3] : vector<8xf32> -> f32
-        %g4 = vector.extract %rg8[4] : vector<8xf32> -> f32
-        %g5 = vector.extract %rg8[5] : vector<8xf32> -> f32
-        %g6 = vector.extract %rg8[6] : vector<8xf32> -> f32
-        %g7 = vector.extract %rg8[7] : vector<8xf32> -> f32
-        %lg0 = scalar.logisticf<afn> %g0 : f32
-        %lg1 = scalar.logisticf<afn> %g1 : f32
-        %lg2 = scalar.logisticf<afn> %g2 : f32
-        %lg3 = scalar.logisticf<afn> %g3 : f32
-        %lg4 = scalar.logisticf<afn> %g4 : f32
-        %lg5 = scalar.logisticf<afn> %g5 : f32
-        %lg6 = scalar.logisticf<afn> %g6 : f32
-        %lg7 = scalar.logisticf<afn> %g7 : f32
-        %lgv = vector.from_elements %lg0, %lg1, %lg2, %lg3, %lg4, %lg5, %lg6, %lg7 : vector<8xf32>
-        %lg8h = vector.fptrunc %lgv : vector<8xf32> to vector<8xf16>
-        vector.store %lg8h, %g_view[%tok, %out_col8] : vector<8xf16>, view<[%token_count]x6144xf16>
       }
     }
   }

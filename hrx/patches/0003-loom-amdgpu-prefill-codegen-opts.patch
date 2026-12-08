@@ -1,0 +1,958 @@
+diff --git a/loom/py/loom/gen/target/arch/amdgpu/descriptors/amdgpu_descriptor_tables.py b/loom/py/loom/gen/target/arch/amdgpu/descriptors/amdgpu_descriptor_tables.py
+index e68a4af..8fdfcad 100644
+--- a/loom/py/loom/gen/target/arch/amdgpu/descriptors/amdgpu_descriptor_tables.py
++++ b/loom/py/loom/gen/target/arch/amdgpu/descriptors/amdgpu_descriptor_tables.py
+@@ -187,15 +187,22 @@ def _instruction_placement_bindings(inputs: AmdgpuPlanningTableInputs) -> str:
+                     raise ValueError(f"placement qualification '{descriptor_key}' is absent from '{key}'")
+                 descriptor = descriptor_set.descriptors[ordinal]
+                 operands = tuple(operand for operand in descriptor.operands if operand.role is OperandRole.OPERAND)
+-                if tuple(operand.field_name for operand in operands) != ("lhs", "rhs", "acc") or any(
++                field_names = tuple(operand.field_name for operand in operands)
++                if field_names == ("lhs", "rhs", "acc") and not any(
+                     operand.unit_count < minimum or not any(alt.reg_class is not None for alt in operand.reg_alts) for operand, minimum in zip(operands, (1, 1, 2), strict=True)
+                 ):
+-                    raise ValueError(f"placement qualification '{descriptor_key}' requires register lhs/rhs/acc coordinates and two accumulator units")
++                    preference_index = 1
++                elif field_names == ("lhs", "rhs") and not any(
++                    operand.unit_count < minimum or not any(alt.reg_class is not None for alt in operand.reg_alts) for operand, minimum in zip(operands, (1, 1), strict=True)
++                ):
++                    preference_index = 2
++                else:
++                    raise ValueError(f"placement qualification '{descriptor_key}' requires register lhs/rhs/acc (or lhs/rhs) coordinates")
+                 # Descriptor vocabulary may be shared without sharing measured
+                 # processor/subgroup qualifications.
+                 lookup_key = (key, name, subgroup_size)
+                 lookup = lookups.setdefault(lookup_key, [0] * len(descriptor_set.descriptors))
+-                lookup[ordinal] = 1
++                lookup[ordinal] = preference_index
+                 binding = (amdgpu_descriptor_set_ordinal(key), subgroup_size, lookup_key)
+                 if binding not in bindings[first_binding:]:
+                     bindings.append(binding)
+diff --git a/loom/py/loom/gen/target/arch/amdgpu/lower/candidates/amdgpu_arithmetic_candidates.py b/loom/py/loom/gen/target/arch/amdgpu/lower/candidates/amdgpu_arithmetic_candidates.py
+index a3392cc..9316ebe 100644
+--- a/loom/py/loom/gen/target/arch/amdgpu/lower/candidates/amdgpu_arithmetic_candidates.py
++++ b/loom/py/loom/gen/target/arch/amdgpu/lower/candidates/amdgpu_arithmetic_candidates.py
+@@ -29,6 +29,7 @@ class _FmaMixDescriptorCube:
+     array_name: str
+     descriptor_key_prefix: str
+     include_all_f32: bool
++    descriptor_key_suffix: str = ""
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -36,6 +37,7 @@ class _FmaMixSrc2LiteralTable:
+     array_name: str
+     descriptor_key_prefix: str
+     include_all_f32: bool
++    descriptor_key_suffix: str = ""
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -91,6 +93,12 @@ _FMA_MIX_DESCRIPTOR_CUBES = (
+         descriptor_key_prefix="amdgpu.v_fma_mixlo_f16",
+         include_all_f32=True,
+     ),
++    _FmaMixDescriptorCube(
++        array_name="kLoomAmdgpuFmaMixloF16InitDescriptorRefs",
++        descriptor_key_prefix="amdgpu.v_fma_mixlo_f16",
++        include_all_f32=True,
++        descriptor_key_suffix=".init",
++    ),
+     _FmaMixDescriptorCube(
+         array_name="kLoomAmdgpuFmaMixhiF16DescriptorRefs",
+         descriptor_key_prefix="amdgpu.v_fma_mixhi_f16",
+@@ -119,6 +127,12 @@ _FMA_MIX_SRC2_LITERAL_TABLES = (
+         descriptor_key_prefix="amdgpu.v_fma_mixlo_f16",
+         include_all_f32=True,
+     ),
++    _FmaMixSrc2LiteralTable(
++        array_name="kLoomAmdgpuFmaMixloF16InitSrc2LiteralDescriptorRefs",
++        descriptor_key_prefix="amdgpu.v_fma_mixlo_f16",
++        include_all_f32=True,
++        descriptor_key_suffix=".init",
++    ),
+     _FmaMixSrc2LiteralTable(
+         array_name="kLoomAmdgpuFmaMixhiF16Src2LiteralDescriptorRefs",
+         descriptor_key_prefix="amdgpu.v_fma_mixhi_f16",
+@@ -200,7 +214,7 @@ def _fma_mix_descriptor_key(
+ ) -> str | None:
+     if source_parts == _F32_SOURCE and not cube.include_all_f32:
+         return None
+-    return f"{cube.descriptor_key_prefix}.{'_'.join(source_parts)}"
++    return f"{cube.descriptor_key_prefix}.{'_'.join(source_parts)}{cube.descriptor_key_suffix}"
+ 
+ 
+ def _fma_mix_src2_literal_descriptor_key(
+@@ -210,7 +224,7 @@ def _fma_mix_src2_literal_descriptor_key(
+ ) -> str | None:
+     if (source0, source1) == ("f32", "f32") and not table.include_all_f32:
+         return None
+-    return f"{table.descriptor_key_prefix}.{source0}_{source1}_f32.src2_lit"
++    return f"{table.descriptor_key_prefix}.{source0}_{source1}_f32.src2_lit{table.descriptor_key_suffix}"
+ 
+ 
+ def _descriptor_ref_constant(
+diff --git a/loom/py/loom/target/arch/amdgpu/descriptors/alu.py b/loom/py/loom/target/arch/amdgpu/descriptors/alu.py
+index 44b8d08..e81ab26 100644
+--- a/loom/py/loom/target/arch/amdgpu/descriptors/alu.py
++++ b/loom/py/loom/target/arch/amdgpu/descriptors/alu.py
+@@ -3744,6 +3744,7 @@ def _v_mix_half_result_overlay(
+     op_sel_field: str = "OPSEL",
+     op_sel_hi_field: str = "OPSEL_HI",
+     operand_forms: tuple[OperandForm, ...] = (),
++    init: bool = False,
+ ) -> AmdgpuDescriptorOverlay:
+     result_register_part = {
+         "lo": _REG_PART_VGPR_LOW16,
+@@ -3751,17 +3752,35 @@ def _v_mix_half_result_overlay(
+     }[result_part]
+     op_sel, op_sel_hi = _v_mix_source_selectors(source_parts)
+     suffix = "_".join(source_parts)
+-    return AmdgpuDescriptorOverlay(
+-        descriptor_key=f"{descriptor_key_prefix}.{suffix}",
+-        instruction_name=instruction_name,
+-        mnemonic=f"{mnemonic_prefix}_{suffix}",
+-        encoding_name="ENC_VOP3P",
+-        semantic_tag=f"{semantic_tag_prefix}.{'.'.join(source_parts)}",
+-        schedule_class=_SCHEDULE_VALU,
+-        operands=(
++    key_suffix = f"{suffix}.init" if init else suffix
++    mnemonic_suffix = f"{suffix}_init" if init else suffix
++    if init:
++        acc_operands: tuple[AmdgpuOperandOverlay, ...] = ()
++        constraints: tuple[Constraint, ...] = ()
++        asm_operands = ("a", "b", "c")
++    elif result_part == "hi":
++        acc_operands = (
+             AmdgpuOperandOverlay(
+-                "VDST", _vgpr_result(register_part=result_register_part)
++                "VDST",
++                Operand(
++                    "acc",
++                    OperandRole.OPERAND,
++                    (replace(_VGPR_ALT[0], register_part=_REG_PART_VGPR_LOW16),),
++                    flags=(
++                        OperandFlag.IMPLICIT,
++                        OperandFlag.STORAGE_CONTINUATION,
++                    ),
++                ),
++                role_exception_reason=(
++                    "the encoded destination register carries the untouched "
++                    "half for the tied partial result"
++                ),
+             ),
++        )
++        constraints = (Constraint(ConstraintKind.TIED, 0, 1),)
++        asm_operands = ("acc", "a", "b", "c")
++    else:
++        acc_operands = (
+             AmdgpuOperandOverlay(
+                 "VDST",
+                 Operand(
+@@ -3776,6 +3795,24 @@ def _v_mix_half_result_overlay(
+                 ),
+                 size_exception_reason=_V_MIX_HALF_RESULT_ACC_SIZE_REASON,
+             ),
++        )
++        constraints = (
++            Constraint(ConstraintKind.TIED, 0, 1),
++            Constraint(ConstraintKind.DESTRUCTIVE, 0, 1),
++        )
++        asm_operands = ("acc", "a", "b", "c")
++    return AmdgpuDescriptorOverlay(
++        descriptor_key=f"{descriptor_key_prefix}.{key_suffix}",
++        instruction_name=instruction_name,
++        mnemonic=f"{mnemonic_prefix}_{mnemonic_suffix}",
++        encoding_name="ENC_VOP3P",
++        semantic_tag=f"{semantic_tag_prefix}.{'.'.join(source_parts)}",
++        schedule_class=_SCHEDULE_VALU,
++        operands=(
++            AmdgpuOperandOverlay(
++                "VDST", _vgpr_result(register_part=result_register_part)
++            ),
++            *acc_operands,
+             AmdgpuOperandOverlay(
+                 "SRC0",
+                 _v_mix_source_operand("a", source_parts[0]),
+@@ -3792,11 +3829,8 @@ def _v_mix_half_result_overlay(
+                 size_exception_reason=_v_mix_source_size_reason(source_parts[2]),
+             ),
+         ),
+-        constraints=(
+-            Constraint(ConstraintKind.TIED, 0, 1),
+-            Constraint(ConstraintKind.DESTRUCTIVE, 0, 1),
+-        ),
+-        asm_forms=_asm(results=("dst",), operands=("acc", "a", "b", "c")),
++        constraints=constraints,
++        asm_forms=_asm(results=("dst",), operands=asm_operands),
+         operand_forms=operand_forms,
+         fixed_encoding_fields=(
+             (op_sel_field, op_sel),
+@@ -3816,6 +3850,7 @@ def _v_mix_half_result_src2_literal_overlay(
+     semantic_tag_prefix: str,
+     op_sel_field: str = "OPSEL",
+     op_sel_hi_field: str = "OPSEL_HI",
++    init: bool = False,
+ ) -> AmdgpuDescriptorOverlay:
+     if source_parts[2] != "f32":
+         raise ValueError("half-result mixed-FMA source-2 literal forms require f32 c")
+@@ -3825,18 +3860,35 @@ def _v_mix_half_result_src2_literal_overlay(
+     }[result_part]
+     op_sel, op_sel_hi = _v_mix_source_selectors(source_parts)
+     suffix = "_".join(source_parts)
+-    return AmdgpuDescriptorOverlay(
+-        descriptor_key=f"{descriptor_key_prefix}.{suffix}.src2_lit",
+-        instruction_name=instruction_name,
+-        mnemonic=f"{mnemonic_prefix}_{suffix}_src2_lit",
+-        encoding_name="ENC_VOP3P",
+-        encoding_format_id=AMDGPU_ENCODING_FORMAT_VOP3P_LITERAL,
+-        semantic_tag=f"{semantic_tag_prefix}.{'.'.join(source_parts)}",
+-        schedule_class=_SCHEDULE_VALU,
+-        operands=(
++    key_suffix = f"{suffix}.src2_lit.init" if init else f"{suffix}.src2_lit"
++    mnemonic_suffix = f"{suffix}_src2_lit_init" if init else f"{suffix}_src2_lit"
++    if init:
++        acc_operands: tuple[AmdgpuOperandOverlay, ...] = ()
++        constraints: tuple[Constraint, ...] = ()
++        asm_operands = ("a", "b")
++    elif result_part == "hi":
++        acc_operands = (
+             AmdgpuOperandOverlay(
+-                "VDST", _vgpr_result(register_part=result_register_part)
++                "VDST",
++                Operand(
++                    "acc",
++                    OperandRole.OPERAND,
++                    (replace(_VGPR_ALT[0], register_part=_REG_PART_VGPR_LOW16),),
++                    flags=(
++                        OperandFlag.IMPLICIT,
++                        OperandFlag.STORAGE_CONTINUATION,
++                    ),
++                ),
++                role_exception_reason=(
++                    "the encoded destination register carries the untouched "
++                    "half for the tied partial result"
++                ),
+             ),
++        )
++        constraints = (Constraint(ConstraintKind.TIED, 0, 1),)
++        asm_operands = ("acc", "a", "b")
++    else:
++        acc_operands = (
+             AmdgpuOperandOverlay(
+                 "VDST",
+                 Operand(
+@@ -3851,6 +3903,25 @@ def _v_mix_half_result_src2_literal_overlay(
+                 ),
+                 size_exception_reason=_V_MIX_HALF_RESULT_ACC_SIZE_REASON,
+             ),
++        )
++        constraints = (
++            Constraint(ConstraintKind.TIED, 0, 1),
++            Constraint(ConstraintKind.DESTRUCTIVE, 0, 1),
++        )
++        asm_operands = ("acc", "a", "b")
++    return AmdgpuDescriptorOverlay(
++        descriptor_key=f"{descriptor_key_prefix}.{key_suffix}",
++        instruction_name=instruction_name,
++        mnemonic=f"{mnemonic_prefix}_{mnemonic_suffix}",
++        encoding_name="ENC_VOP3P",
++        encoding_format_id=AMDGPU_ENCODING_FORMAT_VOP3P_LITERAL,
++        semantic_tag=f"{semantic_tag_prefix}.{'.'.join(source_parts)}",
++        schedule_class=_SCHEDULE_VALU,
++        operands=(
++            AmdgpuOperandOverlay(
++                "VDST", _vgpr_result(register_part=result_register_part)
++            ),
++            *acc_operands,
+             AmdgpuOperandOverlay(
+                 "SRC0",
+                 _v_mix_source_operand("a", source_parts[0]),
+@@ -3862,13 +3933,10 @@ def _v_mix_half_result_src2_literal_overlay(
+                 size_exception_reason=_v_mix_source_size_reason(source_parts[1]),
+             ),
+         ),
+-        constraints=(
+-            Constraint(ConstraintKind.TIED, 0, 1),
+-            Constraint(ConstraintKind.DESTRUCTIVE, 0, 1),
+-        ),
++        constraints=constraints,
+         asm_forms=_asm(
+             results=("dst",),
+-            operands=("acc", "a", "b"),
++            operands=asm_operands,
+             immediates=("imm32",),
+         ),
+         immediates=(_LITERAL_U32_IMMEDIATE,),
+@@ -3890,34 +3958,24 @@ def _v_fma_mix_half_result_overlays(
+     semantic_tag_prefix: str,
+     op_sel_field: str,
+     op_sel_hi_field: str,
++    include_init: bool = False,
+ ) -> tuple[AmdgpuDescriptorOverlay, ...]:
+     overlays = []
+-    for source_parts in _v_mix_source_combinations(include_all_f32=True):
+-        suffix = "_".join(source_parts)
+-        operand_forms: tuple[OperandForm, ...] = ()
+-        if source_parts[2] == "f32":
+-            operand_forms = (
+-                _literal_operand_form(
+-                    replacement_descriptor=f"{descriptor_key_prefix}.{suffix}.src2_lit",
+-                    source_operand="c",
+-                ),
+-            )
+-        overlays.append(
+-            _v_mix_half_result_overlay(
+-                source_parts,
+-                descriptor_key_prefix=descriptor_key_prefix,
+-                instruction_name=instruction_name,
+-                mnemonic_prefix=mnemonic_prefix,
+-                result_part=result_part,
+-                semantic_tag_prefix=semantic_tag_prefix,
+-                op_sel_field=op_sel_field,
+-                op_sel_hi_field=op_sel_hi_field,
+-                operand_forms=operand_forms,
+-            )
+-        )
+-        if source_parts[2] == "f32":
++    init_modes = (False, True) if include_init else (False,)
++    for init in init_modes:
++        for source_parts in _v_mix_source_combinations(include_all_f32=True):
++            suffix = "_".join(source_parts)
++            operand_forms: tuple[OperandForm, ...] = ()
++            if source_parts[2] == "f32":
++                lit_suffix = f"{suffix}.src2_lit.init" if init else f"{suffix}.src2_lit"
++                operand_forms = (
++                    _literal_operand_form(
++                        replacement_descriptor=f"{descriptor_key_prefix}.{lit_suffix}",
++                        source_operand="c",
++                    ),
++                )
+             overlays.append(
+-                _v_mix_half_result_src2_literal_overlay(
++                _v_mix_half_result_overlay(
+                     source_parts,
+                     descriptor_key_prefix=descriptor_key_prefix,
+                     instruction_name=instruction_name,
+@@ -3926,8 +3984,24 @@ def _v_fma_mix_half_result_overlays(
+                     semantic_tag_prefix=semantic_tag_prefix,
+                     op_sel_field=op_sel_field,
+                     op_sel_hi_field=op_sel_hi_field,
++                    operand_forms=operand_forms,
++                    init=init,
+                 )
+             )
++            if source_parts[2] == "f32":
++                overlays.append(
++                    _v_mix_half_result_src2_literal_overlay(
++                        source_parts,
++                        descriptor_key_prefix=descriptor_key_prefix,
++                        instruction_name=instruction_name,
++                        mnemonic_prefix=mnemonic_prefix,
++                        result_part=result_part,
++                        semantic_tag_prefix=semantic_tag_prefix,
++                        op_sel_field=op_sel_field,
++                        op_sel_hi_field=op_sel_hi_field,
++                        init=init,
++                    )
++                )
+     return tuple(overlays)
+ 
+ 
+@@ -3944,6 +4018,7 @@ def _v_fma_mixlo_f16_overlays(
+         semantic_tag_prefix="float.fma.mixlo.f16",
+         op_sel_field=op_sel_field,
+         op_sel_hi_field=op_sel_hi_field,
++        include_init=True,
+     )
+ 
+ 
+diff --git a/loom/py/loom/target/arch/amdgpu/descriptors/matrix.py b/loom/py/loom/target/arch/amdgpu/descriptors/matrix.py
+index c59a6c4..25f8d30 100644
+--- a/loom/py/loom/target/arch/amdgpu/descriptors/matrix.py
++++ b/loom/py/loom/target/arch/amdgpu/descriptors/matrix.py
+@@ -28,6 +28,8 @@ MATRIX_OPERAND_PLACEMENT_QUALIFICATIONS = (
+     ("gfx1100", 32, "amdgpu.v_wmma_f32_16x16x16_bf16"),
+     ("gfx1151", 32, "amdgpu.v_wmma_f32_16x16x16_bf16"),
+     ("gfx1151", 32, "amdgpu.v_wmma_f32_16x16x16_f16"),
++    ("gfx1151", 32, "amdgpu.v_wmma_f32_16x16x16_f16.acc_zero"),
++    ("gfx1151", 32, "amdgpu.v_wmma_f32_16x16x16_bf16.acc_zero"),
+ )
+ 
+ _WMMA_GFX11_WAVE64_ACCUMULATOR_SIZE_REASON = "gfx11-wave64-wmma-half-width-accumulator"
+diff --git a/loom/src/loom/target/arch/amdgpu/lower/arithmetic.c b/loom/src/loom/target/arch/amdgpu/lower/arithmetic.c
+index 35364fa..41ce73e 100644
+--- a/loom/src/loom/target/arch/amdgpu/lower/arithmetic.c
++++ b/loom/src/loom/target/arch/amdgpu/lower/arithmetic.c
+@@ -317,6 +317,28 @@ bool loom_amdgpu_select_fma_mix_half_result_zero_addend_descriptor(
+   return true;
+ }
+ 
++bool loom_amdgpu_select_fma_mixlo_init_plan(
++    loom_low_lower_context_t* context,
++    const loom_amdgpu_fma_mix_plan_t* tied_plan,
++    loom_amdgpu_fma_mix_plan_t* out_init_plan) {
++  loom_amdgpu_descriptor_ref_t init_ref = LOOM_AMDGPU_DESCRIPTOR_REF_NONE;
++  if (iree_any_bit_set(tied_plan->flags,
++                       LOOM_AMDGPU_FMA_MIX_PLAN_SRC2_LITERAL_ZERO)) {
++    init_ref = kLoomAmdgpuFmaMixloF16InitSrc2LiteralDescriptorRefs
++        [tied_plan->source_kinds[0]][tied_plan->source_kinds[1]];
++  } else {
++    init_ref = kLoomAmdgpuFmaMixloF16InitDescriptorRefs
++        [tied_plan->source_kinds[0]][tied_plan->source_kinds[1]]
++        [tied_plan->source_kinds[2]];
++  }
++  if (!loom_amdgpu_descriptor_ref_is_present(context, init_ref)) {
++    return false;
++  }
++  *out_init_plan = *tied_plan;
++  out_init_plan->descriptor_ref = init_ref;
++  return true;
++}
++
+ static bool loom_amdgpu_select_fma_mix_zero_addend_descriptor(
+     loom_low_lower_context_t* context,
+     const loom_amdgpu_fma_mix_source_kind_t* source_kinds,
+diff --git a/loom/src/loom/target/arch/amdgpu/lower/arithmetic.h b/loom/src/loom/target/arch/amdgpu/lower/arithmetic.h
+index d7b89b2..8c0560b 100644
+--- a/loom/src/loom/target/arch/amdgpu/lower/arithmetic.h
++++ b/loom/src/loom/target/arch/amdgpu/lower/arithmetic.h
+@@ -59,6 +59,13 @@ bool loom_amdgpu_select_fma_mix_half_result_zero_addend_descriptor(
+     loom_amdgpu_descriptor_ref_t* out_descriptor_ref,
+     loom_amdgpu_fma_mix_plan_flags_t* out_flags);
+ 
++// Converts a low-half mixed-FMA plan to its untied init descriptor variant
++// when both halves of the destination register will be written.
++bool loom_amdgpu_select_fma_mixlo_init_plan(
++    loom_low_lower_context_t* context,
++    const loom_amdgpu_fma_mix_plan_t* tied_plan,
++    loom_amdgpu_fma_mix_plan_t* out_init_plan);
++
+ // Selects a packed F16/BF16/F32 FMA plan for vector.fmaf over lane pairs.
+ iree_status_t loom_amdgpu_select_vector_packed_fmaf_plan(
+     loom_low_lower_context_t* context, const loom_op_t* source_op,
+diff --git a/loom/src/loom/target/arch/amdgpu/lower/candidates/arithmetic_candidates.h b/loom/src/loom/target/arch/amdgpu/lower/candidates/arithmetic_candidates.h
+index 01c6e8d..06bf868 100644
+--- a/loom/src/loom/target/arch/amdgpu/lower/candidates/arithmetic_candidates.h
++++ b/loom/src/loom/target/arch/amdgpu/lower/candidates/arithmetic_candidates.h
+@@ -54,6 +54,11 @@ extern const loom_amdgpu_fma_mix_src2_literal_descriptor_ref_table_t
+ extern const loom_amdgpu_fma_mix_src2_literal_descriptor_ref_table_t
+     kLoomAmdgpuFmaMixloF16Src2LiteralDescriptorRefs;
+ 
++// Descriptor refs for untied init V_FMA_MIXLO_F16 source-2 literal-zero
++// packets.
++extern const loom_amdgpu_fma_mix_src2_literal_descriptor_ref_table_t
++    kLoomAmdgpuFmaMixloF16InitSrc2LiteralDescriptorRefs;
++
+ // Descriptor refs for V_FMA_MIXHI_F16 source-2 literal-zero packets.
+ extern const loom_amdgpu_fma_mix_src2_literal_descriptor_ref_table_t
+     kLoomAmdgpuFmaMixhiF16Src2LiteralDescriptorRefs;
+@@ -66,6 +71,11 @@ extern const loom_amdgpu_fma_mix_descriptor_ref_cube_t
+ extern const loom_amdgpu_fma_mix_descriptor_ref_cube_t
+     kLoomAmdgpuFmaMixloF16DescriptorRefs;
+ 
++// Descriptor refs for untied init low-half-result mixed-source V_FMA_MIXLO_F16
++// packets.
++extern const loom_amdgpu_fma_mix_descriptor_ref_cube_t
++    kLoomAmdgpuFmaMixloF16InitDescriptorRefs;
++
+ // Descriptor refs for high-half-result mixed-source V_FMA_MIXHI_F16 packets.
+ extern const loom_amdgpu_fma_mix_descriptor_ref_cube_t
+     kLoomAmdgpuFmaMixhiF16DescriptorRefs;
+diff --git a/loom/src/loom/target/arch/amdgpu/lower/encoding/vector_conversion.c b/loom/src/loom/target/arch/amdgpu/lower/encoding/vector_conversion.c
+index b1e47e8..ca7f1f0 100644
+--- a/loom/src/loom/target/arch/amdgpu/lower/encoding/vector_conversion.c
++++ b/loom/src/loom/target/arch/amdgpu/lower/encoding/vector_conversion.c
+@@ -1030,10 +1030,15 @@ static iree_status_t loom_amdgpu_lower_vector_f32_to_packed_f16(
+     loom_type_t lane_type) {
+   const loom_amdgpu_f16_pack_kind_t pack_kind = plan->strategy.f16_pack_kind;
+   const loom_amdgpu_float16_pack_descriptors_t* descriptors = NULL;
+-  if (pack_kind == LOOM_AMDGPU_F16_PACK_KIND_EXACT_NATIVE) {
+-    IREE_RETURN_IF_ERROR(
+-        loom_amdgpu_get_float16_pack_descriptors(context, &descriptors));
+-  }
++  IREE_RETURN_IF_ERROR(
++      loom_amdgpu_get_float16_pack_descriptors(context, &descriptors));
++  const bool can_native_f16_pair_pack =
++      iree_any_bit_set(
++          descriptors->flags,
++          LOOM_AMDGPU_FLOAT16_PACK_DESCRIPTOR_FLAG_HAS_F16_CONVERT) &&
++      iree_any_bit_set(
++          descriptors->flags,
++          LOOM_AMDGPU_FLOAT16_PACK_DESCRIPTOR_FLAG_HAS_NATIVE_F16_PACK);
+   loom_value_id_t packed_registers[LOOM_AMDGPU_MAX_PACKED_16BIT_FLOAT_LANES];
+   for (uint32_t register_index = 0;
+        register_index < plan->result_register_count; ++register_index) {
+@@ -1055,6 +1060,21 @@ static iree_status_t loom_amdgpu_lower_vector_f32_to_packed_f16(
+               high_source_lane, lane_type, &packed_registers[register_index]));
+       continue;
+     }
++    if (can_native_f16_pair_pack && lane_base + 1u < plan->lane_count) {
++      loom_value_id_t low_source_lane = LOOM_VALUE_ID_INVALID;
++      IREE_RETURN_IF_ERROR(loom_amdgpu_extract_low_register_unit(
++          context, source_op, low_source, plan->source_register_count,
++          lane_base, source_lane_type, &low_source_lane));
++      loom_value_id_t high_source_lane = LOOM_VALUE_ID_INVALID;
++      IREE_RETURN_IF_ERROR(loom_amdgpu_extract_low_register_unit(
++          context, source_op, low_source, plan->source_register_count,
++          lane_base + 1u, source_lane_type, &high_source_lane));
++      IREE_RETURN_IF_ERROR(
++          loom_amdgpu_emit_f32_pair_to_packed_f16_with_descriptors(
++              context, source_op, descriptors, low_source_lane,
++              high_source_lane, lane_type, &packed_registers[register_index]));
++      continue;
++    }
+ 
+     loom_value_id_t packed = LOOM_VALUE_ID_INVALID;
+     for (uint32_t register_lane = 0; register_lane < 2u; ++register_lane) {
+diff --git a/loom/src/loom/target/arch/amdgpu/lower/memory_emit.c b/loom/src/loom/target/arch/amdgpu/lower/memory_emit.c
+index 4503b29..e8d813e 100644
+--- a/loom/src/loom/target/arch/amdgpu/lower/memory_emit.c
++++ b/loom/src/loom/target/arch/amdgpu/lower/memory_emit.c
+@@ -124,7 +124,8 @@ static iree_status_t loom_amdgpu_ensure_memory_store_payload_vgpr(
+   const bool is_vgpr = loom_amdgpu_low_type_is_register_class(
+       context, low_type, LOOM_AMDGPU_REG_CLASS_ID_VGPR);
+   if (is_vgpr) {
+-    if (access->payload_register_count == 1 && access->packet_byte_count == 2) {
++    if (access->payload_register_count == 1 && access->packet_byte_count == 2 &&
++        (packet->payload_byte_offset % 4u) != 0) {
+       return loom_amdgpu_materialize_full_low_vgpr_b32(
+           context, source_op, low_value, out_low_value);
+     }
+diff --git a/loom/src/loom/target/arch/amdgpu/lower/table.c b/loom/src/loom/target/arch/amdgpu/lower/table.c
+index bc73cf9..3984afa 100644
+--- a/loom/src/loom/target/arch/amdgpu/lower/table.c
++++ b/loom/src/loom/target/arch/amdgpu/lower/table.c
+@@ -10,6 +10,7 @@
+ #include <string.h>
+ 
+ #include "loom/ir/context.h"
++#include "loom/ops/scalar/ops.h"
+ #include "loom/ops/vector/ops.h"
+ #include "loom/target/arch/amdgpu/lower/bitpack.h"
+ #include "loom/target/arch/amdgpu/lower/constants.h"
+@@ -773,10 +774,202 @@ static iree_status_t loom_amdgpu_table_lookup_emit_permute(
+   return iree_ok_status();
+ }
+ 
++static iree_status_t loom_amdgpu_table_lookup_extract_index_register(
++    loom_low_lower_context_t* context, const loom_op_t* source_op,
++    const loom_amdgpu_table_lookup_plan_t* plan, loom_value_id_t low_indices,
++    uint32_t register_index, loom_type_t index_lane_type,
++    loom_value_id_t* out_register);
++
++static bool loom_amdgpu_table_lookup_has_two_scalar_vop3(
++    loom_low_lower_context_t* context) {
++  const loom_low_descriptor_set_t* descriptor_set =
++      loom_low_lower_context_descriptor_set(context);
++  const loom_amdgpu_descriptor_set_info_t* info =
++      loom_amdgpu_target_info_descriptor_set_at(
++          descriptor_set->descriptor_set_ordinal);
++  return loom_amdgpu_descriptor_set_info_has_flags(
++      info, LOOM_AMDGPU_DESCRIPTOR_SET_INFO_FLAG_VOP3_TWO_SCALAR_SOURCES);
++}
++
++static const loom_op_t* loom_amdgpu_table_value_defining_op(
++    const loom_module_t* module, loom_value_id_t value_id) {
++  const loom_value_t* value = loom_module_value(module, value_id);
++  return loom_value_is_block_arg(value) ? NULL : loom_value_def_op(value);
++}
++
++static iree_status_t loom_amdgpu_table_lookup_try_constant_sgpr_table(
++    loom_low_lower_context_t* context, const loom_op_t* source_op,
++    const loom_amdgpu_table_lookup_plan_t* plan,
++    loom_value_id_t* out_table_registers, bool* out_used_sgpr) {
++  *out_used_sgpr = false;
++  if (!loom_amdgpu_table_lookup_has_two_scalar_vop3(context)) {
++    return iree_ok_status();
++  }
++  const loom_low_descriptor_set_t* descriptor_set =
++      loom_low_lower_context_descriptor_set(context);
++  if (!loom_amdgpu_descriptor_set_has_ref(
++          descriptor_set, LOOM_AMDGPU_DESCRIPTOR_REF_S_MOV_B32)) {
++    return iree_ok_status();
++  }
++  const loom_module_t* module = loom_low_lower_context_module(context);
++  const loom_value_fact_table_t* fact_table =
++      loom_low_lower_context_fact_table(context);
++  uint32_t words[LOOM_AMDGPU_MAX_PACKED_32BIT_REGISTERS] = {0};
++  const loom_op_t* table_def_op =
++      loom_amdgpu_table_value_defining_op(module, plan->table);
++  if (table_def_op != NULL && loom_vector_constanti_isa(table_def_op)) {
++    const loom_attribute_t values = loom_vector_constanti_values(table_def_op);
++    if (values.count < plan->table_lane_count) {
++      return iree_ok_status();
++    }
++    for (uint32_t lane = 0; lane < plan->table_lane_count; ++lane) {
++      const uint32_t lane_bits = (uint32_t)(uint8_t)values.i64_array[lane];
++      words[lane / 4u] |= (lane_bits & 0xFFu) << ((lane & 3u) * 8u);
++    }
++  } else if (table_def_op != NULL &&
++             loom_vector_from_elements_isa(table_def_op)) {
++    const loom_value_slice_t elements =
++        loom_vector_from_elements_elements(table_def_op);
++    if (elements.count < plan->table_lane_count) {
++      return iree_ok_status();
++    }
++    for (uint32_t lane = 0; lane < plan->table_lane_count; ++lane) {
++      const loom_op_t* elem_op = loom_amdgpu_table_value_defining_op(
++          module, loom_value_slice_get(elements, lane));
++      if (elem_op == NULL || !loom_scalar_constant_isa(elem_op)) {
++        return iree_ok_status();
++      }
++      const loom_attribute_t attr = loom_scalar_constant_value(elem_op);
++      if (attr.kind != LOOM_ATTR_I64) {
++        return iree_ok_status();
++      }
++      const uint32_t lane_bits = (uint32_t)(uint8_t)attr.i64;
++      words[lane / 4u] |= (lane_bits & 0xFFu) << ((lane & 3u) * 8u);
++    }
++  } else {
++    for (uint32_t lane = 0; lane < plan->table_lane_count; ++lane) {
++      uint32_t lane_bits = 0;
++      if (!loom_amdgpu_source_lane_as_u32_bits(fact_table, module, plan->table,
++                                               lane, &lane_bits)) {
++        return iree_ok_status();
++      }
++      words[lane / 4u] |= (lane_bits & 0xFFu) << ((lane & 3u) * 8u);
++    }
++  }
++  loom_type_t sgpr_type = loom_type_none();
++  IREE_RETURN_IF_ERROR(loom_amdgpu_make_sgpr_type(context, &sgpr_type));
++  for (uint32_t i = 0; i < plan->table_register_count; ++i) {
++    IREE_RETURN_IF_ERROR(loom_amdgpu_emit_const_u32(
++        context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_S_MOV_B32, words[i],
++        sgpr_type, &out_table_registers[i]));
++  }
++  *out_used_sgpr = true;
++  return iree_ok_status();
++}
++
++static iree_status_t loom_amdgpu_table_lookup_try_unmasked_u4_indices(
++    loom_low_lower_context_t* context, const loom_op_t* source_op,
++    const loom_amdgpu_table_lookup_plan_t* plan, loom_type_t lane_type,
++    loom_value_id_t* out_index_registers, bool* out_handled) {
++  *out_handled = false;
++  if (plan->index_kind != LOOM_AMDGPU_TABLE_INDEX_KIND_PACKED_I8 ||
++      plan->table_register_count != 4u || plan->table_lane_count > 16u) {
++    return iree_ok_status();
++  }
++  const loom_module_t* module = loom_low_lower_context_module(context);
++  const loom_value_fact_table_t* fact_table =
++      loom_low_lower_context_fact_table(context);
++  const loom_op_t* def_op =
++      loom_amdgpu_table_value_defining_op(module, plan->indices);
++  if (def_op == NULL) {
++    return iree_ok_status();
++  }
++  const loom_type_t idx_type = loom_module_value_type(module, plan->indices);
++  if (loom_vector_andi_isa(def_op)) {
++    const loom_value_id_t lhs = loom_vector_andi_lhs(def_op);
++    const loom_value_id_t rhs = loom_vector_andi_rhs(def_op);
++    const loom_op_t* rhs_op = loom_amdgpu_table_value_defining_op(module, rhs);
++    bool rhs_const = false;
++    if (rhs_op != NULL && loom_vector_splati_isa(rhs_op)) {
++      const int64_t splat_val = loom_vector_splati_value(rhs_op);
++      rhs_const = ((uint32_t)splat_val & 0x0Fu) == 0x0Fu;
++    } else {
++      rhs_const = true;
++      for (uint32_t l = 0; l < plan->result_lane_count; ++l) {
++        uint32_t b = 0;
++        if (!loom_amdgpu_source_lane_as_u32_bits(fact_table, module, rhs, l,
++                                                 &b) ||
++            (b & 0x0Fu) != 0x0Fu) {
++          rhs_const = false;
++          break;
++        }
++      }
++    }
++    if (rhs_const && loom_type_equal(loom_module_value_type(module, lhs),
++                                     idx_type)) {
++      const loom_value_id_t low_lhs = loom_low_lower_lookup_value(context, lhs);
++      if (low_lhs != LOOM_VALUE_ID_INVALID) {
++        const loom_type_t lhs_lane_type =
++            loom_amdgpu_low_register_lane_type(module, low_lhs);
++        for (uint32_t i = 0; i < plan->result_register_count; ++i) {
++          IREE_RETURN_IF_ERROR(loom_amdgpu_table_lookup_extract_index_register(
++              context, source_op, plan, low_lhs, i, lhs_lane_type,
++              &out_index_registers[i]));
++        }
++        *out_handled = true;
++        return iree_ok_status();
++      }
++    }
++  } else if (loom_vector_shrui_isa(def_op)) {
++    const loom_value_id_t lhs = loom_vector_shrui_lhs(def_op);
++    const loom_value_id_t rhs = loom_vector_shrui_rhs(def_op);
++    const loom_op_t* rhs_op = loom_amdgpu_table_value_defining_op(module, rhs);
++    bool rhs_is_4 = false;
++    if (rhs_op != NULL && loom_vector_splati_isa(rhs_op)) {
++      const int64_t splat_val = loom_vector_splati_value(rhs_op);
++      rhs_is_4 = ((uint32_t)splat_val & 0xFFu) == 4u;
++    } else {
++      rhs_is_4 = true;
++      for (uint32_t l = 0; l < plan->result_lane_count; ++l) {
++        uint32_t b = 0;
++        if (!loom_amdgpu_source_lane_as_u32_bits(fact_table, module, rhs, l,
++                                                 &b) ||
++            (b & 0xFFu) != 4u) {
++          rhs_is_4 = false;
++          break;
++        }
++      }
++    }
++    if (rhs_is_4 && loom_type_equal(loom_module_value_type(module, lhs),
++                                    idx_type)) {
++      const loom_value_id_t low_lhs = loom_low_lower_lookup_value(context, lhs);
++      if (low_lhs != LOOM_VALUE_ID_INVALID) {
++        const loom_type_t lhs_lane_type =
++            loom_amdgpu_low_register_lane_type(module, low_lhs);
++        for (uint32_t i = 0; i < plan->result_register_count; ++i) {
++          loom_value_id_t raw_reg = LOOM_VALUE_ID_INVALID;
++          IREE_RETURN_IF_ERROR(loom_amdgpu_table_lookup_extract_index_register(
++              context, source_op, plan, low_lhs, i, lhs_lane_type, &raw_reg));
++          IREE_RETURN_IF_ERROR(loom_amdgpu_materialize_low_vgpr_b32(
++              context, source_op, raw_reg, &raw_reg));
++          IREE_RETURN_IF_ERROR(loom_amdgpu_emit_vgpr_shift(
++              context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_V_LSHRREV_B32_LIT,
++              4u, raw_reg, lane_type, &out_index_registers[i]));
++        }
++        *out_handled = true;
++        return iree_ok_status();
++      }
++    }
++  }
++  return iree_ok_status();
++}
++
+ static iree_status_t loom_amdgpu_table_lookup_emit_permute_tree_register(
+     loom_low_lower_context_t* context, const loom_op_t* source_op,
+     const loom_amdgpu_table_lookup_plan_t* plan,
+     const loom_value_id_t* table_registers, loom_value_id_t index_register,
++    const loom_low_lower_resolved_descriptor_t* bfi_descriptor,
++    loom_value_id_t bfi_mask_04, loom_value_id_t bfi_base_03020100,
+     loom_type_t lane_type, loom_value_id_t* out_result_register) {
+   if (plan->table_register_count <= 2u) {
+     const loom_value_id_t high_table = plan->table_register_count == 1u
+@@ -808,19 +1001,30 @@ static iree_status_t loom_amdgpu_table_lookup_emit_permute_tree_register(
+   loom_value_id_t* next = next_level;
+   uint32_t selection_bit = 3u;
+   while (level_count > 1u) {
+-    const uint32_t selection_mask = UINT32_C(0x01010101) << selection_bit;
+-    loom_value_id_t selected_bits = LOOM_VALUE_ID_INVALID;
+-    IREE_RETURN_IF_ERROR(loom_amdgpu_emit_vgpr_binary_immediate(
+-        context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_V_AND_B32_LIT,
+-        index_register, selection_mask, lane_type, &selected_bits));
+-    loom_value_id_t selector_offset = LOOM_VALUE_ID_INVALID;
+-    IREE_RETURN_IF_ERROR(loom_amdgpu_emit_vgpr_shift(
+-        context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_V_LSHRREV_B32_LIT,
+-        selection_bit - 2u, selected_bits, lane_type, &selector_offset));
+     loom_value_id_t merge_selector = LOOM_VALUE_ID_INVALID;
+-    IREE_RETURN_IF_ERROR(loom_amdgpu_emit_vgpr_binary_immediate(
+-        context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_V_OR_B32_LIT,
+-        selector_offset, UINT32_C(0x03020100), lane_type, &merge_selector));
++    if (bfi_descriptor != NULL && bfi_mask_04 != LOOM_VALUE_ID_INVALID &&
++        bfi_base_03020100 != LOOM_VALUE_ID_INVALID) {
++      loom_value_id_t shifted = LOOM_VALUE_ID_INVALID;
++      IREE_RETURN_IF_ERROR(loom_amdgpu_emit_vgpr_shift(
++          context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_V_LSHRREV_B32_LIT,
++          selection_bit - 2u, index_register, lane_type, &shifted));
++      IREE_RETURN_IF_ERROR(loom_amdgpu_emit_resolved_vgpr_ternary(
++          context, source_op, bfi_descriptor, bfi_mask_04, shifted,
++          bfi_base_03020100, lane_type, &merge_selector));
++    } else {
++      const uint32_t selection_mask = UINT32_C(0x01010101) << selection_bit;
++      loom_value_id_t selected_bits = LOOM_VALUE_ID_INVALID;
++      IREE_RETURN_IF_ERROR(loom_amdgpu_emit_vgpr_binary_immediate(
++          context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_V_AND_B32_LIT,
++          index_register, selection_mask, lane_type, &selected_bits));
++      loom_value_id_t selector_offset = LOOM_VALUE_ID_INVALID;
++      IREE_RETURN_IF_ERROR(loom_amdgpu_emit_vgpr_shift(
++          context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_V_LSHRREV_B32_LIT,
++          selection_bit - 2u, selected_bits, lane_type, &selector_offset));
++      IREE_RETURN_IF_ERROR(loom_amdgpu_emit_vgpr_binary_immediate(
++          context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_V_OR_B32_LIT,
++          selector_offset, UINT32_C(0x03020100), lane_type, &merge_selector));
++    }
+ 
+     uint32_t next_count = 0;
+     for (uint32_t i = 0; i < level_count; i += 2u) {
+@@ -939,23 +1143,63 @@ static iree_status_t loom_amdgpu_lower_vector_table_lookup_packed_byte(
+   const loom_type_t index_lane_type =
+       loom_amdgpu_low_register_lane_type(module, low_indices);
+   loom_value_id_t table_registers[LOOM_AMDGPU_MAX_PACKED_32BIT_REGISTERS];
+-  for (uint32_t i = 0; i < plan->table_register_count; ++i) {
+-    IREE_RETURN_IF_ERROR(loom_amdgpu_extract_low_register_unit(
+-        context, source_op, low_table, plan->table_register_count, i,
+-        table_lane_type, &table_registers[i]));
++  bool used_sgpr_table = false;
++  IREE_RETURN_IF_ERROR(loom_amdgpu_table_lookup_try_constant_sgpr_table(
++      context, source_op, plan, table_registers, &used_sgpr_table));
++  if (!used_sgpr_table) {
++    for (uint32_t i = 0; i < plan->table_register_count; ++i) {
++      IREE_RETURN_IF_ERROR(loom_amdgpu_extract_low_register_unit(
++          context, source_op, low_table, plan->table_register_count, i,
++          table_lane_type, &table_registers[i]));
++    }
+   }
+ 
+   // Each selector register has one index byte per result byte. Unused high
+   // bytes in a partial final register remain unspecified independently.
+   loom_value_id_t index_registers[LOOM_AMDGPU_MAX_PACKED_32BIT_REGISTERS];
+-  IREE_RETURN_IF_ERROR(loom_amdgpu_table_lookup_pack_indices(
+-      context, source_op, plan, low_indices, index_lane_type, lane_type,
+-      index_registers));
++  bool handled_u4_indices = false;
++  IREE_RETURN_IF_ERROR(loom_amdgpu_table_lookup_try_unmasked_u4_indices(
++      context, source_op, plan, lane_type, index_registers,
++      &handled_u4_indices));
++  if (!handled_u4_indices) {
++    IREE_RETURN_IF_ERROR(loom_amdgpu_table_lookup_pack_indices(
++        context, source_op, plan, low_indices, index_lane_type, lane_type,
++        index_registers));
++  }
++
++  loom_low_lower_resolved_descriptor_t bfi_descriptor = {0};
++  const loom_low_lower_resolved_descriptor_t* bfi_desc_ptr = NULL;
++  loom_value_id_t bfi_mask_04 = LOOM_VALUE_ID_INVALID;
++  loom_value_id_t bfi_base_03020100 = LOOM_VALUE_ID_INVALID;
++  if (plan->table_register_count > 2u &&
++      loom_amdgpu_table_lookup_has_two_scalar_vop3(context)) {
++    const loom_low_descriptor_set_t* descriptor_set =
++        loom_low_lower_context_descriptor_set(context);
++    bool has_bfi = false;
++    IREE_RETURN_IF_ERROR(loom_amdgpu_resolve_descriptor_ref_if_present(
++        context, LOOM_AMDGPU_DESCRIPTOR_REF_V_BFI_B32, &bfi_descriptor,
++        &has_bfi));
++    if (has_bfi &&
++        loom_amdgpu_descriptor_set_has_ref(
++            descriptor_set, LOOM_AMDGPU_DESCRIPTOR_REF_S_MOV_B32)) {
++      loom_type_t sgpr_type = loom_type_none();
++      IREE_RETURN_IF_ERROR(loom_amdgpu_make_sgpr_type(context, &sgpr_type));
++      IREE_RETURN_IF_ERROR(loom_amdgpu_emit_const_u32(
++          context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_S_MOV_B32,
++          UINT32_C(0x04040404), sgpr_type, &bfi_mask_04));
++      IREE_RETURN_IF_ERROR(loom_amdgpu_emit_const_u32(
++          context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_S_MOV_B32,
++          UINT32_C(0x03020100), sgpr_type, &bfi_base_03020100));
++      bfi_desc_ptr = &bfi_descriptor;
++    }
++  }
++
+   loom_value_id_t result_registers[LOOM_AMDGPU_MAX_PACKED_32BIT_REGISTERS];
+   for (uint32_t i = 0; i < plan->result_register_count; ++i) {
+     IREE_RETURN_IF_ERROR(loom_amdgpu_table_lookup_emit_permute_tree_register(
+         context, source_op, plan, table_registers, index_registers[i],
+-        lane_type, &result_registers[i]));
++        bfi_desc_ptr, bfi_mask_04, bfi_base_03020100, lane_type,
++        &result_registers[i]));
+   }
+   return loom_amdgpu_bind_low_register_range(context, source_op, plan->result,
+                                              result_registers,
+diff --git a/loom/src/loom/target/arch/amdgpu/lower/value/vector_construct.c b/loom/src/loom/target/arch/amdgpu/lower/value/vector_construct.c
+index 4dc9c38..ad23b52 100644
+--- a/loom/src/loom/target/arch/amdgpu/lower/value/vector_construct.c
++++ b/loom/src/loom/target/arch/amdgpu/lower/value/vector_construct.c
+@@ -1437,6 +1437,12 @@ static iree_status_t loom_amdgpu_lower_vector_from_16bit_elements(
+   loom_type_t lane_type = loom_type_none();
+   IREE_RETURN_IF_ERROR(loom_amdgpu_make_vgpr_type(context, &lane_type));
+ 
++  const bool can_pack_f16_pair =
++      plan->element_type == LOOM_SCALAR_TYPE_F16 &&
++      loom_amdgpu_descriptor_set_has_ref(
++          loom_low_lower_context_descriptor_set(context),
++          LOOM_AMDGPU_DESCRIPTOR_REF_V_PACK_B32_F16);
++
+   loom_value_id_t registers[LOOM_AMDGPU_MAX_SCALARIZED_32BIT_LANES];
+   for (uint32_t register_index = 0; register_index < plan->register_count;
+        ++register_index) {
+@@ -1451,16 +1457,42 @@ static iree_status_t loom_amdgpu_lower_vector_from_16bit_elements(
+             plan, lane_base + 1u);
+     loom_value_id_t packed = LOOM_VALUE_ID_INVALID;
+ 
++    if (!low_lane_uses_fma_mix && high_lane_exists && !high_lane_uses_fma_mix &&
++        can_pack_f16_pair) {
++      loom_value_id_t low_val =
++          loom_low_lower_lookup_value(context, plan->payload.elements[lane_base]);
++      loom_value_id_t high_val = loom_low_lower_lookup_value(
++          context, plan->payload.elements[lane_base + 1u]);
++      IREE_RETURN_IF_ERROR(loom_amdgpu_materialize_low_vgpr_b32(
++          context, source_op, low_val, &low_val));
++      IREE_RETURN_IF_ERROR(loom_amdgpu_materialize_low_vgpr_b32(
++          context, source_op, high_val, &high_val));
++      IREE_RETURN_IF_ERROR(loom_amdgpu_emit_binary(
++          context, source_op, LOOM_AMDGPU_DESCRIPTOR_REF_V_PACK_B32_F16,
++          low_val, high_val, lane_type, &packed));
++      registers[register_index] = packed;
++      continue;
++    }
++
+     if (low_lane_uses_fma_mix) {
+-      if (high_lane_exists && !high_lane_uses_fma_mix) {
+-        IREE_RETURN_IF_ERROR(loom_amdgpu_lower_vector_from_16bit_element_lane(
+-            context, source_op, plan, lane_base + 1u, 16, lane_type, &packed));
++      loom_amdgpu_fma_mix_plan_t init_plan = {0};
++      if (high_lane_exists && high_lane_uses_fma_mix &&
++          loom_amdgpu_select_fma_mixlo_init_plan(
++              context, &plan->fma_mix_half_results[lane_base], &init_plan)) {
++        IREE_RETURN_IF_ERROR(loom_amdgpu_emit_fma_mix_packet(
++            context, source_op, &init_plan, lane_type, &packed));
+       } else {
+-        IREE_RETURN_IF_ERROR(loom_amdgpu_emit_zero_vgpr_register(
+-            context, source_op, lane_type, &packed));
++        if (high_lane_exists && !high_lane_uses_fma_mix) {
++          IREE_RETURN_IF_ERROR(loom_amdgpu_lower_vector_from_16bit_element_lane(
++              context, source_op, plan, lane_base + 1u, 16, lane_type,
++              &packed));
++        } else {
++          IREE_RETURN_IF_ERROR(loom_amdgpu_emit_zero_vgpr_register(
++              context, source_op, lane_type, &packed));
++        }
++        IREE_RETURN_IF_ERROR(loom_amdgpu_emit_vector_from_elements_fma_mix_lane(
++            context, source_op, plan, lane_base, packed, lane_type, &packed));
+       }
+-      IREE_RETURN_IF_ERROR(loom_amdgpu_emit_vector_from_elements_fma_mix_lane(
+-          context, source_op, plan, lane_base, packed, lane_type, &packed));
+     } else {
+       IREE_RETURN_IF_ERROR(loom_amdgpu_lower_vector_from_16bit_element_lane(
+           context, source_op, plan, lane_base, 0, lane_type, &packed));
+diff --git a/loom/src/loom/target/arch/amdgpu/planning/placement.c b/loom/src/loom/target/arch/amdgpu/planning/placement.c
+index 6f38a7a..caf7f1b 100644
+--- a/loom/src/loom/target/arch/amdgpu/planning/placement.c
++++ b/loom/src/loom/target/arch/amdgpu/planning/placement.c
+@@ -33,9 +33,22 @@ static const loom_low_placement_clause_t kMatrixClauses[] = {
+     {5, 2, 1, LOOM_LOW_PLACEMENT_CLAUSE_ALL},
+     {7, 2, 1, LOOM_LOW_PLACEMENT_CLAUSE_ALL},
+ };
++static const loom_low_placement_value_ref_t kMatrixZeroAccValues[] = {
++    {0, LOOM_LOW_PLACEMENT_VALUE_OPERAND, 0},
++    {0, LOOM_LOW_PLACEMENT_VALUE_OPERAND, 1},
++};
++static const loom_low_placement_predicate_t kMatrixZeroAccPredicates[] = {
++    {0, 1, 0, 0, 1, LOOM_LOW_PLACEMENT_RELATION_DIFFERENT_MASKED_LOCATION, 3},
++};
++static const loom_low_placement_clause_t kMatrixZeroAccClauses[] = {
++    {0, 1, 1, LOOM_LOW_PLACEMENT_CLAUSE_ANY},
++};
+ static const loom_low_placement_preference_t kInstructionPreferences[] = {
+     {kMatrixValues, kMatrixPredicates, kMatrixClauses,
+      IREE_ARRAYSIZE(kMatrixValues), IREE_ARRAYSIZE(kMatrixClauses)},
++    {kMatrixZeroAccValues, kMatrixZeroAccPredicates, kMatrixZeroAccClauses,
++     IREE_ARRAYSIZE(kMatrixZeroAccValues),
++     IREE_ARRAYSIZE(kMatrixZeroAccClauses)},
+ };
+ 
+ typedef struct loom_amdgpu_placement_binding_t {
+diff --git a/runtime/src/iree/hal/driver/amd/gpu/device.c b/runtime/src/iree/hal/driver/amd/gpu/device.c
+index 551ca74..fb9dac4 100644
+--- a/runtime/src/iree/hal/driver/amd/gpu/device.c
++++ b/runtime/src/iree/hal/driver/amd/gpu/device.c
+@@ -245,7 +245,7 @@ void iree_hal_amd_gpu_device_options_initialize(
+       .queue_family_ordinal = UINT32_MAX,
+       .queue_count = 4,
+       .host_numa_node = UINT32_MAX,
+-      .completion_spin_ns = 1000000000,
++      .completion_spin_ns = 50000,
+       .code_publication_timeout_ms = 60000,
+       .failure_timeout_ms = 30000,
+       .queue = {.ring_byte_length = 0,

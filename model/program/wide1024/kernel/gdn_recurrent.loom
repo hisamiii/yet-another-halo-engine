@@ -313,6 +313,28 @@ kernel.def export("qwen38_gdn_recurrent_tail_f16_spans") @qwen38_gdn_recurrent_t
   kernel.return
 }
 
+// Single-span tail skip: launches 0 WGs when live_spans == 1 and live_rows % 32 == 0.
+kernel.def export("qwen38_gdn_recurrent_tail_f16_spans_live") @qwen38_gdn_recurrent_tail_f16_spans_live(%span_capacity: index, %live_rows: index) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c32 = index.constant 32 : index
+  %single_span = index.cmp eq, %span_capacity, %c1 : index
+  %rows_b = index.assume %live_rows [range(%live_rows, 0, 2048)] : index
+  %rem = index.rem %rows_b, %c32 : index
+  %no_tail = index.cmp eq, %rem, %c0 : index
+  %skip = scalar.andi %single_span, %no_tail : i1
+  %base_groups = func.call pure @qwen38_gdn_recurrent_workgroups(%span_capacity) : (index) -> (index)
+  %groups = scf.select %skip, %c0, %base_groups : index
+  %threads = index.constant 128 : index
+  kernel.launch.config workgroups(%groups, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
+} launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer) {
+  %verify_speculative = scalar.constant false : i1
+  %tail_only = scalar.constant true : i1
+  %out_f16 = scalar.constant true : i1
+  template.apply<@qwen38.gdn_recurrent_spans.body>(%verify_speculative, %tail_only, %out_f16, %epoch, %rows, %layer_origin, %qkv, %inverse_norm, %alpha, %beta, %a, %bias, %state, %output) : (i1, i1, i1, buffer, buffer, offset, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+  kernel.return
+}
+
 kernel.def export("qwen38_gdn_recurrent_verify_spans") @qwen38_gdn_recurrent_verify_spans(%span_capacity: index) {
   %groups = func.call pure @qwen38_gdn_recurrent_workgroups(%span_capacity) : (index) -> (index)
   %threads = index.constant 128 : index

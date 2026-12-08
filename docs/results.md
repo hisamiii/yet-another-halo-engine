@@ -2,6 +2,29 @@
 
 Matched end-to-end benchmarks, hardware clock-free cycle microbenchmarks, fail-closed accuracy gate results, and discarded experiments for `Qwen3.8-27B-UD-IQ4_XS` on AMD Strix Halo (`gfx1151` + 8-column `xdna2`).
 
+## Wave 7: Prefill codegen (Patch #3), MALL reuse, and in-place GDN/residual (2026-12-08)
+
+Targeted codegen, MALL cache-locality, memory-footprint, and occupancy optimizations on top of Wave 6B (`20e9bf5a`), keeping total HRX patches at **3 minimal patches** (`0001-loom-multi-device-stage-execution.patch`, `0002-loom-amdgpu-wmma-bank-allocation.patch`, and `0003-loom-amdgpu-prefill-codegen-opts.patch`), strict **50/50 NPU FFN split (`8704 / 8704`)**, zero persistent host weight copies, and 100% exact W4A16 F16->F32 WMMA precision:
+
+- **Patch #3 (`hrx/patches/0003-loom-amdgpu-prefill-codegen-opts.patch`):** SGPR constant tables, `v_bfi_b32`, unmasked u4 `vector.splati`, untied `v_fma_mixlo_f16.*.init`, `v_pack_b32_f16`, redundant `v_bfe_u32` elimination on 16-bit stores, `.acc_zero` WMMA bank separation, and default `completion_spin_ns = 50000`.
+- **In-place `%residual == %y` direct-add `kres_persist` (`ud_kp_epi4`, `40N x 1rt`, `cstg=4000`):** halves active F32 residual traffic (`83.9 -> 41.9 MB` across 128 residual-add GEMMs), eliminates `ud_kp_sl_*` read-back, and reuses `%normalized` for post-attention `rmsnorm`.
+- **MALL cache locality & VALU reduction in `ud_f16_wmma.loom`:** Snake WMMA scheduling across all GEMM inner loops; `SW_swz16` + reversed worker order (`K=0..7167` written last so `ffn_down` hits the 32 MB MALL immediately) + Snake `row_tile` in `swiglu_pair` (removing `same_*` `b2` branches slashed `sw_3s3s` L2 misses `20.28M -> 4.38M RD128`, `-78%`); `O16_swz40` + last-group-anchored Snake `row_tile` in `af512_o16`; bit-exact `IQ4_XS` `u8 + 128` biased codebook decode (`ud_store_u8x16_bias128_scaled_lds`, `-600M` VALU instructions across 185 `IQ4_XS` GEMMs).
+- **In-place backward causal conv1d & 3-WG/WGP `gdn_chunk`:** new `qwen38_gdn_conv_inplace_f16_spans` (`80 heads x 1 Wave32`, `72 VGPR`, `0 spill`, `0 B LDS`) walks `t = live-1..0` overwriting `%qkv` in place (eliminating the `40 MB x 48 = 1.92 GB` `%qkv_silu` buffer and all 48 `conv_snapshot` dispatches); 3-WG/WGP `qwen38_gdn_chunk_f16_spans` (`165 VGPR`, `0 spill`, `42,880 B LDS`); zero-WG tail skip `qwen38_gdn_recurrent_tail_f16_spans_live`; reverse WG/tile order on `rmsnorm`, `gdn_norm_gate`, and `q_prep`.
+
+### Cooled-per-run matched side-by-side `pp2048` vs frozen `yah_server` (`powercfg.py work`, `DPM=auto`)
+
+Every timed run started from a cooled die (`T_gfx <= 40.0 C` cooldown gap before every individual `pp2048` request), unique uncached exact `ptok = 2048` prefixes (`cached = 0`), `powercfg.py work` (`SPL 80`, STAPM/fast/slow/APU/tctl `[160, 160, 130, 130, 95]`, max fans, `DPM=auto`, NPU turbo), with `powercfg.py stock` restored afterward. Telemetry sampled via `/sys/class/drm/card1/device/gpu_metrics` v3.0:
+
+| mode (`ptok = 2048`, cooled to `40 C` before every run) | median `tok/s` | best `tok/s` | median `ms` | `Gcyc` | APU W | energy (`J`) | `DR` / `DW` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **`loom-serve` GPU-only (Wave 7, 3 patches)** | **`816.2`** | **`816.2`** | **`2,509.1`** | **`4.369`** | `73.2 W` | **`183.5 J`** | **`38.63` / `14.89 GB`** |
+| `yah_server` GPU-only KV8 (frozen `origin/main`, 93 patches) | `793.6` | `799.1` | `2,580.7` | `4.522` | `72.9 W` | `188.2 J` | `50.67` / `16.92 GB` |
+| **`loom-serve` GPU+NPU 50/50 (Wave 7, 3 patches)** | **`1,095.7`** | **`1,100.1`** | **`1,869.2`** | **`2.968`** | `72.6 W` | **`135.6 J`** | `61.11` / `26.14 GB` |
+
+- **`loom-serve` GPU-only beats frozen `yah_server` GPU-only KV8** by **`+22.6 tok/s`** median (`-71.6 ms`), **`-12.0 GB` DRAM reads (`-24%`)**, **`-2.0 GB` DRAM writes (`-12%`)**, and **`-4.7 J`**, while matching `tg128` decode at **`15.70 tok/s`** (`ptok=24, ctok=128`, non-MTP GPU-only).
+- **Stock power (`59.7 W`) progression vs Wave 6B (`20e9bf5a`):** Wave 7 cut GPU-only `pp2048` energy from **`200.6 J` -> `163.2 J` (`-37.4 J`, `-18.6%`)**, reaching **`748.2 tok/s` at `59.7 W`** (`4.536 Gcyc`, `35.99 nJ/cyc`, `DR = 39.46 GB`, `DW = 15.50 GB`).
+- **Physical silicon & thermal ceiling:** All 336 prefill GEMMs (`96.4%` of GPU-only prefill) run at `93.6-95.0%` of the exact `4.866 Gcyc` FP16->F32 WMMA floor (`99.66 TFLOPs`), and all bandwidth-bound non-GEMM kernels (`rmsnorm`, `gdn_norm_gate`, `q_prep`) run at `85-96%` of LPDDR5X peak (`200-228 GB/s`) with GDN conv/chunk/ab48/kv_prep fully overlapped. At `95 C` thermal equilibrium under `powercfg.py work`, the die stabilizes near `~73.1 W` on a steep `P ~ f^3.5` V/F curve (`183.5 J / 73.1 W = 2,509 ms = 816.2 tok/s`).
+
 ## Wave 6B: WMMA bank-conflict allocation (Patch #2) + `completion_spin_ns=50000` (2026-12-07)
 
 Two targeted additions on top of Wave 6 (`c5bc0eef`), keeping total HRX patches at **2 minimal patches** (`0001-loom-multi-device-stage-execution.patch` + `0002-loom-amdgpu-wmma-bank-allocation.patch`, strict **50/50 NPU FFN split `8704 / 8704`**, zero persistent host weight copies):
@@ -156,21 +179,29 @@ Single XDNA dispatch processing all `12,288` query rows (`m_batches = 24` = 6 Q 
 | 65,536 | 113.24 | 84.93 | 56.4 (`7 x 8K`) | **-28.5 ms (100% hidden)** |
 | 131,072 | 225.49 | 169.12 | 121.0 (`15 x 8K`) | **-48.1 ms (100% hidden)** |
 
-## Fail-closed verification scorecard (Wave 6B, 2026-12-07)
+## Fail-closed verification scorecard (Wave 7, 2026-12-08)
 
 | gate | result | key metrics |
 |---|---|---|
-| `gates/linear_check.py --sanitizer=all` | **42/42 PASS** | All 12 GGML formats (GEMV, WMMA, AF512, SwiGLU, 11 `kres_persist` tests) on `rdna://0`, `--sanitizer=all` |
-| `gates/kv8_check.py --sanitizer=all` | **4/4 PASS** | Prefill `cos = 0.99997861` (`rel_l2 = 6.54e-3`), decode `cos = 0.99997866`, `--sanitizer=all` |
+| `gates/motif_check.py` | **7/7 PASS** | All 7 GGML format motifs `max_abs = 0.000e+00` on `rdna://0`, `--sanitizer=all` |
+| `gates/linear_check.py` | **42/42 PASS** | All 12 GGML formats (GEMV, WMMA, AF512, SwiGLU, 11 `kres_persist` tests) on `rdna://0`, `--sanitizer=all` |
+| `gates/kv8_check.py` | **4/4 PASS** | Prefill `cos = 0.99997861` (`rel_l2 = 6.542e-3`), decode `cos = 0.99997866`, `--sanitizer=all` |
 | `gates/npu_gemm_check.py` | **12/12 PASS** | Phase-1 `npu_proj` + Phase-2 `SwiGLU -> Down`, `cos = 0.99983-0.99997`, `DPM=auto` |
-| `gates/npu_attn_check.py` | **PASS** | Single-chunk `cos = 0.999941`, 2-chunk additivity `cos = 0.999941`, e2e paged 16K GPU+NPU (`T = 387`, GPU ASAN) **`cos = 0.999989`** (`0.999956` on NPU heads `18..23`), `DPM=auto` |
-| `gates/npu_pingpong_check.py` | **PASS** | 1000 + 100 post-5.5s-autosuspend iterations bit-exact (`244.4 us/iter`), negative fail-closed check, `DPM=auto` |
-| `gates/parity_check.py --compare-npu --require-auto-dpm` | **5/5 PASS** | `math_short`, `code_py`, `needle_2k`, `long_10k` (`11,764` tok hitting NPU FA) all `exact=True` (79/79 chars); `long_2k` `jacc=0.52`, `DPM=auto` |
+| `gates/npu_attn_check.py` | **PASS** | Single-chunk `cos = 0.999941`, 2-chunk additivity `cos = 0.999941`, e2e paged 16K GPU+NPU (`T = 387`, GPU ASAN) **`cos = 0.999989`** (`0.999956` on NPU heads `18..23`), `DPM=auto`, 0 new dmesg faults |
+| `gates/npu_pingpong_check.py` | **PASS** | 1000 + 100 post-5.5s-autosuspend iterations bit-exact (`234.7 us/iter`), negative fail-closed check, `DPM=auto`, 0 new dmesg faults |
+| `gates/parity_check.py --compare-npu --require-auto-dpm` | **5/5 PASS** | `math_short`, `code_py`, `needle_2k`, `long_10k` (`11,764` tok hitting NPU FA) all `exact=True`; `long_2k` `jacc=0.33`, `DPM=auto` |
 | `gates/parity_check.py --require-auto-dpm` (vs frozen `yah_server`) | **3/3 PASS** | `math_short` and `code_py` exact `1.00`, `long_2k` 47-char common prefix, `DPM=auto` |
-| `gates/npu_stress_check.py --preset chat-npu --runs 50` | **50/50 PASS** | 50 hybrid runs incl. 5.5s NPU autosuspend (`91.7 s`), `DPM=auto`, 0 new GPU/NPU dmesg faults |
+| `gates/npu_stress_check.py --preset chat-npu --runs 50` | **50/50 PASS** | 50 hybrid runs incl. 5.5s NPU autosuspend (`91.2 s`), `DPM=auto`, 0 new dmesg faults |
 | `gates/serve_api_check.py --preset chat-npu` | **8/8 PASS** | `/health`, `/v1/models`, `/v1/status`, `--ui`, `/v1/chat/completions`, `/v1/responses` (sync+SSE+reasoning), prefix cache (`cached_tokens=558`), tool calling, `DPM=auto` |
 
 ## Experiments tried and discarded
+
+- **`20N x 2rt` (`split_rt`) in `kres_persist` for `K > 10240`:** reduced `kp_4x_17k` DRAM reads by `-1.5 GB` (`cstg=300`), but lowered `kp_4x_17k` WMMA efficiency `94.4% -> 91.8%` (`+35 Mcyc` across 64 layers) and regressed live `pp2048` on all metrics (`163.9-169.2 J` / `4.563-4.631 Gcyc` vs `163.2 J` / `4.536 Gcyc` for `40N x 1rt`, `cstg=4000`).
+- **Fused norm-gate inside `gdn_chunk`:** lost `attn_gate` overlap and regressed end-to-end energy by `+15-33 J`.
+- **Reusing `%qkv` / `%query_gate_projection` for `%gated_gdn` / `%swiglu`:** increased live DRAM reads by `+2.0 GB` and writes by `+0.25 GB` due to strided `swiglu_pair` writes over the 80 MB buffer.
+- **`same_*` `b2` branches in `swiglu_pair`:** regressed `sw_4x4x` (`RD128 5.54M -> 10.09M`, `+7M` VALU) and inflated `sw_3s3s` L2 misses (`20.28M` vs `4.38M RD128` without the `same_*` branch).
+- **`FA2x32` global `V`/`K_next` prefetch and 2-deep LDS pipelining:** pushed `FA2x32` over `192 VGPR` (`207 VGPR`, `44` spills) or increased VALU rematerialization (`76.0M -> 95.2M`) because the `2.2 MB` KV8 cache already fits in L2.
+- **`%cstg = 500` for `K <= 8192` in `kres_persist`:** regressed `kp_4x_6k` efficiency `91.5% -> 84.9%`; kept `%cstg = 4000`.
 
 - **Non-temporal cache hints (`SLC`/`DLC`) on prefill GEMM weight loads (`0045`):** regressed `o16_4x_10k` (`11.69 -> 12.14-12.20 Mcyc`, `RD128` `1.22M -> 3.50M`) and `sw_4x4x` (`RD128` `7.00M -> 11.74M`) because 4 row-tiles reuse weights in L2/MALL and 4 threads share each 8-byte block header; reverted `0045` to keep the patch set at 2 minimal patches.
 

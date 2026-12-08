@@ -22,17 +22,17 @@ V16H = "vector<16xf16>"
 V8H = "vector<8xf16>"
 TPRE = 1
 
-# LDS pool layout (bytes): total = 59,776 B <= 65,536 B
+# LDS pool layout (bytes): total = 42,880 B <= 43,690 B -> 3 WGs/WGP (60 >= 48 heads in 1 wave!)
+# OS (8,192 B) is overlaid on the dead Q half of KQ (KQ + 8,704..17,408) in Phase 5 after Barrier 2.
 KQ = 0
+OS = KQ + 32 * 136 * 2      # 8704  (overlays Q in Phase 5; 8192 B <= 8704 B)
 KT = KQ + 64 * 136 * 2      # 17408
-VL = KT + 136 * 40 * 2      # 28288
-AF = VL + 32 * 136 * 2      # 36992
-PP = AF + 32 * 36 * 4       # 41600
-T2 = PP + 32 * 40 * 2       # 44160
-GA = T2 + 64 * 40 * 2       # 49280
-OS = GA + 18 * 32 * 4       # 51584
-POOL = OS + 256 * 16 * 2    # 59776
-assert POOL <= 65536
+AF = KT + 136 * 40 * 2      # 28288
+PP = AF + 32 * 36 * 4       # 32896
+T2 = PP + 32 * 40 * 2       # 35456
+GA = T2 + 64 * 40 * 2       # 40576
+POOL = GA + 18 * 32 * 4     # 42880
+assert POOL <= 43690
 
 
 def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
@@ -45,7 +45,7 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
     e("} launch(%epoch: buffer, %rows: buffer, %layer_origin: offset, %qkv_arg: buffer, %norm_arg: buffer, %alpha_arg: buffer, %beta_arg: buffer, %a_arg: buffer, %bias_arg: buffer, %state_arg: buffer, %output_arg: buffer) {")
     e("  %qkv_na, %norm_na, %alpha_na, %beta_na, %a_na, %bias_na, %st_na, %out_na = buffer.assume.noalias %qkv_arg, %norm_arg, %alpha_arg, %beta_arg, %a_arg, %bias_arg, %state_arg, %output_arg : buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer")
     e("  %base = index.constant 0 : offset")
-    for v in (0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 31, 32, 48, 64, 128, 255, 2048, 4096):
+    for v in (0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 31, 32, 36, 40, 48, 64, 128, 136, 255, 2048, 4096):
         e(f"  %c{v} = index.constant {v} : index")
     e("  %qkv_row_bytes = index.constant 20480 : offset")
     e("  %gate_row_bytes = index.constant 192 : offset")
@@ -86,18 +86,20 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
     e(f"  %kr_r = buffer.view %pool[{o}] : buffer -> view<128x32xf16, {l_}>")
     o = region("kt", KT)
     e(f"  %kt_w = buffer.view %pool[{o}] : buffer -> view<136x40xf16>")
-    o = region("vl", VL)
-    e(f"  %vl_w = buffer.view %pool[{o}] : buffer -> view<32x136xf16>")
     o = region("af", AF)
     e(f"  %a_v = buffer.view %pool[{o}] : buffer -> view<32x36xf32>")
+    e(f"  %a_f = buffer.view %pool[{o}] : buffer -> view<1152xf32>")
     o = region("pp", PP)
     e(f"  %p_v = buffer.view %pool[{o}] : buffer -> view<32x40xf16>")
+    e(f"  %p_f = buffer.view %pool[{o}] : buffer -> view<1280xf16>")
     o = region("t2", T2)
     e(f"  %t2_v = buffer.view %pool[{o}] : buffer -> view<64x40xf16>")
     o = region("ga", GA)
     e(f"  %ga = buffer.view %pool[{o}] : buffer -> view<18x32xf32>")
+    e(f"  %ga_f = buffer.view %pool[{o}] : buffer -> view<576xf32>")
     o = region("os", OS)
     e(f"  %os_v = buffer.view %pool[{o}] : buffer -> view<256x16xf16>")
+    e(f"  %os_f = buffer.view %pool[{o}] : buffer -> view<4096xf16>")
     for i, nm in enumerate(("LG", "G2", "BETA", "BG", "GC", "GG")):
         e(f"  %ga{nm} = index.constant {i} : index")
 
@@ -108,6 +110,9 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
     e("  %lane = index.rem %tid, %c32 : index")
     e("  %sub = index.rem %lane, %c16 : index")
     e("  %half = index.div %lane, %c16 : index")
+    e("  %lane_i32 = index.cast %lane : index to i32")
+    e("  %lane_bits = scalar.bitcast %lane_i32 : i32 to f32")
+    e("  %half_i32 = index.cast %half : index to i32")
     e("  %issv = index.cmp eq, %sg, %c8 : index")
     e("  %sgc = index.min %sg, %c7 : index")
     e("  %row0 = index.mul %sgc, %c16 : index")
@@ -153,10 +158,10 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
     B = "      "
     e(f"{B}%qkv_origin = index.scale %token_begin, %qkv_row_bytes : index, offset -> offset")
     e(f"{B}%gate_origin = index.scale %token_begin, %gate_row_bytes : index, offset -> offset")
-    e(f"{B}%out_origin = index.scale %token_begin, %output_row_bytes : index, offset -> offset")
     e(f"{B}%qkv_view = buffer.view %qkv_na[%qkv_origin] : buffer -> view<[%live]x10240xf16>")
     e(f"{B}%alpha_view = buffer.view %alpha_na[%gate_origin] : buffer -> view<[%live]x48xf32>")
     e(f"{B}%beta_view = buffer.view %beta_na[%gate_origin] : buffer -> view<[%live]x48xf32>")
+    e(f"{B}%out_origin = index.scale %token_begin, %output_row_bytes : index, offset -> offset")
     out_elem = "f16" if out_f16 else "f32"
     e(f"{B}%out_view = buffer.view %out_na[%out_origin] : buffer -> view<[%live]x6144x{out_elem}>")
     e(f"{B}%state_in_view = buffer.view %st_na[%reader_origin] : buffer -> view<48x128x128xf32>")
@@ -168,6 +173,7 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
     e(f"{B}%k_rel = index.add %c2048, %q_rel : index")
     e(f"{B}%o_rel = index.mul %h, %c128 : index")
     e(f"{B}%v_rel = index.add %c4096, %o_rel : index")
+    e(f"{B}%vrow = index.add %v_rel, %row : index")
     e(f"{B}%orow = index.add %o_rel, %row : index")
     e(f"{B}%os_g0 = index.add %o_rel, %row0 : index")
     e(f"{B}%os_gc = index.add %os_g0, %os_lc : index")
@@ -246,10 +252,13 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
         for nm, val in (("G2", "g2"), ("BETA", "beta"), ("GG", "gg"), ("BG", "bg"), ("GC", "gc")):
             e(f"{ind}{v}gr{nm} = index.add {gb}, %ga{nm} : index")
             e(f"{ind}view.store {v}{val}, %ga[{v}gr{nm}, %lane] : f32, view<18x32xf32>")
+        # Store bitcast(i32 lane) in unused gaLG slot so loop-body i32 comparisons use inline 0..31 immediates & stay opaque to LICM!
+        e(f"{ind}{v}grLG = index.add {gb}, %gaLG : index")
+        e(f"{ind}view.store %lane_bits, %ga[{v}grLG, %lane] : f32, view<18x32xf32>")
         e(f"{ind}kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)")
         return f"{v}t0"
 
-    def emit_kkt_streaming(v: str, ind: str, t0: str) -> None:
+    def emit_kkt_streaming(v: str, ind: str, t0: str, gb: str) -> None:
         """Stream ks = 0..7 in a loop so ONLY 2 K fragments (16 VGPRs) are live instead of 16 (128 VGPRs)!"""
         e(f"{ind}{v}kr0a = index.add {t0}, %sub : index")
         e(f"{ind}{v}kr0 = index.assume {v}kr0a [lt({v}kr0a, %live)] : index")
@@ -274,15 +283,22 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
             e(f"{ind}{p}mr = index.add %half, %c{16 * mi} : index")
             e(f"{ind}{p}n = index.add %sub, %c{16 * nj} : index")
             e(f"{ind}{p}gn = view.load %ga[{v}grG2, {p}n] : view<18x32xf32> -> f32")
+            e(f"{ind}{p}nf_b = view.load %ga[{v}grLG, {p}n] : view<18x32xf32> -> f32")
+            e(f"{ind}{p}ni = scalar.bitcast {p}nf_b : f32 to i32")
+            e(f"{ind}{p}g2b = index.madd {v}grG2, %c32, {p}mr : index")
+            e(f"{ind}{p}beb = index.madd {v}grBETA, %c32, {p}mr : index")
             gms, bms, ms = [], [], []
             for i in range(8):
                 e(f"{ind}{p}e{i}c = index.constant {2 * i} : index")
-                e(f"{ind}{p}e{i} = index.add {p}mr, {p}e{i}c : index")
-                e(f"{ind}{p}gm{i} = view.load %ga[{v}grG2, {p}e{i}] : view<18x32xf32> -> f32")
-                e(f"{ind}{p}bm{i} = view.load %ga[{v}grBETA, {p}e{i}] : view<18x32xf32> -> f32")
+                e(f"{ind}{p}g2i{i}0 = index.add {p}g2b, {p}e{i}c : index")
+                e(f"{ind}{p}g2i{i} = index.assume {p}g2i{i}0 [range({p}g2i{i}0, 0, 575)] : index")
+                e(f"{ind}{p}bei{i}0 = index.add {p}beb, {p}e{i}c : index")
+                e(f"{ind}{p}bei{i} = index.assume {p}bei{i}0 [range({p}bei{i}0, 0, 575)] : index")
+                e(f"{ind}{p}gm{i} = view.load %ga_f[{p}g2i{i}] : view<576xf32> -> f32")
+                e(f"{ind}{p}bm{i} = view.load %ga_f[{p}bei{i}] : view<576xf32> -> f32")
                 gms.append(f"{p}gm{i}")
                 bms.append(f"{p}bm{i}")
-                ms.append(f"{p}e{i}")
+                ms.append(f"{p}e{i}c")
             e(f"{ind}{p}gm8 = vector.from_elements {', '.join(gms)} : {V8}")
             e(f"{ind}{p}bm8 = vector.from_elements {', '.join(bms)} : {V8}")
             e(f"{ind}{p}gn8 = vector.splat {p}gn : {V8}")
@@ -292,49 +308,55 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
             e(f"{ind}{p}sd8 = vector.mulf {acc}, {p}ed8 : {V8}")
             e(f"{ind}{p}ad8 = vector.mulf {p}sd8, {p}bm8 : {V8}")
             e(f"{ind}{p}adn8 = vector.negf {p}ad8 : {V8}")
+            e(f"{ind}{p}ni_mh = scalar.subi {p}ni, %half_i32 : i32")
+            e(f"{ind}{p}af_b = index.madd {p}n, %c36, {p}mr : index")
             for i in range(8):
-                e(f"{ind}{p}gt{i} = index.cmp ugt, {ms[i]}, {p}n : index")
+                e(f"{ind}{p}ei{i}c = scalar.constant {16 * mi + 2 * i} : i32")
+                e(f"{ind}{p}gt{i} = scalar.cmpi sgt, {p}ei{i}c, {p}ni_mh : i32")
                 e(f"{ind}{p}ae{i} = vector.extract {p}adn8[{i}] : {V8} -> f32")
                 e(f"{ind}{p}av{i} = scf.select {p}gt{i}, {p}ae{i}, %zero : f32")
-                e(f"{ind}view.store {p}av{i}, %a_v[{p}n, {ms[i]}] : f32, view<32x36xf32>")
+                e(f"{ind}{p}afi{i}0 = index.add {p}af_b, {ms[i]} : index")
+                e(f"{ind}{p}afi{i} = index.assume {p}afi{i}0 [range({p}afi{i}0, 0, 1151)] : index")
+                e(f"{ind}view.store {p}av{i}, %a_f[{p}afi{i}] : f32, view<1152xf32>")
         e(f"{ind}kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)")
 
     def emit_solve(v: str, ind: str, tb: str, gb: str) -> None:
-        accs = []
-        for i in range(C):
-            e(f"{ind}{v}ti{i}c = index.constant {i} : index")
-            e(f"{ind}{v}tie{i} = index.cmp eq, {v}ti{i}c, %lane : index")
-            e(f"{ind}{v}td{i} = scf.select {v}tie{i}, %one, %zero : f32")
-            accs.append(f"{v}td{i}")
-        t = []
-
-        def col_loads(j: int) -> None:
-            for q in range((j + 1) // 4, 8):
-                e(f"{ind}{v}tc{j}_{q}c = index.constant {4 * q} : index")
-                e(f"{ind}{v}tc{j}_{q} = vector.load %a_v[{v}ti{j}c, {v}tc{j}_{q}c] : view<32x36xf32> -> {V4}")
-
-        for j in range(min(TPRE, C - 1)):
-            col_loads(j)
-        for j in range(C):
-            t.append(accs[j])
-            if j == C - 1:
-                continue
-            if TPRE:
-                if j + TPRE < C - 1:
-                    col_loads(j + TPRE)
-                e(f"{ind}scf.schedule.fence")
-            else:
-                col_loads(j)
-            for i in range(j + 1, C):
-                q = i // 4
-                e(f"{ind}{v}tx{j}_{i} = vector.extract {v}tc{j}_{q}[{i % 4}] : {V4} -> f32")
-                e(f"{ind}{v}tf{j}_{i} = scalar.fmaf {v}tx{j}_{i}, {t[j]}, {accs[i]} : f32")
-                accs[i] = f"{v}tf{j}_{i}"
+        # Load beta[lane] and opaque i32(lane) from gaLG so diagonal injection happens right at step j
+        # using inline i32 immediates 0..31 (0 constant VGPRs, 0 hoisted SGPR masks -> 0 spills <=192 VGPR!).
         e(f"{ind}{v}grbe = index.add {gb}, %gaBETA : index")
         e(f"{ind}{v}tbe = view.load %ga[{v}grbe, %lane] : view<18x32xf32> -> f32")
+        e(f"{ind}{v}grlg = index.add {gb}, %gaLG : index")
+        e(f"{ind}{v}lnb = view.load %ga[{v}grlg, %lane] : view<18x32xf32> -> f32")
+        e(f"{ind}{v}lni = scalar.bitcast {v}lnb : f32 to i32")
         for i in range(C):
-            e(f"{ind}{v}tw2_{i} = scalar.mulf {t[i]}, {v}tbe : f32")
-            e(f"{ind}{v}th2_{i} = scalar.fptrunc {v}tw2_{i} : f32 to f16")
+            e(f"{ind}{v}ti{i}c = index.constant {i} : index")
+        accs = ["%zero"] * C
+        t = []
+
+        # Stream V4 column chunks (only 4-8 VGPRs live instead of 64 VGPRs -> 0 spills at <=192 VGPR!)
+        for j in range(C):
+            e(f"{ind}{v}ji{j} = scalar.constant {j} : i32")
+            e(f"{ind}{v}jeq{j} = scalar.cmpi eq, {v}lni, {v}ji{j} : i32")
+            e(f"{ind}{v}tj{j} = scf.select {v}jeq{j}, {v}tbe, {accs[j]} : f32")
+            t.append(f"{v}tj{j}")
+            if j == C - 1:
+                continue
+            q0 = (j + 1) // 4
+            e(f"{ind}{v}tc{j}_{q0}c = index.constant {4 * q0} : index")
+            e(f"{ind}{v}tc{j}_{q0} = vector.load %a_v[{v}ti{j}c, {v}tc{j}_{q0}c] : view<32x36xf32> -> {V4}")
+            for q in range(q0, 8):
+                if q + 1 < 8:
+                    e(f"{ind}{v}tc{j}_{q + 1}c = index.constant {4 * (q + 1)} : index")
+                    e(f"{ind}{v}tc{j}_{q + 1} = vector.load %a_v[{v}ti{j}c, {v}tc{j}_{q + 1}c] : view<32x36xf32> -> {V4}")
+                i_lo = max(j + 1, 4 * q)
+                i_hi = min(C, 4 * (q + 1))
+                for i in range(i_lo, i_hi):
+                    e(f"{ind}{v}tx{j}_{i} = vector.extract {v}tc{j}_{q}[{i % 4}] : {V4} -> f32")
+                    e(f"{ind}{v}tf{j}_{i} = scalar.fmaf {v}tx{j}_{i}, {t[j]}, {accs[i]} : f32")
+                    accs[i] = f"{v}tf{j}_{i}"
+                e(f"{ind}scf.schedule.fence")
+        for i in range(C):
+            e(f"{ind}{v}th2_{i} = scalar.fptrunc {t[i]} : f32 to f16")
             e(f"{ind}{v}tr{i} = index.add {tb}, {v}ti{i}c : index")
             e(f"{ind}view.store {v}th2_{i}, %t2_v[{v}tr{i}, %lane] : f16, view<64x40xf16>")
 
@@ -350,16 +372,18 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
                 e(f"{ind}view.store %{p}e{i}, %out_view[%{p}t{i}, %orow] : f32, view<[%live]x6144xf32>")
             return
         e(f"{ind}%{p}w = index.add %os_w, %c{16 * t} : index")
+        e(f"{ind}%{p}r0 = index.add %{p}w, %half : index")
+        e(f"{ind}%{p}fb = index.madd %{p}r0, %c16, %sub : index")
         for i in range(8):
             e(f"{ind}%{p}e{i} = vector.extract {acc}[{i}] : {V8} -> f32")
             e(f"{ind}%{p}s{i} = scalar.mulf<nnan|ninf|nsz> %{p}e{i}, %dno16_scale : f32")
             e(f"{ind}%{p}l{i} = scalar.minnumf<nnan> %{p}s{i}, %o16_hi : f32")
             e(f"{ind}%{p}c{i} = scalar.maxnumf<nnan> %{p}l{i}, %o16_lo : f32")
             e(f"{ind}%{p}h{i} = scalar.fptrunc %{p}c{i} : f32 to f16")
-            e(f"{ind}%{p}r{i}c = index.constant {2 * i} : index")
-            e(f"{ind}%{p}r{i}0 = index.add %{p}w, %half : index")
-            e(f"{ind}%{p}r{i} = index.add %{p}r{i}0, %{p}r{i}c : index")
-            e(f"{ind}view.store %{p}h{i}, %os_v[%{p}r{i}, %sub] : f16, view<256x16xf16>")
+            e(f"{ind}%{p}fc{i} = index.constant {32 * i} : index")
+            e(f"{ind}%{p}fi{i}0 = index.add %{p}fb, %{p}fc{i} : index")
+            e(f"{ind}%{p}fi{i} = index.assume %{p}fi{i}0 [range(%{p}fi{i}0, 0, 4095)] : index")
+            e(f"{ind}view.store %{p}h{i}, %os_f[%{p}fi{i}] : f16, view<4096xf16>")
 
     def emit_oflush(ind: str, t0: str, t: int, p: str) -> None:
         if not out_f16:
@@ -375,11 +399,11 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
     # ---- Prologue: solver computes chunk 0 (GA[0], T2[0]) + chunk 1 (GA[1], -A^T) ----
     e(f"{B}scf.if %issv {{")
     t0_p0 = emit_gates("%sv_p0_", B + "  ", "%c0", "%c0")
-    emit_kkt_streaming("%sv_p0_", B + "  ", t0_p0)
+    emit_kkt_streaming("%sv_p0_", B + "  ", t0_p0, "%c0")
     emit_solve("%sv_p0_", B + "  ", "%c0", "%c0")
     e(f"{B}  %sv_c1 = index.min %c1, %lastc : index")
     t0_p1 = emit_gates("%sv_p1_", B + "  ", "%sv_c1", "%c6")
-    emit_kkt_streaming("%sv_p1_", B + "  ", t0_p1)
+    emit_kkt_streaming("%sv_p1_", B + "  ", t0_p1, "%c6")
     e(f"{B}}}")
     e(f"{B}kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)")
 
@@ -395,24 +419,16 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
     e(f"{I}%gb = index.mul %gpar, %c6 : index")
     e(f"{I}%tb = index.mul %par, %c32 : index")
 
-    # ---- Phase 1 (before barrier 1): row waves load & stage K, Q, Kt, V and flush prev O ----
+    # ---- Phase 1 (before barrier 1): row waves load & stage K, Q, Kt ----
     e(f"{I}scf.if %issv {{")
     e(f"{I}}} else {{")
     e(f"{J}%p1_tok0 = index.add %t0, %lt : index")
     e(f"{J}%p1_tok = index.assume %p1_tok0 [lt(%p1_tok0, %live)] : index")
-    for nm, rel in (("k", "%k_rel"), ("q", "%q_rel"), ("v", "%v_rel")):
+    for nm, rel in (("k", "%k_rel"), ("q", "%q_rel")):
         e(f"{J}%p1_{nm}b = index.add {rel}, %dseg : index")
         for g in range(2):
             e(f"{J}%p1_{nm}a{g} = index.add %p1_{nm}b, %c{8 * g} : index")
             e(f"{J}%p1_{nm}v{g} = vector.load %qkv_view[%p1_tok, %p1_{nm}a{g}] : view<[%live]x10240xf16> -> {V8H}")
-    if out_f16:
-        e(f"{J}%has_po = index.cmp ugt, %ci, %c0 : index")
-        e(f"{J}scf.if %has_po {{")
-        e(f"{J}  %opc = index.sub %ci, %c1 : index")
-        e(f"{J}  %opt0 = index.mul %opc, %c32 : index")
-        for t in range(2):
-            emit_oflush(J + "  ", "%opt0", t, f"ox{t}")
-        e(f"{J}}}")
     for nm, row in (("k", "%lt"), ("q", "%qrow")):
         for p in range(2):
             e(f"{J}%{nm}d{p} = index.add %dseg, %c{8 * p} : index")
@@ -424,9 +440,6 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
                     e(f"{J}%kt{p}{i}c = index.constant {8 * p + i} : index")
                     e(f"{J}%kt{p}{i}r = index.add %kseg, %kt{p}{i}c : index")
                     e(f"{J}view.store %kt{p}{i}e, %kt_w[%kt{p}{i}r, %lt] : f16, view<136x40xf16>")
-    for p in range(2):
-        e(f"{J}%vd{p} = index.add %dseg, %c{8 * p} : index")
-        e(f"{J}vector.store %p1_vv{p}, %vl_w[%lt, %vd{p}] : {V8H}, view<32x136xf16>")
     e(f"{I}}}")
     e(f"{I}kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)")
 
@@ -463,11 +476,15 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
     e(f"{K}%p2mr = index.add %p2m0, %half : index")
     e(f"{K}%p2n = index.add %p2n0, %sub : index")
     e(f"{K}%gn = view.load %ga[%grG2, %p2n] : view<18x32xf32> -> f32")
+    e(f"{K}%p2g2b = index.madd %grG2, %c32, %p2mr : index")
+    e(f"{K}%p2grlg = index.add %gb, %gaLG : index")
+    e(f"{K}%p2lgb = index.madd %p2grlg, %c32, %p2mr : index")
     gms = []
     for i in range(8):
         e(f"{K}%p2e{i}c = index.constant {2 * i} : index")
-        e(f"{K}%p2e{i} = index.add %p2mr, %p2e{i}c : index")
-        e(f"{K}%gmx{i} = view.load %ga[%grG2, %p2e{i}] : view<18x32xf32> -> f32")
+        e(f"{K}%p2g2i{i}0 = index.add %p2g2b, %p2e{i}c : index")
+        e(f"{K}%p2g2i{i} = index.assume %p2g2i{i}0 [range(%p2g2i{i}0, 0, 575)] : index")
+        e(f"{K}%gmx{i} = view.load %ga_f[%p2g2i{i}] : view<576xf32> -> f32")
         gms.append(f"%gmx{i}")
     e(f"{K}%gm8 = vector.from_elements {', '.join(gms)} : {V8}")
     e(f"{K}%gn8 = vector.splat %gn : {V8}")
@@ -475,12 +492,22 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
     e(f"{K}%gd8c = vector.minnumf %gd8, %zeros8 : {V8}")
     e(f"{K}%ed8 = vector.exp2f<afn> %gd8c : {V8}")
     e(f"{K}%sd8 = vector.mulf %p2_acc, %ed8 : {V8}")
+    e(f"{K}%p2nb = view.load %ga[%p2grlg, %p2n] : view<18x32xf32> -> f32")
+    e(f"{K}%p2ni = scalar.bitcast %p2nb : f32 to i32")
+    e(f"{K}%p2fb = index.madd %p2mr, %c40, %p2n : index")
     for i in range(8):
-        e(f"{K}%pge{i} = index.cmp uge, %p2e{i}, %p2n : index")
+        e(f"{K}%p2lgi{i}0 = index.add %p2lgb, %p2e{i}c : index")
+        e(f"{K}%p2lgi{i} = index.assume %p2lgi{i}0 [range(%p2lgi{i}0, 0, 575)] : index")
+        e(f"{K}%p2eb{i} = view.load %ga_f[%p2lgi{i}] : view<576xf32> -> f32")
+        e(f"{K}%p2ei{i} = scalar.bitcast %p2eb{i} : f32 to i32")
+        e(f"{K}%pge{i} = scalar.cmpi uge, %p2ei{i}, %p2ni : i32")
         e(f"{K}%pe{i} = vector.extract %sd8[{i}] : {V8} -> f32")
         e(f"{K}%pv{i} = scf.select %pge{i}, %pe{i}, %zero : f32")
         e(f"{K}%ph{i} = scalar.fptrunc %pv{i} : f32 to f16")
-        e(f"{K}view.store %ph{i}, %p_v[%p2e{i}, %p2n] : f16, view<32x40xf16>")
+        e(f"{K}%p2fc{i} = index.constant {80 * i} : index")
+        e(f"{K}%p2fi{i}0 = index.add %p2fb, %p2fc{i} : index")
+        e(f"{K}%p2fi{i} = index.assume %p2fi{i}0 [range(%p2fi{i}0, 0, 1279)] : index")
+        e(f"{K}view.store %ph{i}, %p_f[%p2fi{i}] : f16, view<1280xf16>")
     e(f"{J}}}")
     for j in range(8):
         e(f"{J}%xk{j} = index.constant {16 * j} : index")
@@ -511,94 +538,139 @@ def emit_kernel(L: list[str], export_name: str, out_f16: bool) -> None:
     e(f"{J}%sv_g2 = index.rem %sv_cu2, %c3 : index")
     e(f"{J}%sv_gb2 = index.mul %sv_g2, %c6 : index")
     t0_nx = emit_gates("%sv_n_", J, "%sv_cn2", "%sv_gb2")
-    emit_kkt_streaming("%sv_n_", J, t0_nx)
+    emit_kkt_streaming("%sv_n_", J, t0_nx, "%sv_gb2")
     e(f"{J}scf.yield {', '.join(['%zeros8'] * 8)} : {st_types}")
     e(f"{I}}} else {{")
     e(f"{J}%grGG = index.add %gb, %gaGG : index")
     e(f"{J}%grGC = index.add %gb, %gaGC : index")
     for c in range(2):
         e(f"{J}%uk{c} = index.constant {16 * c} : index")
-    # Compute Y = V - 2^G KS -> repack<rhs> by[0..1] (ka0/ka1 die immediately!)
-    gt8 = []
-    by = []
+    # Staged Phase 5 to keep peak VGPRs <= 168 (unlocks 3 WGs/WGP = all 48 heads in 1 dispatch wave!):
+    # T2 is lower-triangular (T2[0,1] == 0), so tt=0 only needs by[0].
+    # Stage A (tt=0): by0 -> vn0 -> bvn0 -> O[0]+ostage(0) + pc10 -> bvp0 -> S^T_mid = gall*S^T + KT[:,0]*bvp0.
+    #   Now ka0, oa0, gt8_0, bvn0, vn0, bvp0 are ALL dead before tt=1!
+    # Stage B (tt=1): by1 -> vn1 -> bvn1 -> O[1]+ostage(1) -> oflush(0,1) -> bvp1 -> S^T_new = S^T_mid + KT[:,1]*bvp1.
+    e(f"{J}%ut0 = index.constant 0 : index")
+    e(f"{J}%ut1 = index.constant 16 : index")
+    e(f"{J}%utb0 = index.add %tb, %ut0 : index")
+    e(f"{J}%utb1 = index.add %tb, %ut1 : index")
+    e(f"{J}%grGG_h = index.madd %grGG, %c32, %half : index")
+    e(f"{J}%grGC_h = index.madd %grGC, %c32, %half : index")
+    e(f"{J}%t0_h = index.add %t0, %half : index")
+    mid_s = []
+    new_s = []
     for tt in range(2):
-        e(f"{J}%ut{tt} = index.constant {16 * tt} : index")
-        e(f"{J}%utb{tt} = index.add %tb, %ut{tt} : index")
         gts, vs = [], []
         for i in range(8):
             e(f"{J}%ux{tt}{i}c = index.constant {16 * tt + 2 * i} : index")
-            e(f"{J}%ux{tt}{i} = index.add %half, %ux{tt}{i}c : index")
-            e(f"{J}%gtx{tt}{i} = view.load %ga[%grGG, %ux{tt}{i}] : view<18x32xf32> -> f32")
-            e(f"{J}%vxh{tt}{i} = view.load %vl_w[%ux{tt}{i}, %row] : view<32x136xf16> -> f16")
+            e(f"{J}%ggi{tt}{i}0 = index.add %grGG_h, %ux{tt}{i}c : index")
+            e(f"{J}%ggi{tt}{i} = index.assume %ggi{tt}{i}0 [range(%ggi{tt}{i}0, 0, 575)] : index")
+            e(f"{J}%gtx{tt}{i} = view.load %ga_f[%ggi{tt}{i}] : view<576xf32> -> f32")
+            e(f"{J}%vtg0_{tt}{i} = index.add %t0_h, %ux{tt}{i}c : index")
+            e(f"{J}%vtg_{tt}{i} = index.assume %vtg0_{tt}{i} [lt(%vtg0_{tt}{i}, %live)] : index")
+            e(f"{J}%vxh{tt}{i} = view.load %qkv_view[%vtg_{tt}{i}, %vrow] : view<[%live]x10240xf16> -> f16")
             e(f"{J}%vxf{tt}{i} = scalar.extf %vxh{tt}{i} : f16 to f32")
             gts.append(f"%gtx{tt}{i}")
             vs.append(f"%vxf{tt}{i}")
         e(f"{J}%gt8_{tt} = vector.from_elements {', '.join(gts)} : {V8}")
         e(f"{J}%vv8_{tt} = vector.from_elements {', '.join(vs)} : {V8}")
+        if tt == 0:
+            e(f"{J}%o18_0 = vector.mulf %oa0, %gt8_0 : {V8}")
         e(f"{J}%ngt{tt} = vector.negf %gt8_{tt} : {V8}")
         e(f"{J}%yv{tt} = vector.fmaf %ngt{tt}, %ka{tt}, %vv8_{tt} : {V8}")
-        gt8.append(f"%gt8_{tt}")
-        by.append(repack(J, f"%yv{tt}", f"by{tt}"))
-    e(f"{J}scf.schedule.fence")
-    # Compute Vn = T2 * Y (keep raw f32 %vn0, %vn1 = 16 VGPRs), repack bvn, finish O FIRST (so oa, gt8, bvn all die!)
-    vn_raw, bvn = [], []
-    for tt in range(2):
-        acc = "%zs"
-        for c in range(2):
-            e(f"{J}%ua{tt}{c} = vector.fragment.load<lhs> %t2_v[%utb{tt}, %uk{c}] shape [%m, %k] : view<64x40xf16> -> {V16H}")
-            e(f"{J}%uc{tt}{c} = vector.mma %ua{tt}{c}, {by[c]}, {acc} : {V16H}, {V16H}, {V8}")
-            acc = f"%uc{tt}{c}"
-        vn_raw.append(acc)
-        bvn.append(repack(J, acc, f"bvn{tt}"))
-    for tt in range(2):
-        e(f"{J}%o18_{tt} = vector.mulf %oa{tt}, {gt8[tt]} : {V8}")
-        e(f"{J}%o1f{tt} = vector.fragment<init> %o18_{tt} shape [%m, %n] : {V8}")
-        acc = f"%o1f{tt}"
-        for c in range(tt + 1):
-            e(f"{J}%pa{tt}{c} = vector.fragment.load<lhs> %p_v[%ut{tt}, %uk{c}] shape [%m, %k] : view<32x40xf16> -> {V16H}")
-            e(f"{J}%pc{tt}{c} = vector.mma %pa{tt}{c}, {bvn[c]}, {acc} : {V16H}, {V16H}, {V8}")
-            acc = f"%pc{tt}{c}"
-        emit_ostage(J, acc, tt, f"os{tt}")
-    e(f"{J}scf.schedule.fence")
-    # Now oa, gt8, by, bvn are ALL dead! Compute Vn' = 2^(G_C - G) * Vn -> repack bvp -> update S^T!
-    bvp = []
-    for tt in range(2):
-        gcs = []
-        for i in range(8):
-            e(f"{J}%gcx{tt}{i} = view.load %ga[%grGC, %ux{tt}{i}] : view<18x32xf32> -> f32")
-            gcs.append(f"%gcx{tt}{i}")
-        e(f"{J}%gc8_{tt} = vector.from_elements {', '.join(gcs)} : {V8}")
-        e(f"{J}%vnp{tt} = vector.mulf {vn_raw[tt]}, %gc8_{tt} : {V8}")
-        bvp.append(repack(J, f"%vnp{tt}", f"bvp{tt}"))
-    e(f"{J}%gtot_r = view.load %ga[%grGC, %c0] : view<18x32xf32> -> f32")
-    e(f"{J}%gg0_r = view.load %ga[%grGG, %c0] : view<18x32xf32> -> f32")
-    e(f"{J}%gall = scalar.mulf %gtot_r, %gg0_r : f32")
-    e(f"{J}%gall8 = vector.splat %gall : {V8}")
-    new_s = []
-    for j in range(8):
-        e(f"{J}%ktr{j} = index.constant {17 * j} : index")
-        e(f"{J}%sd{j} = vector.mulf %s{j}, %gall8 : {V8}")
-        e(f"{J}%sdf{j} = vector.fragment<init> %sd{j} shape [%m, %n] : {V8}")
-        acc = f"%sdf{j}"
-        for c in range(2):
-            e(f"{J}%ka_u{j}{c} = vector.fragment.load<lhs> %kt_w[%ktr{j}, %uk{c}] shape [%m, %k] : view<136x40xf16> -> {V16H}")
-            e(f"{J}%kc_u{j}{c} = vector.mma %ka_u{j}{c}, {bvp[c]}, {acc} : {V16H}, {V16H}, {V8}")
-            acc = f"%kc_u{j}{c}"
-        new_s.append(acc)
-        e(f"{J}scf.schedule.fence")
+        by_cur = repack(J, f"%yv{tt}", f"by{tt}")
+        if tt == 0:
+            by0 = by_cur
+            # vn0 = T2[0,0] * by0 (T2[0,1] == 0!)
+            e(f"{J}%ua00 = vector.fragment.load<lhs> %t2_v[%utb0, %uk0] shape [%m, %k] : view<64x40xf16> -> {V16H}")
+            e(f"{J}%uc00 = vector.mma %ua00, {by0}, %zs : {V16H}, {V16H}, {V8}")
+            bvn0 = repack(J, "%uc00", "bvn0")
+            e(f"{J}scf.schedule.fence")
+            # O[0] = o18_0 + P[0,0] * bvn0 -> stage immediately (o18_0 dies!)
+            e(f"{J}%o1f0 = vector.fragment<init> %o18_0 shape [%m, %n] : {V8}")
+            e(f"{J}%pa00 = vector.fragment.load<lhs> %p_v[%ut0, %uk0] shape [%m, %k] : view<32x40xf16> -> {V16H}")
+            e(f"{J}%pc00 = vector.mma %pa00, {bvn0}, %o1f0 : {V16H}, {V16H}, {V8}")
+            emit_ostage(J, "%pc00", 0, "os0")
+            e(f"{J}scf.schedule.fence")
+            # Merge oa1 * gt8_1 directly into pc10 accumulator so oa1 (8 VGPRs!) dies BEFORE S^T c=0 update!
+            gts1_pre = []
+            for i in range(8):
+                e(f"{J}%ux1p{i}c = index.constant {16 + 2 * i} : index")
+                e(f"{J}%ggp1{i}0 = index.add %grGG_h, %ux1p{i}c : index")
+                e(f"{J}%ggp1{i} = index.assume %ggp1{i}0 [range(%ggp1{i}0, 0, 575)] : index")
+                e(f"{J}%gtp1{i} = view.load %ga_f[%ggp1{i}] : view<576xf32> -> f32")
+                gts1_pre.append(f"%gtp1{i}")
+            e(f"{J}%gt8_1p = vector.from_elements {', '.join(gts1_pre)} : {V8}")
+            e(f"{J}%o18_1p = vector.mulf %oa1, %gt8_1p : {V8}")
+            e(f"{J}%o1f1p = vector.fragment<init> %o18_1p shape [%m, %n] : {V8}")
+            # P[1,0] * bvn0 + o18_1p -> bvn0 AND oa1 both die BEFORE bvp0 & S^T c=0!
+            e(f"{J}%pa10 = vector.fragment.load<lhs> %p_v[%ut1, %uk0] shape [%m, %k] : view<32x40xf16> -> {V16H}")
+            e(f"{J}%pc10 = vector.mma %pa10, {bvn0}, %o1f1p : {V16H}, {V16H}, {V8}")
+            # Apply c=0 of S^T update NOW so uc00 and bvp0 die BEFORE tt=1!
+            gcs0 = []
+            for i in range(8):
+                e(f"{J}%gci0{i}0 = index.add %grGC_h, %ux0{i}c : index")
+                e(f"{J}%gci0{i} = index.assume %gci0{i}0 [range(%gci0{i}0, 0, 575)] : index")
+                e(f"{J}%gcx0{i} = view.load %ga_f[%gci0{i}] : view<576xf32> -> f32")
+                gcs0.append(f"%gcx0{i}")
+            e(f"{J}%gc8_0 = vector.from_elements {', '.join(gcs0)} : {V8}")
+            e(f"{J}%vnp0 = vector.mulf %uc00, %gc8_0 : {V8}")
+            bvp0 = repack(J, "%vnp0", "bvp0")
+            e(f"{J}scf.schedule.fence")
+            e(f"{J}%gtot_r = view.load %ga[%grGC, %c0] : view<18x32xf32> -> f32")
+            e(f"{J}%gg0_r = view.load %ga[%grGG, %c0] : view<18x32xf32> -> f32")
+            e(f"{J}%gall = scalar.mulf %gtot_r, %gg0_r : f32")
+            e(f"{J}%gall8 = vector.splat %gall : {V8}")
+            for j in range(8):
+                e(f"{J}%ktr{j} = index.constant {17 * j} : index")
+                e(f"{J}%sd{j} = vector.mulf %s{j}, %gall8 : {V8}")
+                e(f"{J}%sdf{j} = vector.fragment<init> %sd{j} shape [%m, %n] : {V8}")
+                e(f"{J}%ka_u{j}0 = vector.fragment.load<lhs> %kt_w[%ktr{j}, %uk0] shape [%m, %k] : view<136x40xf16> -> {V16H}")
+                e(f"{J}%kc_u{j}0 = vector.mma %ka_u{j}0, {bvp0}, %sdf{j} : {V16H}, {V16H}, {V8}")
+                mid_s.append(f"%kc_u{j}0")
+                e(f"{J}scf.schedule.fence")
+        else:
+            by1 = by_cur
+            # vn1 = T2[1,0] * by0 + T2[1,1] * by1 (by0 and by1 die!)
+            e(f"{J}%ua10 = vector.fragment.load<lhs> %t2_v[%utb1, %uk0] shape [%m, %k] : view<64x40xf16> -> {V16H}")
+            e(f"{J}%uc10 = vector.mma %ua10, {by0}, %zs : {V16H}, {V16H}, {V8}")
+            e(f"{J}%ua11 = vector.fragment.load<lhs> %t2_v[%utb1, %uk1] shape [%m, %k] : view<64x40xf16> -> {V16H}")
+            e(f"{J}%uc11 = vector.mma %ua11, {by1}, %uc10 : {V16H}, {V16H}, {V8}")
+            bvn1 = repack(J, "%uc11", "bvn1")
+            e(f"{J}scf.schedule.fence")
+            # O[1] = pc10 + P[1,1] * bvn1 (pc10 already includes o18_1!) -> stage & flush immediately!
+            e(f"{J}%pa11 = vector.fragment.load<lhs> %p_v[%ut1, %uk1] shape [%m, %k] : view<32x40xf16> -> {V16H}")
+            e(f"{J}%pc11 = vector.mma %pa11, {bvn1}, %pc10 : {V16H}, {V16H}, {V8}")
+            emit_ostage(J, "%pc11", 1, "os1")
+            if out_f16:
+                e(f"{J}kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)")
+                for ft in range(2):
+                    emit_oflush(J, "%t0", ft, f"ox{ft}")
+            e(f"{J}scf.schedule.fence")
+            # Apply c=1 of S^T update!
+            gcs1 = []
+            for i in range(8):
+                e(f"{J}%gci1{i}0 = index.add %grGC_h, %ux1{i}c : index")
+                e(f"{J}%gci1{i} = index.assume %gci1{i}0 [range(%gci1{i}0, 0, 575)] : index")
+                e(f"{J}%gcx1{i} = view.load %ga_f[%gci1{i}] : view<576xf32> -> f32")
+                gcs1.append(f"%gcx1{i}")
+            e(f"{J}%gc8_1 = vector.from_elements {', '.join(gcs1)} : {V8}")
+            e(f"{J}%vnp1 = vector.mulf %uc11, %gc8_1 : {V8}")
+            bvp1 = repack(J, "%vnp1", "bvp1")
+            for j in range(8):
+                e(f"{J}%ka_u{j}1 = vector.fragment.load<lhs> %kt_w[%ktr{j}, %uk1] shape [%m, %k] : view<136x40xf16> -> {V16H}")
+                e(f"{J}%kc_u{j}1 = vector.mma %ka_u{j}1, {bvp1}, {mid_s[j]} : {V16H}, {V16H}, {V8}")
+                new_s.append(f"%kc_u{j}1")
+                e(f"{J}scf.schedule.fence")
     e(f"{J}scf.yield {', '.join(new_s)} : {st_types}")
     e(f"{I}}}")
     e(f"{I}kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)")
     e(f"{I}scf.yield {', '.join(f'%sn{j}' for j in range(8))} : {st_types}")
     e(f"{B}}}")
 
-    # ---- Epilogue: row waves flush final chunk's O (if f16) and store final state S^T -> S ----
+    # ---- Epilogue: row waves store final state S^T -> S ----
     e(f"{B}scf.if %issv {{")
     e(f"{B}}} else {{")
-    if out_f16:
-        e(f"{B}  %oplast = index.mul %lastc, %c32 : index")
-        for tt in range(2):
-            emit_oflush(B + "  ", "%oplast", tt, f"ol{tt}")
     for j in range(8):
         e(f"{B}  %fq{j}c = index.constant {16 * j} : index")
         e(f"{B}  %fq{j}a = index.add %fq{j}c, %sb8h : index")

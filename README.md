@@ -1,6 +1,6 @@
 # yet-another-halo-engine
 
-Hybrid GPU + NPU inference for Qwen3.8-27B (`UD-IQ4_XS` GGUF) on AMD Strix Halo (`gfx1151` RDNA 3.5 GPU + 8-column `xdna2` AIE2P NPU), built on upstream `loom-serve 0.3.0` (`ROCm/hrx-system` v0.3.0) plus a single multi-device stage execution patch (`hrx/patches/0001-loom-multi-device-stage-execution.patch`).
+Hybrid GPU + NPU inference for Qwen3.8-27B (`UD-IQ4_XS` GGUF) on AMD Strix Halo (`gfx1151` RDNA 3.5 GPU + 8-column `xdna2` AIE2P NPU), built on upstream `loom-serve 0.3.0` (`ROCm/hrx-system` v0.3.0) plus three minimal patches in `hrx/patches/` (`0001` multi-device stage execution, `0002` RDNA3 WMMA bank allocation, `0003` prefill codegen opts).
 
 ## Highlights
 
