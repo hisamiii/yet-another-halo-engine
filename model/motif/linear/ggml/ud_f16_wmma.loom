@@ -1387,7 +1387,7 @@ func.def inline @ud_iq4xs_decode_raw_ldscb(%hdr: vector<2xi32>, %qs: vector<16xi
 
 // Same-lane 512B-coalesced wave-private epilogue with direct residual add (view<16x4x132xf32> = 33,792 B).
 // Issues 4 res loads before the wave-private LDS transpose + subgroup barrier, then adds and stores y = acc + res.
-func.def inline @ud_kp_epi4(%result: vector<16x8xf32>, %wave_has_tokens: i1, %token_base: index, %channel_base: index, %rows: index, %n: index, %w_row: index, %w_grp: index, %epi4: view<16x4x132xf32>, %res: buffer, %y: buffer) {
+func.def inline @ud_kp_epi4(%result: vector<16x8xf32>, %wave_has_tokens: i1, %token_base: index, %channel_base: index, %rows: index, %n: index, %y_stride: index, %w_row: index, %w_grp: index, %epi4: view<16x4x132xf32>, %res: buffer, %y: buffer) {
   scf.schedule.fence
   %origin = index.constant 0 : offset
   %c0 = index.constant 0 : index
@@ -1398,8 +1398,8 @@ func.def inline @ud_kp_epi4(%result: vector<16x8xf32>, %wave_has_tokens: i1, %to
   %c8 = index.constant 8 : index
   %c16 = index.constant 16 : index
   %c32 = index.constant 32 : index
-  %res_view = buffer.view %res[%origin] : buffer -> view<[%rows]x[%n]xf32>
-  %y_view = buffer.view %y[%origin] : buffer -> view<[%rows]x[%n]xf32>
+  %res_view = buffer.view %res[%origin] : buffer -> view<[%rows]x[%y_stride]xf32>
+  %y_view = buffer.view %y[%origin] : buffer -> view<[%rows]x[%y_stride]xf32>
   %z4 = vector.splatf 0.0 : vector<4xf32>
   scf.for %tf = [%c0 to %c2 step %c1] unroll schedule(linear) {
     %tbase_f = index.mul %tf, %c16 : index
@@ -1446,14 +1446,14 @@ func.def inline @ud_kp_epi4(%result: vector<16x8xf32>, %wave_has_tokens: i1, %to
           %ok1 = index.cmp ult, %tg1, %rows : index
           %r0 = scf.if %ok0 -> (vector<4xf32>) {
             %bt0 = index.assume %tg0 [lt(%tg0, %rows)] : index
-            %lv0 = vector.load %res_view[%bt0, %c_glob] : view<[%rows]x[%n]xf32> -> vector<4xf32>
+            %lv0 = vector.load %res_view[%bt0, %c_glob] : view<[%rows]x[%y_stride]xf32> -> vector<4xf32>
             scf.yield %lv0 : vector<4xf32>
           } else {
             scf.yield %z4 : vector<4xf32>
           }
           %r1v = scf.if %ok1 -> (vector<4xf32>) {
             %bt1 = index.assume %tg1 [lt(%tg1, %rows)] : index
-            %lv1 = vector.load %res_view[%bt1, %c_glob] : view<[%rows]x[%n]xf32> -> vector<4xf32>
+            %lv1 = vector.load %res_view[%bt1, %c_glob] : view<[%rows]x[%y_stride]xf32> -> vector<4xf32>
             scf.yield %lv1 : vector<4xf32>
           } else {
             scf.yield %z4 : vector<4xf32>
@@ -1462,13 +1462,13 @@ func.def inline @ud_kp_epi4(%result: vector<16x8xf32>, %wave_has_tokens: i1, %to
             %bt0 = index.assume %tg0 [lt(%tg0, %rows)] : index
             %val0 = vector.load %epi4[%wave_e, %c0, %c_off] : view<16x4x132xf32> -> vector<4xf32>
             %sum0 = vector.addf %val0, %r0 : vector<4xf32>
-            vector.store %sum0, %y_view[%bt0, %c_glob] : vector<4xf32>, view<[%rows]x[%n]xf32>
+            vector.store %sum0, %y_view[%bt0, %c_glob] : vector<4xf32>, view<[%rows]x[%y_stride]xf32>
           }
           scf.if %ok1 {
             %bt1 = index.assume %tg1 [lt(%tg1, %rows)] : index
             %val1 = vector.load %epi4[%wave_e, %c1, %c_off] : view<16x4x132xf32> -> vector<4xf32>
             %sum1 = vector.addf %val1, %r1v : vector<4xf32>
-            vector.store %sum1, %y_view[%bt1, %c_glob] : vector<4xf32>, view<[%rows]x[%n]xf32>
+            vector.store %sum1, %y_view[%bt1, %c_glob] : vector<4xf32>, view<[%rows]x[%y_stride]xf32>
           }
           %tg2 = index.add %tg0, %c2 : index
           %tg3 = index.add %tg0, %c3 : index
@@ -1476,14 +1476,14 @@ func.def inline @ud_kp_epi4(%result: vector<16x8xf32>, %wave_has_tokens: i1, %to
           %ok3 = index.cmp ult, %tg3, %rows : index
           %r2v = scf.if %ok2 -> (vector<4xf32>) {
             %bt2 = index.assume %tg2 [lt(%tg2, %rows)] : index
-            %lv2 = vector.load %res_view[%bt2, %c_glob] : view<[%rows]x[%n]xf32> -> vector<4xf32>
+            %lv2 = vector.load %res_view[%bt2, %c_glob] : view<[%rows]x[%y_stride]xf32> -> vector<4xf32>
             scf.yield %lv2 : vector<4xf32>
           } else {
             scf.yield %z4 : vector<4xf32>
           }
           %r3v = scf.if %ok3 -> (vector<4xf32>) {
             %bt3 = index.assume %tg3 [lt(%tg3, %rows)] : index
-            %lv3 = vector.load %res_view[%bt3, %c_glob] : view<[%rows]x[%n]xf32> -> vector<4xf32>
+            %lv3 = vector.load %res_view[%bt3, %c_glob] : view<[%rows]x[%y_stride]xf32> -> vector<4xf32>
             scf.yield %lv3 : vector<4xf32>
           } else {
             scf.yield %z4 : vector<4xf32>
@@ -1492,13 +1492,13 @@ func.def inline @ud_kp_epi4(%result: vector<16x8xf32>, %wave_has_tokens: i1, %to
             %bt2 = index.assume %tg2 [lt(%tg2, %rows)] : index
             %val2 = vector.load %epi4[%wave_e, %c2, %c_off] : view<16x4x132xf32> -> vector<4xf32>
             %sum2 = vector.addf %val2, %r2v : vector<4xf32>
-            vector.store %sum2, %y_view[%bt2, %c_glob] : vector<4xf32>, view<[%rows]x[%n]xf32>
+            vector.store %sum2, %y_view[%bt2, %c_glob] : vector<4xf32>, view<[%rows]x[%y_stride]xf32>
           }
           scf.if %ok3 {
             %bt3 = index.assume %tg3 [lt(%tg3, %rows)] : index
             %val3 = vector.load %epi4[%wave_e, %c3, %c_off] : view<16x4x132xf32> -> vector<4xf32>
             %sum3 = vector.addf %val3, %r3v : vector<4xf32>
-            vector.store %sum3, %y_view[%bt3, %c_glob] : vector<4xf32>, view<[%rows]x[%n]xf32>
+            vector.store %sum3, %y_view[%bt3, %c_glob] : vector<4xf32>, view<[%rows]x[%y_stride]xf32>
           }
         } else {
           scf.for %dt = [%c0 to %c4 step %c1] unroll schedule(linear) {
@@ -1511,12 +1511,12 @@ func.def inline @ud_kp_epi4(%result: vector<16x8xf32>, %wave_has_tokens: i1, %to
                 %ce = index.add %c_glob, %e : index
                 %ce_ok = index.cmp ult, %ce, %n : index
                 scf.if %ce_ok {
-                  %bce = index.assume %ce [lt(%ce, %n)] : index
+                  %bce = index.assume %ce [lt(%ce, %y_stride)] : index
                   %ec = index.add %c_off, %e : index
                   %val1 = view.load %epi4[%wave_e, %dt, %ec] : view<16x4x132xf32> -> f32
-                  %rv1 = view.load %res_view[%btok, %bce] : view<[%rows]x[%n]xf32> -> f32
+                  %rv1 = view.load %res_view[%btok, %bce] : view<[%rows]x[%y_stride]xf32> -> f32
                   %sum1 = scalar.addf %val1, %rv1 : f32
-                  view.store %sum1, %y_view[%btok, %bce] : f32, view<[%rows]x[%n]xf32>
+                  view.store %sum1, %y_view[%btok, %bce] : f32, view<[%rows]x[%y_stride]xf32>
                 }
               }
             }
@@ -2598,6 +2598,16 @@ template.def<@ggml.ud.f16_af512.body_o16> device requires [#target.subgroup.size
   template.return
 }
 
+template.decl @ggml.ud.f16_af512.body_o16_nstride(%fmt: index, %block_bytes: offset, %live_rows: index, %input_size: index, %output_size: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer)
+
+template.def<@ggml.ud.f16_af512.body_o16_nstride> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_o16_nstride(%fmt: index, %block_bytes: offset, %live_rows: index, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer) {
+  %in_f16 = scalar.constant true : i1
+  %res = scalar.constant false : i1
+  %out_f16 = scalar.constant true : i1
+  template.apply<@ggml.ud.f16_af512.body_impl>(%fmt, %block_bytes, %in_f16, %res, %out_f16, %live_rows, %k, %k, %n, %y_stride, %x, %w, %y) : (index, offset, i1, i1, i1, index, index, index, index, index, buffer, buffer, buffer)
+  template.return
+}
+
 template.decl @ggml.ud.f16_af512.body_kstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %x: buffer, %w: buffer, %y: buffer)
 
 template.def<@ggml.ud.f16_af512.body_kstride> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_kstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %k: index, %w_k: index, %n: index, %x: buffer, %w: buffer, %y: buffer) {
@@ -3080,14 +3090,15 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
 //   [36,864 .. 39,936) : IQ3_S: g3s (2 KiB) + sgt_s (1 KiB); IQ3_XXS: g3x (1 KiB) + sgt_x (512 B)
 //   [39,936 .. 40,000) : cb4 (4x16xi8)
 
-template.decl @ggml.ud.f16_af512.body_kres_persist(%fmt: index, %block_bytes: offset, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %x: buffer, %w: buffer, %res: buffer, %y: buffer)
+template.decl @ggml.ud.f16_af512.body_kres_persist_rt(%fmt: index, %block_bytes: offset, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %rt_start: index, %rt_end: index, %x: buffer, %w: buffer, %res: buffer, %y: buffer)
 
-template.def<@ggml.ud.f16_af512.body_kres_persist> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_kres_persist(%fmt: index, %bb: offset, %live_rows_arg: index, %k_arg: index, %w_k_arg: index, %n_arg: index, %x_arg: buffer, %w_arg: buffer, %res: buffer, %y_arg: buffer) {
+template.def<@ggml.ud.f16_af512.body_kres_persist_rt> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_kres_persist_rt(%fmt: index, %bb: offset, %live_rows_arg: index, %k_arg: index, %w_k_arg: index, %n_arg: index, %rt_start_arg: index, %rt_end_arg: index, %x_arg: buffer, %w_arg: buffer, %res: buffer, %y_arg: buffer) {
   %x, %w, %y = buffer.assume.noalias %x_arg, %w_arg, %y_arg : buffer, buffer, buffer
   %rows = index.assume %live_rows_arg [range(%live_rows_arg, 1, 2048)] : index
   %k = index.assume %k_arg [range(%k_arg, 256, 32768), multiple_of(%k_arg, 256)] : index
   %w_k = index.assume %w_k_arg [range(%w_k_arg, 256, 32768), multiple_of(%w_k_arg, 256)] : index
   %n = index.assume %n_arg [range(%n_arg, 1, 32768)] : index
+  %y_stride = index.assume %n_arg [range(%n_arg, 1, 32768)] : index
   %origin = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -3119,11 +3130,16 @@ template.def<@ggml.ud.f16_af512.body_kres_persist> device requires [#target.subg
   %channel_tiles = index.div %padded_n, %c128 : index
   %tile_live = index.cmp ult, %channel_tile, %channel_tiles : index
   scf.if %tile_live {
+    %rt_start_b = index.assume %rt_start_arg [range(%rt_start_arg, 0, 4)] : index
+    %rt_end_b = index.assume %rt_end_arg [range(%rt_end_arg, 0, 4)] : index
     %padded_rows = index.add %rows, %c511 : index
     %row_tiles = index.div %padded_rows, %c512 : index
+    %rt_hi = index.min %rt_end_b, %row_tiles : index
+    %rt_lo = index.min %rt_start_b, %rt_hi : index
+    %rt_cnt = index.sub %rt_hi, %rt_lo : index
 
     // Stagger co-resident 2nd WG on each WGP when >= 2 row tiles so decode/MMA/epilogue overlap.
-    %multi_rt = index.cmp uge, %row_tiles, %c2 : index
+    %multi_rt = index.cmp uge, %rt_cnt, %c2 : index
     %stg_ge = index.cmp uge, %channel_tile, %c20 : index
     %stg_lt = index.cmp ult, %channel_tile, %c40 : index
     %stg_in = scalar.andi %stg_ge, %stg_lt : i1
@@ -3203,8 +3219,8 @@ template.def<@ggml.ud.f16_af512.body_kres_persist> device requires [#target.subg
     kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
 
     // Unified persistent row-tile loop with direct residual add inside epi4 (zero y read-back, 100% bpre2).
-    scf.for %rt = [%c0 to %row_tiles step %c1] {
-      %not_rt0 = index.cmp ne, %rt, %c0 : index
+    scf.for %rt = [%rt_lo to %rt_hi step %c1] {
+      %not_rt0 = index.cmp ne, %rt, %rt_lo : index
       scf.if %not_rt0 {
         kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
       }
@@ -3253,8 +3269,17 @@ template.def<@ggml.ud.f16_af512.body_kres_persist> device requires [#target.subg
         }
         scf.yield %r_not3s : vector<16x8xf32>
       }
-      func.call @ud_kp_epi4(%result, %wave_has_tokens, %token_base, %channel_base, %rows, %n, %w_row, %w_grp, %epi4_view, %res, %y) : (vector<16x8xf32>, i1, index, index, index, index, index, index, view<16x4x132xf32>, buffer, buffer)
+      func.call @ud_kp_epi4(%result, %wave_has_tokens, %token_base, %channel_base, %rows, %n, %y_stride, %w_row, %w_grp, %epi4_view, %res, %y) : (vector<16x8xf32>, i1, index, index, index, index, index, index, index, view<16x4x132xf32>, buffer, buffer)
     }
   }
+  template.return
+}
+
+template.decl @ggml.ud.f16_af512.body_kres_persist(%fmt: index, %block_bytes: offset, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %x: buffer, %w: buffer, %res: buffer, %y: buffer)
+
+template.def<@ggml.ud.f16_af512.body_kres_persist> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_kres_persist(%fmt: index, %bb: offset, %live_rows: index, %k: index, %w_k: index, %n: index, %x: buffer, %w: buffer, %res: buffer, %y: buffer) {
+  %c0 = index.constant 0 : index
+  %c4 = index.constant 4 : index
+  template.apply<@ggml.ud.f16_af512.body_kres_persist_rt>(%fmt, %bb, %live_rows, %k, %w_k, %n, %c0, %c4, %x, %w, %res, %y) : (index, offset, index, index, index, index, index, index, buffer, buffer, buffer, buffer)
   template.return
 }

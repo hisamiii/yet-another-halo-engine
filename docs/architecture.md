@@ -18,7 +18,7 @@ Qwen3.8-27B is a 64-layer hybrid transformer: every 4th layer is full softmax GQ
 | attention | 24 query heads, 4 KV heads (GQA 6), head dim 256, RoPE on 64 dims, per-head QK RMSNorm, sigmoid output gate |
 | attention q projection | 12288 rows (interleaved 256 q + 256 gate per head; split 6144 GPU / 6144 NPU on prefill) |
 | attention FlashAttention | 3-GPU / 1-NPU KV-head split (`kv_head = 0..2` on GPU, `kv_head = 3` on NPU) when single-span `start_pos >= 8224` |
-| DeltaNet | 16 key heads, 48 value heads, head dim 128, state `128 x 128` per value head, causal conv width 4 over 10240 channels (`qkv` split 6656 GPU / 3584 NPU), z gate 6144 (NPU), alpha/beta 48 |
+| DeltaNet | 16 key heads, 48 value heads, head dim 128, state `128 x 128` per value head, causal conv width 4 over 10240 channels (`qkv` split 8192 GPU / 2048 NPU), z gate 6144 (NPU), alpha/beta 48 |
 | vocab | 248320 |
 | GGUF weights | 12 native GGML formats: `IQ2_XS`, `IQ2_S`, `IQ3_XXS`, `IQ3_S`, `IQ4_NL`, `IQ4_XS`, `Q2_K`, `Q3_K`, `Q4_K`, `Q5_K`, `Q6_K`, `Q8_0` |
 | KV cache | KV8 symmetric int8 per-32-element block + F16 scale (`1088 B/token/plane`: 1024 B int8 + 64 B F16 scales across 4 KV heads), paged or contiguous up to 128K context |
@@ -29,8 +29,8 @@ Qwen3.8-27B is a 64-layer hybrid transformer: every 4th layer is full softmax GQ
 
 All GPU and NPU staging buffers are transient workspace allocations owned by the runtime:
 
-- `s_io` (`249.2 MiB`): unified transient workspace holding `npu_a` (`BFP16EBS8`), `npu_c` (`BF16`), atiled `norm_f16`, `swiglu_g` / `attn_out_f16`, Phase-1 activations (`p1_a/b/c`), and (during Attention Phase 1c) the `attn_acc` (`o_acc`, `l_acc`, `c_row`, `ctrl`) accumulator region.
-- `s_wgu0/1`, `s_wdn0/1`, `s_wp1`, `s_wqkv`: ping-pong transient on-the-fly BFP16EBS8 weight staging buffers decoded from native GGML tensors during the preceding layer's Phase-2 GPU FFN.
+- `s_io` (`255.2 MiB`) + `s_gdn_tmp` (`41.0 MiB`): unified transient workspaces holding `npu_a` (`BFP16EBS8`), `npu_c` (`BF16`), atiled `norm_f16`, `swiglu_g` / `out_x` (`F16`), Phase-1 activations (`p1_a/b/c`), GDN `qkv/alpha/beta/qk_inv`, and (during Attention Phase 1c) the `attn_acc` (`o_acc`, `l_acc`, `c_row`, `ctrl`) accumulator region. Zero per-layer dynamic `buffer.alloca` on GDN and F16 Attention paths.
+- `s_wgu0/1`, `s_wdn0/1`, `s_wp1`, `s_wqkv`: ping-pong transient on-the-fly BFP16EBS8 weight staging buffers decoded from native GGML tensors during GPU Phase 1b/1c/2 overlap.
 - `s_attn_qc`, `s_attn_kv0/1`, `s_attn_o0/1` (`40.6 MiB` total): transient NPU FlashAttention ping-pong I/O buffers reused across all 16 attention layers.
 - Persistent host RAM pre-decoded weight copies: **0 bytes**.
 
@@ -40,19 +40,19 @@ Prefill processes up to `2048` tokens per epoch (`qwen38.npu.ffn_enabled = 1`, a
 
 ### Phase 1: Attention / GDN projections + sequence mixers
 
-1. **Phase 1a (GPU):** On layer 0 runs `attn_norm`; on layers `1..63` runs fused `gpu_unpack_down_rmsnorm_f16_2048` (unfolding previous layer's NPU FFN `C_down` directly into `residual` and computing fragment-major atiled F16 `attn_norm` in a single pass), followed by single-launch `gpu_pack_a_bfp16_2048`.
+1. **Phase 1a (GPU):** On layer 0 runs fused `gpu_rmsnorm_pack_a_f16_2048`; on layers `1..63` runs single-launch fused `gpu_unpack_down_rmsnorm_pack_a_2048` (unfolding previous layer's NPU FFN `C_down` directly into `residual`, computing fragment-major atiled F16 `attn_norm`, and packing `npu_a` in `BFP16EBS8` in one pass using existing LDS with 0 extra LDS bytes).
 2. **Phase 1b (Concurrent GPU + 32-core NPU):**
-   - **GDN layers (48):** NPU runs single-dispatch `M = 2048` `@npu_proj_2048_3584` (`qkv_hi[6656..10240)`) followed by `@npu_proj_2048_6144` (`attn_gate` `z`), concurrently with GPU `qkv_lo[0..6656)` + fused `alpha+beta` (`@ggml_linear_q8_0_ab48_f16_wmma`). As soon as `qkv_hi` finishes, GPU joins it (still concurrent with NPU `attn_gate`) and runs `unpack_qkv_hi`, block-128 5-Wave32 zero-LDS parallel causal convolution (`38 VGPR`), and state-stationary chunkwise WY-transform GDN (`model/gen_gdn_chunk.py`, `C = 32`, `DNO16` F16 output).
+   - **GDN layers (48):** NPU runs single-dispatch `M = 2048` `@npu_proj_2048_2048` (`qkv_hi[8192..10240)`) followed by `@npu_proj_2048_6144` (`attn_gate` `z`), concurrently with GPU `qkv_lo[0..8192)` + fused `alpha+beta` (`@ggml_linear_q8_0_ab48_f16_wmma`). As soon as `qkv_hi` finishes, GPU joins it (still concurrent with NPU `attn_gate`) and runs strided `gpu_unpack_c_bf16_f16_strided_2048`, in-place backward causal conv1d (`qwen38_gdn_conv_inplace_f16_spans`, `72 VGPR`, `0 B LDS`), and 3-WG/WGP state-stationary chunkwise WY-transform GDN (`model/gen_gdn_chunk.py`, `C = 32`, `DNO16` F16 output) overlapped with on-the-fly BFP16 packing of the current layer's `W_gu(8704)` into the active ping-pong bank.
    - **Attention layers (16):** NPU runs single-dispatch `M = 2048` `@npu_proj_2048_6144` (`attn_q[6144..12288)`), concurrently with GPU `attn_q[0..6144)`, `attn_k`, `attn_v`, Wave32-per-head zero-LDS `q_prep_lo` (`62 VGPR`, 16B coalesced loads/stores, XOR-4 in-register RoPE), and KV8 `kv_prep`.
-3. **Phase 1c:**
-   - **GDN:** GPU unpacks `z` into F16 (`@gpu_unpack_c_bf16_f16_2048`), runs `gdn_norm_gate_f16in_f16_prefill`, persistent residual-add `ssm_out` (`kres_persist` ping-pong `%residual -> %res_mid`), `post_attention_norm`, and `pack_a_2048`.
-   - **Attention (short context `start_pos < 8224` or multi-span):** GPU unpacks `qg_hi`, runs `q_prep_hi`, full-GPU `fa2x32` FlashAttention, persistent residual-add `attn_output`, `post_attention_norm`, and `pack_a_2048`.
+3. **Phase 1c (Quarter/Quarter/Half `512 + 512 + 1024` overlap with NPU Phase 2):**
+   - **GDN (`tokens > 1024`, single span):** splits tokens into `q0 [0..512)`, `q1 [512..1024)`, and `hi [1024..2048)`. Each chunk runs direct-BF16 `qwen38_gdn_norm_gate_bf16z_f16_prefill`, in-place persistent residual-add `ssm_out` (`kres_persist_half`), and fused `gpu_rmsnorm_pack_a_f16_{qtr,half}` (`q0` triggers NPU `sw_q0` in `~1.04 ms`, while `q1` and `hi` overlap with NPU `sw_q0` and `sw_q1`). On `GDN0/GDN1` layers, `post_hi` also overlaps `W_down(8704)` packing with `ssm_out`.
+   - **Attention (short context `start_pos < 8224` or single span `tokens > 1024`):** runs the same `512 + 512 + 1024` overlap with direct-BF16 `qwen38_attention_query_prepare_hi_bf16_f16_spans`, `qwen38_attention_spans_f16_io_matrix_half`, in-place `attn_output` (`kres_persist_half`), and fused `gpu_rmsnorm_pack_a_f16_{qtr,half}`.
    - **Attention (long context, single-span `start_pos >= 8224`):** runs the overlapped **3-GPU / 1-NPU KV-head FlashAttention split** described below.
 
 ### Phase 2: Strict 50/50 SwiGLU FFN (`I_gpu = 8704`, `I_npu = 8704`)
 
-1. **NPU (`model/gen_npu_ffn.py`, 32 AIE2P cores, 4 M-groups x 8 N-slices, `TK = 256`):** runs `@npu_ffn_swiglu_1024_lo` -> (if `tokens > 1024`) `@npu_ffn_swiglu_1024_hi` -> single-dispatch `@npu_ffn_down_2048` over rows `[8704..17408)` using ping-pong weight banks.
-2. **GPU (concurrent):** runs 192-VGPR fused `af512_sw` SwiGLU + persistent `kres_persist` `ffn_down` residual GEMM (`%res_mid -> %residual`) over rows `[0..8704)` while concurrently pre-decoding layer `L + 1` NPU weights (`W_gu`, `W_down`, `W_p1`, and `W_qkv_hi` for GDN) into the opposite ping-pong bank.
+1. **NPU (`model/gen_npu_ffn.py`, 32 AIE2P cores, 4 M-groups x 8 N-slices, `TK = 256`):** runs `@npu_ffn_swiglu_512_q0` -> `@npu_ffn_swiglu_512_q1` -> `@npu_ffn_swiglu_1024_hi` -> single-dispatch `@npu_ffn_down_2048` over rows `[8704..17408)` using ping-pong weight banks (zero extra `W_gu` DRAM reads across the `512 + 512 + 1024` split).
+2. **GPU (concurrent):** runs 192-VGPR fused `af512_sw` SwiGLU over rows `[0..8704)` concurrently with next-layer BFP16 weight packs (`W_p1 + W_qkv_hi` for `ATTN/GDN0`, plus `W_down` for `GDN1`, or `W_gu + W_down + W_p1` for `GDN2 -> ATTN`), followed by clean in-place persistent `kres_persist` `ffn_down` (`%residual == %y`) with minimal DRAM contention against NPU `ffn_down`.
 
 ## 3-GPU / 1-NPU FlashAttention split (`model/gen_npu_attn.py`, `model/gen_gpu_attn_npu.py`)
 

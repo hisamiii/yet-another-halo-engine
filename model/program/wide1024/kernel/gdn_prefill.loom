@@ -874,6 +874,184 @@ kernel.def target(@qwen38_gdn_ng_wave32) export("qwen38_gdn_norm_gate_f16in_f16_
   kernel.return
 }
 
+// Fused NPU BF16-tiled z read + DNO16 raw_output RMSNorm + SiLU gate -> fragment-major F16.
+// %tile_base = 0 for full or lo half [0..1024), 64 for hi half [1024..2048).
+kernel.def target(@qwen38_gdn_ng_wave32) export("qwen38_gdn_norm_gate_bf16z_f16_prefill") @qwen38_gdn_norm_gate_bf16z_f16_prefill(%live_rows: index) {
+  %rows = index.assume %live_rows [range(%live_rows, 0, 2048)] : index
+  %unit = index.constant 1 : index
+  %c15 = index.constant 15 : index
+  %c16 = index.constant 16 : index
+  %value_head_count = index.constant 48 : index
+  %workgroup_size = index.constant 256 : index
+  %rows_p15 = index.add %rows, %c15 : index
+  %t_tiles = index.div %rows_p15, %c16 : index
+  kernel.launch.config workgroups(%value_head_count, %t_tiles, %unit) workgroup_size(%workgroup_size, %unit, %unit) : index
+} launch(%token_capacity: index, %tile_base: index, %control: buffer, %rms_epsilon: f32, %raw_output: buffer, %norm_weight: buffer, %z_bf16_tiled: buffer, %output: buffer) {
+  %cap = index.assume %token_capacity [range(%token_capacity, 1, 2048)] : index
+  %origin = index.constant 0 : offset
+  %counts = buffer.view %control[%origin] : buffer -> view<1xi32>
+  %count_word = view.load %counts[0] : view<1xi32> -> i32
+  %count_val = index.cast %count_word : i32 to index
+  %token_count = index.assume %count_val [ge(%count_val, 0), le(%count_val, %cap)] : index
+
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c12 = index.constant 12 : index
+  %c15 = index.constant 15 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c64 = index.constant 64 : index
+  %c128 = index.constant 128 : index
+  %c1024 = index.constant 1024 : index
+  %c128_f32 = scalar.constant 128.0 : f32
+  %c65536_f32 = scalar.constant 65536.0 : f32
+  %scaled_eps = scalar.mulf %rms_epsilon, %c65536_f32 : f32
+  %u16_stride = index.constant 2 : offset
+  %tile_lds_off = index.constant 8448 : offset
+  %lds_bytes = index.constant 12544 : offset
+
+  %head0 = kernel.workgroup.id<x> : index
+  %head = index.assume %head0 [range(%head0, 0, 47)] : index
+  %cap_p15 = index.add %cap, %c15 : index
+  %cap_t_tiles = index.div %cap_p15, %c16 : index
+  %tile_base_b = index.assume %tile_base [range(%tile_base, 0, 127)] : index
+  %t_tile_raw = kernel.workgroup.id<y> : index
+  %t_tile_cnt = kernel.workgroup.count<y> : index
+  %t_tile_m1 = index.sub %t_tile_cnt, %c1 : index
+  %t_tile_loc = index.sub %t_tile_m1, %t_tile_raw : index
+  %t_tile0 = index.add %tile_base_b, %t_tile_loc : index
+  %t_base = index.mul %t_tile0, %c16 : index
+  %tile_active = index.cmp ult, %t_base, %token_count : index
+
+  scf.if %tile_active {
+    %t_tile = index.assume %t_tile0 [ge(%t_tile0, %c0), lt(%t_tile0, %cap_t_tiles)] : index
+    %raw_na, %w_na, %z_na, %out_na = buffer.assume.noalias %raw_output, %norm_weight, %z_bf16_tiled, %output : buffer, buffer, buffer, buffer
+    %raw_view = buffer.view %raw_na[%origin] : buffer -> view<[%cap]x6144xf16>
+    %w_view = buffer.view %w_na[%origin] : buffer -> view<128xf32>
+    %out_tiled = buffer.view %out_na[%origin] : buffer -> view<[%cap_t_tiles]x384x16x16xf16>
+
+    %lds_buf = buffer.alloca<workgroup> align(16) %lds_bytes : buffer
+    %lds_loc = buffer.assume.memory_space<workgroup> %lds_buf : buffer
+    %z_lds = buffer.view %lds_loc[%origin] : buffer -> view<16x132xf32>
+    %tile_lds = buffer.view %lds_loc[%tile_lds_off] : buffer -> view<8x16x16xf16>
+
+    %thread0 = kernel.workitem.id<x> : index
+    %thread = index.assume %thread0 [range(%thread0, 0, 255)] : index
+    %wave0 = kernel.subgroup.id : index
+    %wave = index.assume %wave0 [range(%wave0, 0, 7)] : index
+    %lane0 = kernel.subgroup.lane.id : index
+    %lane = index.assume %lane0 [range(%lane0, 0, 31)] : index
+
+    // Coalesced b128 load of 2 NPU BF16 tiles (128 ch x 16 tok = 2048 BF16 = 256 thr x 8 BF16) into z_lds.
+    %panel = index.div %head, %c4 : index
+    %h4 = index.rem %head, %c4 : index
+    %ns_base = index.mul %h4, %c2 : index
+    %ns_loc = index.div %thread, %c128 : index
+    %t128 = index.rem %thread, %c128 : index
+    %ns = index.add %ns_base, %ns_loc : index
+    %mb = index.div %t_tile, %c32 : index
+    %tt_mb = index.rem %t_tile, %c32 : index
+    %g = index.div %tt_mb, %c8 : index
+    %m16 = index.rem %tt_mb, %c8 : index
+    %col_off = index.div %ns, %c4 : index
+    %r = index.rem %ns, %c4 : index
+    %col = index.madd %g, %c2, %col_off : index
+    %cr = index.madd %col, %c4, %r : index
+    %cr_mb = index.madd %cr, %c4, %mb : index
+    %b0p = index.madd %cr_mb, %c12, %panel : index
+    %b0pm = index.madd %b0p, %c8, %m16 : index
+    %b0_tile = index.mul %b0pm, %c1024 : index
+    %b0_u16 = index.madd %t128, %c8, %b0_tile : index
+    %b0_off = index.scale %b0_u16, %u16_stride : index, offset -> offset
+    %zv_in = buffer.view %z_na[%b0_off] : buffer -> view<8xi16>
+    %z_raw = vector.load %zv_in[0] : view<8xi16> -> vector<8xi16>
+    %sh16 = vector.splati 16 : vector<8xi32>
+    %z_u32 = vector.extui %z_raw : vector<8xi16> to vector<8xi32>
+    %z_bits = vector.shli %z_u32, %sh16 : vector<8xi32>
+    %z_f32 = vector.bitcast %z_bits : vector<8xi32> to vector<8xf32>
+    %np = index.div %t128, %c32 : index
+    %rem32 = index.rem %t128, %c32 : index
+    %hm = index.div %rem32, %c16 : index
+    %rem16 = index.rem %rem32, %c16 : index
+    %hn = index.div %rem16, %c8 : index
+    %r0 = index.rem %rem16, %c8 : index
+    %c_row = index.madd %hm, %c8, %r0 : index
+    %c_col0 = index.mul %ns_loc, %c64 : index
+    %c_col1 = index.madd %np, %c16, %c_col0 : index
+    %c_col = index.madd %hn, %c8, %c_col1 : index
+    vector.store %z_f32, %z_lds[%c_row, %c_col] : vector<8xf32>, view<16x132xf32>
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+
+    %col4 = index.mul %lane, %c4 : index
+    %head_base = index.mul %head, %c128 : index
+    %chan4 = index.add %head_base, %col4 : index
+    %k_sub = index.div %lane, %c4 : index
+    %k_in_blk = index.rem %lane, %c4 : index
+    %k_in4 = index.mul %k_in_blk, %c4 : index
+
+    %w4 = vector.load %w_view[%col4] : view<128xf32> -> vector<4xf32>
+    %z4h = vector.splatf 0.0 : vector<4xf16>
+
+    scf.for %ti = [%c0 to %c2 step %c1] unroll {
+      %t_in = index.madd %wave, %c2, %ti : index
+      %tok = index.add %t_base, %t_in : index
+      %tok_ok = index.cmp ult, %tok, %token_count : index
+      %out_h = scf.if %tok_ok -> (vector<4xf16>) {
+        %btok = index.assume %tok [lt(%tok, %cap)] : index
+        %v4h = vector.load %raw_view[%btok, %chan4] : view<[%cap]x6144xf16> -> vector<4xf16>
+        %v4 = vector.extf %v4h : vector<4xf16> to vector<4xf32>
+        %sq4 = vector.mulf<reassoc|nnan|ninf|nsz|contract> %v4, %v4 : vector<4xf32>
+        %s0 = vector.extract %sq4[0] : vector<4xf32> -> f32
+        %s1 = vector.extract %sq4[1] : vector<4xf32> -> f32
+        %s2 = vector.extract %sq4[2] : vector<4xf32> -> f32
+        %s3 = vector.extract %sq4[3] : vector<4xf32> -> f32
+        %s01 = scalar.addf<reassoc|nnan|ninf|nsz> %s0, %s1 : f32
+        %s23 = scalar.addf<reassoc|nnan|ninf|nsz> %s2, %s3 : f32
+        %sq_lane = scalar.addf<reassoc|nnan|ninf|nsz> %s01, %s23 : f32
+        %sum = kernel.subgroup.reduce<addf> %sq_lane : f32
+        %mean = scalar.divf<nnan|ninf|nsz|arcp> %sum, %c128_f32 : f32
+        %biased = scalar.addf %mean, %scaled_eps : f32
+        %inv_rms = scalar.rsqrtf<nnan|ninf|nsz|afn> %biased : f32
+        %inv_v = vector.splat %inv_rms : vector<4xf32>
+        %n0 = vector.mulf<nnan|ninf|nsz> %v4, %inv_v : vector<4xf32>
+        %n1 = vector.mulf<nnan|ninf|nsz> %n0, %w4 : vector<4xf32>
+        %zv = vector.load %z_lds[%t_in, %col4] : view<16x132xf32> -> vector<4xf32>
+        %z0 = vector.extract %zv[0] : vector<4xf32> -> f32
+        %z1 = vector.extract %zv[1] : vector<4xf32> -> f32
+        %z2 = vector.extract %zv[2] : vector<4xf32> -> f32
+        %z3 = vector.extract %zv[3] : vector<4xf32> -> f32
+        %g0 = scalar.siluf<afn> %z0 : f32
+        %g1 = scalar.siluf<afn> %z1 : f32
+        %g2 = scalar.siluf<afn> %z2 : f32
+        %g3 = scalar.siluf<afn> %z3 : f32
+        %gv = vector.from_elements %g0, %g1, %g2, %g3 : vector<4xf32>
+        %res = vector.mulf<nnan|ninf|nsz> %n1, %gv : vector<4xf32>
+        %rh = vector.fptrunc %res : vector<4xf32> to vector<4xf16>
+        scf.yield %rh : vector<4xf16>
+      } else {
+        scf.yield %z4h : vector<4xf16>
+      }
+      vector.store %out_h, %tile_lds[%k_sub, %t_in, %k_in4] : vector<4xf16>, view<8x16x16xf16>
+    }
+
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+
+    %o_ksub = index.div %thread, %c32 : index
+    %o_rem = index.rem %thread, %c32 : index
+    %o_tin = index.div %o_rem, %c2 : index
+    %o_half = index.rem %o_rem, %c2 : index
+    %o_kin = index.mul %o_half, %c8 : index
+    %o_ktile0 = index.madd %head, %c8, %o_ksub : index
+    %o_ktile = index.assume %o_ktile0 [range(%o_ktile0, 0, 383)] : index
+    %v8 = vector.load %tile_lds[%o_ksub, %o_tin, %o_kin] : view<8x16x16xf16> -> vector<8xf16>
+    vector.store %v8, %out_tiled[%t_tile, %o_ktile, %o_tin, %o_kin] : vector<8xf16>, view<[%cap_t_tiles]x384x16x16xf16>
+  }
+  kernel.return
+}
+
 func.decl @qwen38_span_active(%epoch: buffer, %span: index) -> (i1)
 func.decl @qwen38_span_binding(%epoch: buffer, %span: index) -> (offset, index, index)
 func.decl @qwen38_row_gdn_binding(%epoch: buffer, %control_origin: offset, %rows: buffer, %row: index, %layer_origin: offset) -> (offset, offset, i1)

@@ -2,6 +2,35 @@
 
 Matched end-to-end benchmarks, hardware clock-free cycle microbenchmarks, fail-closed accuracy gate results, and discarded experiments for `Qwen3.8-27B-UD-IQ4_XS` on AMD Strix Halo (`gfx1151` + 8-column `xdna2`).
 
+## Wave 9: Hybrid GPU+NPU Pipeline Overlap, Fused Carriers, and `1,296.9 tok/s` `pp2048` (2026-12-08)
+
+Targeted hybrid GPU+NPU pipeline, carrier, and scheduling optimizations on top of Wave 8 (`c797ab4c`), pushing cooled `powercfg.py work` GPU+NPU `pp2048` throughput from **`1,091.8 tok/s` (`1,875.8 ms`)** up to **`1,296.9 tok/s` (`1,579.2 ms`) best / `1,280.5 tok/s` (`1,599.4 ms`) median** (**`+205.1 tok/s` / `+18.8%` / `-296.6 ms` / `-22.5 J`**), while preserving strict **50/50 NPU FFN split (`8704 / 8704`)**, **0 persistent host RAM weight copies**, **3 minimal HRX patches**, exact W4A16/BFP16 precision, `DPM = auto`, and **10/10 fail-closed verification gates** passing with 0 new `dmesg` faults:
+
+- **Fused GPU carriers & direct BF16 Phase 1c consumers (`model/gen_gpu_bfp16_carrier.py`, `gdn_prefill.loom`, `attention_kv8_spans.loom`):**
+  - Fused `gpu_unpack_down_rmsnorm_pack_a_2048` and `gpu_rmsnorm_pack_a_f16_{2048,half,qtr}` reuse `LDS[8192..12800)` inside the existing 16,576 B LDS (0 extra LDS bytes), eliminating ~190 standalone `pack_a` launches and `2.66 GB` of `norm_f16` reads (`pre_a` down to `~0.8-1.0 ms`).
+  - Direct tiled-BF16 consumers `qwen38_gdn_norm_gate_bf16z_f16_prefill` and `qwen38_attention_query_prepare_hi_bf16_f16_spans` eliminate standalone `gpu_unpack_c_bf16_*` dispatches and `1.6 GB` of intermediate buffers across all 64 layers.
+  - Zero-copy `s_io` workspace (`255.2 MiB` + `41.0 MiB` `gdn_tmp`) removes per-layer dynamic `buffer.alloca` on both GDN and F16 Attention paths, with in-place `%residual == %y` (`kres_persist` direct add) eliminating the extra `41.9 MB` `res_mid` ping-pong buffer.
+- **GDN `qkv_hi(2048)` / `qkv_lo(8192)` rebalance + in-place backward conv1d (`model/gen_npu_ffn.py`, `model/program/npu_ffn_stages.loom`):**
+  - Rebalanced GDN `in_proj_qkv` split from `6656 GPU / 3584 NPU` to `8192 GPU / 2048 NPU` (`@npu_proj_2048_2048`, `1.56 ms`), paired with in-place `qwen38_gdn_conv_inplace_f16_spans` and 3-WG/WGP `qwen38_gdn_chunk_f16_spans`.
+- **Quarter/Quarter/Half (`512 + 512 + 1024`) Phase 1c overlap (`model/gen_npu_ffn.py`, `model/kernel/ggml/linear/ud_f16_wmma.loom`, `model/program/epoch_dispatch.loom`):**
+  - Splits Phase 1c into `post_q0(0..512)` -> NPU `@npu_ffn_swiglu_512_q0` || `post_q1(512..1024)` -> NPU `@npu_ffn_swiglu_512_q1` || `post_hi(1024..2048)` -> NPU `@npu_ffn_swiglu_1024_hi` -> `@npu_ffn_down_2048` with zero extra `W_gu` weight traffic (NPU `a_replay` outer-loops over `mb`). Cuts GDN Phase 1c -> Phase 2 launch latency in half (`1.97 ms -> ~1.04 ms`).
+- **DRAM-aware on-the-fly BFP16 weight-pack schedule (`model/program/npu_ffn_stages.loom`, `prepare.loom`, `epoch_dispatch.loom`):**
+  - Offloads next-layer `W_gu(8704)` packing out of Attention and GDN Phase 2 `mid` into each GDN layer's `gdn_p1b` (concurrent with `gdn_chunk_f16_spans`) and `W_down(8704)` for `GDN0/GDN1` into `post_hi` (concurrent with `ssm_out`), removing `~2.15 ms` of GPU work from GPU-bound Attention Phase 2 and lowering DRAM contention during NPU `ffn_down` (`6.20 ms -> 5.55-5.79 ms`).
+
+### Cooled-per-run `pp2048` progression (`powercfg.py work`, `DPM=auto`, `T_gfx <= 40.0 C` before every run)
+
+| stage (`ptok = 2048`, cooled to `40 C` before every run) | median `tok/s` | best `tok/s` | best `ms` | `Gcyc` | APU W | energy (`J`) | `DR` / `DW` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Wave 8 baseline (`c797ab4c`, GPU+NPU 50/50) | `1,089.9` | `1,091.8` | `1,875.8` | `2.951` | `72.2 W` | `135.4 J` | `60.11` / `26.08 GB` |
+| Stage A (in-place conv/residual + BF16 direct consumers + zero-alloc `s_io`) | `1,163.9` | `1,168.7` | `1,752.4` | `2.742` | `71.7 W` | `125.6 J` | `53.93` / `22.05 GB` |
+| Stage C2 (half-chunk Phase 1c + `qkv_hi(2048)`) | `1,206.5` | `1,219.6` | `1,679.2` | `2.620` | `72.4 W` | `121.6 J` | `52.39` / `21.08 GB` |
+| Stage C5 (fused `unpack_down_rmsnorm_pack_a` + `rmsnorm_pack_a`) | `1,242.3` | `1,249.2` | `1,639.5` | `2.517` | `70.7 W` | `115.9 J` | `50.36` / `20.95 GB` |
+| Stage C6 (restored `qkv_hi(2048)` + `pack_w` with `ffn_swiglu`) | `1,250.1` | `1,274.2` | `1,607.3` | `2.446` | `70.4 W` | `113.1 J` | `50.89` / `20.73 GB` |
+| **Wave 9 final (Stage C8: 512+512+1024 overlap + GDN `p1b`/`post_hi` weight-pack)** | **`1,280.5`** | **`1,296.9`** | **`1,579.2`** | **`2.425`** | `71.5 W` | **`111.4 J`** | **`50.62` / `20.45 GB`** |
+
+- **Matched GPU-only reference in the final suite (back-to-back `bench_final_work.py`):** `loom-serve` GPU-only `pp2048` hit **`804.2 tok/s` (`2,546.5 ms`, `4.391 Gcyc`)** vs frozen `yah_server` GPU-only KV8 **`791.4 tok/s` (`2,587.9 ms`, `4.535 Gcyc`)** (`tg128 = 15.58 tok/s`); in the same back-to-back STAPM-saturated window (`1,500-1,507 MHz` SCLK), GPU+NPU sustained `1,263.9 tok/s` best / `1,254.6 tok/s` median (`2.442-2.449 Gcyc`, `116.9-117.5 J`), while fresh-STAPM cooled runs (`1,516-1,542 MHz`) hit **`1,296.9 tok/s` best / `1,280.5 tok/s` median (`2.425-2.435 Gcyc`, `111.4-112.9 J`)**.
+- **Discarded experiments during Wave 9:** Stage B (`ssm_out`/`attn_output` 50/50 split), Stage C3 (`9728/7680` asymmetric FFN split), Stage C7 Win B (packing `W_gu + W_dn + W_qkv` in Attention Phase 1b delayed `post_q0` by `+2.2 ms`), Stage C7a (packing weights during `ffn_down` instead of `ffn_swiglu` regressed `+30 ms` / `+0.050 Gcyc`), Stage C9a (packing `W_gu` in `GDN0/GDN1` `mid` regressed `d_dn` DRAM contention by `+0.5 ms/layer`), and NPU 16 KB `c_buf` neighbor handoff / MemTile async egress (`ERR_XDNA_051`/`ERR_LOWERING_070`).
+
 ## Wave 8: IQ3 F16 LUT SwiGLU, SGPR weight branching, `numbering.c` `work_limit`, and `kp_4x` `GenB2` (2026-12-08)
 
 Targeted exact-precision GPU prefill GEMM optimizations on top of Wave 7 (`7273af18`), keeping total HRX patches at **3 minimal patches** (1-line `numbering.c` `work_limit` increase folded cleanly into `0002-loom-amdgpu-wmma-bank-allocation.patch`), strict **50/50 NPU FFN split (`8704 / 8704`)**, zero persistent host weight copies, `0` scratch spills, `<= 192` VGPRs across all 53 prefill GEMM kernels, and `avg_BankC = 0.000` on all 17 `swiglu_pair` kernels:

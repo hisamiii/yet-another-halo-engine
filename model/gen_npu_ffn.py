@@ -858,23 +858,36 @@ def main() -> None:
     ap.add_argument("--H", type=int, default=5120)
     ap.add_argument("--I-npu", type=int, default=8704)
     ap.add_argument("--P1-N", type=int, default=6144)
-    ap.add_argument("--QKV-N", type=int, default=3584)
+    ap.add_argument("--QKV-N", type=int, default=2048)
     ap.add_argument("--down-c-offset", type=int, default=11796480)
     ap.add_argument("--qkv-c-offset", type=int, default=36962304)
     args = ap.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    sw_lo = emit_npu_gemm_module(
-        symbol="npu_ffn_swiglu_1024_lo",
+    sw_q0 = emit_npu_gemm_module(
+        symbol="npu_ffn_swiglu_512_q0",
         mode="swiglu",
-        M=1024,
+        M=512,
         K=args.H,
         N=args.I_npu,
         tk=256,
-        m_batches=2,
+        m_batches=1,
         a_m_batches=4,
         a_batch_offset=0,
         h_m_batches=4,
         h_batch_offset=0,
+    )
+    sw_q1 = emit_npu_gemm_module(
+        symbol="npu_ffn_swiglu_512_q1",
+        mode="swiglu",
+        M=512,
+        K=args.H,
+        N=args.I_npu,
+        tk=256,
+        m_batches=1,
+        a_m_batches=4,
+        a_batch_offset=1,
+        h_m_batches=4,
+        h_batch_offset=1,
     )
     sw_hi = emit_npu_gemm_module(
         symbol="npu_ffn_swiglu_1024_hi",
@@ -898,6 +911,7 @@ def main() -> None:
         tk=256,
         c_byte_offset=args.down_c_offset,
         m_batches=4,
+        peer_pingpong=True,
     )
     p1 = emit_npu_gemm_module(
         symbol=f"npu_proj_2048_{args.P1_N}",
@@ -908,6 +922,7 @@ def main() -> None:
         tk=256,
         c_byte_offset=args.down_c_offset,
         m_batches=4,
+        peer_pingpong=True,
     )
     qkv = emit_npu_gemm_module(
         symbol=f"npu_proj_2048_{args.QKV_N}",
@@ -920,12 +935,14 @@ def main() -> None:
         m_batches=4,
         peer_pingpong=True,
     )
-    (args.out_dir / "npu_ffn_swiglu_1024_lo.loom").write_text(sw_lo)
+    (args.out_dir / "npu_ffn_swiglu_512_q0.loom").write_text(sw_q0)
+    (args.out_dir / "npu_ffn_swiglu_512_q1.loom").write_text(sw_q1)
     (args.out_dir / "npu_ffn_swiglu_1024_hi.loom").write_text(sw_hi)
     (args.out_dir / "npu_ffn_down_2048.loom").write_text(dn)
     (args.out_dir / f"npu_proj_2048_{args.P1_N}.loom").write_text(p1)
     (args.out_dir / f"npu_proj_2048_{args.QKV_N}.loom").write_text(qkv)
-    print(f"Generated {args.out_dir}/npu_ffn_swiglu_1024_lo.loom ({len(sw_lo)} B)")
+    print(f"Generated {args.out_dir}/npu_ffn_swiglu_512_q0.loom ({len(sw_q0)} B)")
+    print(f"Generated {args.out_dir}/npu_ffn_swiglu_512_q1.loom ({len(sw_q1)} B)")
     print(f"Generated {args.out_dir}/npu_ffn_swiglu_1024_hi.loom ({len(sw_hi)} B)")
     print(f"Generated {args.out_dir}/npu_ffn_down_2048.loom ({len(dn)} B)")
     print(f"Generated {args.out_dir}/npu_proj_2048_{args.P1_N}.loom ({len(p1)} B)")

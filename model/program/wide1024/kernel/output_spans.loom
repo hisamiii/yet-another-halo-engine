@@ -174,7 +174,7 @@ kernel.def export("qwen38_gather_selected_atiled_f16_to_f32_6144") @qwen38_gathe
     %selection = buffer.view %metadata[%selection_origin] : buffer -> view<[%packet_capacity]xi32>
     %row_word = view.load %selection[%ordinal] : view<[%packet_capacity]xi32> -> i32
     %row_val = index.cast %row_word : i32 to index
-    %row = index.assume %row_val [lt(%row_val, %live)] : index
+    %row = index.assume %row_val [ge(%row_val, 0), lt(%row_val, %live)] : index
     %src_na, %dst_na = buffer.assume.noalias %src, %dst : buffer, buffer
     %c4 = index.constant 4 : index
     %c15 = index.constant 15 : index
@@ -184,7 +184,7 @@ kernel.def export("qwen38_gather_selected_atiled_f16_to_f32_6144") @qwen38_gathe
     %live_p15 = index.add %live, %c15 : index
     %t_tiles = index.div %live_p15, %c16 : index
     %t_tile0 = index.div %row, %c16 : index
-    %t_tile = index.assume %t_tile0 [lt(%t_tile0, %t_tiles)] : index
+    %t_tile = index.assume %t_tile0 [ge(%t_tile0, 0), lt(%t_tile0, %t_tiles)] : index
     %t_in = index.rem %row, %c16 : index
     %sv = buffer.view %src_na[%zero_origin] : buffer -> view<[%t_tiles]x384x16x16xf16>
     %dst_row_bytes = index.constant 24576 : offset
