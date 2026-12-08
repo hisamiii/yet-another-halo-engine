@@ -18,6 +18,9 @@ func.decl @ggml_iq3_s_store_group32_f16s(%weight: buffer, %row_byte_base: offset
 func.decl @ggml_iq3_s_load_raw(%weight: buffer, %row_byte_base: offset, %block: index, %group_arg: index) -> (f16, i8, i8, vector<2xi32>, i32)
 func.decl @ggml_iq3_s_decode_raw_sgt1(%d_f16: f16, %qh_i8: i8, %sc_i8: i8, %qsw: vector<2xi32>, %sgw: i32, %group_arg: index, %grid_b: view<2048xi8>, %sgt1_b: view<1024xi8>, %wv: view<128x136xf16>, %w_row: index, %w_col0: index)
 func.decl @ggml_iq3_s_store_group32_f16s_sgt1(%weight: buffer, %row_byte_base: offset, %block: index, %group_arg: index, %grid_b: view<2048xi8>, %sgt1_b: view<1024xi8>, %wv: view<128x136xf16>, %w_row: index, %w_col0: index)
+func.decl @ggml_iq3_s_stage_grid_f16_lds(%thread: index, %grid_f16: view<512x4xf16>)
+func.decl @ggml_iq3_s_stage_sgt_f16_lds(%thread: index, %sgt_lds: view<256x4xi32>)
+func.decl @ggml_iq3_s_store_group32_f16lut(%weight: buffer, %row_byte_base: offset, %block: index, %group_arg: index, %grid_b: view<4096xi8>, %sgt_b: view<4096xi8>, %wv: view<128x136xf16>, %w_row: index, %w_col0: index)
 func.decl @ggml_iq3_xxs_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
 func.decl @ggml_iq3_xxs_load_group32(%weight: buffer, %row_byte_base: offset, %block: index, %group: index) -> (vector<16xi8>, vector<16xi8>, f32)
 func.decl @ggml_iq3_xxs_stage_grid_lds(%thread: index, %grid_lds: view<256xi32>)
@@ -26,6 +29,9 @@ func.decl @ggml_iq3_xxs_store_group32_f16s(%weight: buffer, %row_byte_base: offs
 func.decl @ggml_iq3_xxs_load_raw(%weight: buffer, %row_byte_base: offset, %block: index, %group_arg: index) -> (f16, i32, vector<2xi32>)
 func.decl @ggml_iq3_xxs_decode_raw_sgt1(%d_f16: f16, %a: i32, %qsw: vector<2xi32>, %grid_b: view<1024xi8>, %sgt1_b: view<512xi8>, %wv: view<128x136xf16>, %w_row: index, %w_col0: index)
 func.decl @ggml_iq3_xxs_store_group32_f16s_sgt1(%weight: buffer, %row_byte_base: offset, %block: index, %group_arg: index, %grid_b: view<1024xi8>, %sgt1_b: view<512xi8>, %wv: view<128x136xf16>, %w_row: index, %w_col0: index)
+func.decl @ggml_iq3_xxs_stage_grid_f16_lds(%thread: index, %grid_f16: view<256x4xf16>)
+func.decl @ggml_iq3_xxs_stage_sgt_f16_lds(%thread: index, %sgt_lds: view<128x4xi32>)
+func.decl @ggml_iq3_xxs_store_group32_f16lut(%weight: buffer, %row_byte_base: offset, %block: index, %group_arg: index, %grid_b: view<2048xi8>, %sgt_b: view<2048xi8>, %wv: view<128x136xf16>, %w_row: index, %w_col0: index)
 func.decl @ggml_iq2_s_load_chunk16(%weight: buffer, %row_byte_base: offset, %block: index, %chunk: index) -> (vector<16xi8>, f32)
 func.decl @ggml_iq2_s_load_group32(%weight: buffer, %row_byte_base: offset, %block: index, %group: index) -> (vector<16xi8>, vector<16xi8>, f32, f32)
 func.decl @ggml_iq2_s_store_group32_f16s(%weight: buffer, %row_byte_base: offset, %block: index, %group: index, %wv: view<128x136xf16>, %w_row: index, %w_col0: index)
@@ -2622,10 +2628,10 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
   %k = index.assume %k_arg [range(%k_arg, 256, 32768), multiple_of(%k_arg, 256)] : index
   %n = index.assume %n_arg [range(%n_arg, 1, 32768)] : index
   %origin = index.constant 0 : offset
-  %w_lds_bytes = index.constant 40960 : offset
+  %w_lds_bytes = index.constant 47232 : offset
   %g3s_off = index.constant 34816 : offset
-  %g3x_off = index.constant 36864 : offset
-  %cb4_off = index.constant 37888 : offset
+  %g3x_off = index.constant 43008 : offset
+  %cb4_off = index.constant 47104 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
@@ -2713,7 +2719,7 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
     %w_grp = index.rem %thread, %c4 : index
     %w_row, %local_ch, %is_up = scf.if %same_fmt -> (index, index, i1) {
       %wr_n = index.div %thread, %c4 : index
-      %up_n = index.cmp uge, %wr_n, %c64 : index
+      %up_n = index.cmp uge, %wave_k, %c8 : index
       %lc_n = index.andi %wr_n, %c63 : index
       scf.yield %wr_n, %lc_n, %up_n : index, index, i1
     } else {
@@ -2749,11 +2755,6 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
     %g3x = buffer.view %w_loc[%g3x_off] : buffer -> view<256xi32>
     %cb4 = buffer.view %w_loc[%cb4_off] : buffer -> view<4x16xi8>
 
-    template.apply<@ggml.ud.stage_grid_lds>(%fmt_gate, %thread, %g3s, %g3x, %cb4) : (index, index, view<512xi32>, view<256xi32>, view<4x16xi8>)
-    scf.if %same_fmt {
-    } else {
-      template.apply<@ggml.ud.stage_grid_lds>(%fmt_up, %thread, %g3s, %g3x, %cb4) : (index, index, view<512xi32>, view<256xi32>, view<4x16xi8>)
-    }
     %c3_f = index.constant 3 : index
     %g_iq4 = index.cmp eq, %fmt_gate, %c0 : index
     %g_iq3s = index.cmp eq, %fmt_gate, %c2 : index
@@ -2761,35 +2762,37 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
     %u_iq4 = index.cmp eq, %fmt_up, %c0 : index
     %u_iq3s = index.cmp eq, %fmt_up, %c2 : index
     %u_iq3x = index.cmp eq, %fmt_up, %c3_f : index
+    %any_iq4 = scalar.ori %g_iq4, %u_iq4 : i1
+    %any_3s = scalar.ori %g_iq3s, %u_iq3s : i1
+    %any_3x = scalar.ori %g_iq3x, %u_iq3x : i1
     %g_n0 = scalar.ori %g_iq3s, %g_iq3x : i1
     %g_need = scalar.ori %g_iq4, %g_n0 : i1
     %u_n0 = scalar.ori %u_iq3s, %u_iq3x : i1
     %u_need = scalar.ori %u_iq4, %u_n0 : i1
-    %sgt_s_off = index.constant 37952 : offset
-    %sgt_x_off = index.constant 38976 : offset
-    %g3s_b = buffer.view %w_loc[%g3s_off] : buffer -> view<2048xi8>
-    %g3x_b = buffer.view %w_loc[%g3x_off] : buffer -> view<1024xi8>
-    %sgt_s = buffer.view %w_loc[%sgt_s_off] : buffer -> view<256xi32>
-    %sgt_s_b = buffer.view %w_loc[%sgt_s_off] : buffer -> view<1024xi8>
-    %sgt_x = buffer.view %w_loc[%sgt_x_off] : buffer -> view<128xi32>
-    %sgt_x_b = buffer.view %w_loc[%sgt_x_off] : buffer -> view<512xi8>
-    %any_3s = scalar.ori %g_iq3s, %u_iq3s : i1
-    %any_3x = scalar.ori %g_iq3x, %u_iq3x : i1
+    %sgt_s_off = index.constant 38912 : offset
+    %sgt_x_off = index.constant 45056 : offset
+    %g3s_f16 = buffer.view %w_loc[%g3s_off] : buffer -> view<512x4xf16>
+    %g3s_b = buffer.view %w_loc[%g3s_off] : buffer -> view<4096xi8>
+    %g3x_f16 = buffer.view %w_loc[%g3x_off] : buffer -> view<256x4xf16>
+    %g3x_b = buffer.view %w_loc[%g3x_off] : buffer -> view<2048xi8>
+    %sgt_s = buffer.view %w_loc[%sgt_s_off] : buffer -> view<256x4xi32>
+    %sgt_s_b = buffer.view %w_loc[%sgt_s_off] : buffer -> view<4096xi8>
+    %sgt_x = buffer.view %w_loc[%sgt_x_off] : buffer -> view<128x4xi32>
+    %sgt_x_b = buffer.view %w_loc[%sgt_x_off] : buffer -> view<2048xi8>
+    scf.if %any_iq4 {
+      template.apply<@ggml.ud.stage_grid_lds>(%c0, %thread, %g3s, %g3x, %cb4) : (index, index, view<512xi32>, view<256xi32>, view<4x16xi8>)
+    }
     scf.if %any_3s {
-      func.call @ggml_iq3_s_stage_sgt1_lds(%thread, %sgt_s) : (index, view<256xi32>)
+      func.call @ggml_iq3_s_stage_grid_f16_lds(%thread, %g3s_f16) : (index, view<512x4xf16>)
+      func.call @ggml_iq3_s_stage_sgt_f16_lds(%thread, %sgt_s) : (index, view<256x4xi32>)
     }
     scf.if %any_3x {
-      func.call @ggml_iq3_xxs_stage_sgt1_lds(%thread, %sgt_x) : (index, view<128xi32>)
+      func.call @ggml_iq3_xxs_stage_grid_f16_lds(%thread, %g3x_f16) : (index, view<256x4xf16>)
+      func.call @ggml_iq3_xxs_stage_sgt_f16_lds(%thread, %sgt_x) : (index, view<128x4xi32>)
     }
     %needs_grid = scalar.ori %g_need, %u_need : i1
     scf.if %needs_grid {
       kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
-    }
-
-    %w_sel_buf = scf.if %is_up -> (buffer) {
-      scf.yield %wu : buffer
-    } else {
-      scf.yield %wg : buffer
     }
 
     %c7 = index.constant 7 : index
@@ -2823,42 +2826,29 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
       %c_lds_cb_t = scalar.constant true : i1
       %blk_idx0 = index.madd %w_chan, %blocks, %block : index
       %blk_idx = index.assume %blk_idx0 [lt(%blk_idx0, %total_blocks)] : index
-      scf.if %same_fmt {
-        %w_blk_origin_g = index.scale %blk_idx, %bb_gate : index, offset -> offset
-        scf.if %g_iq3s {
-          func.call @ggml_iq3_s_store_group32_f16s_sgt1(%w_sel_buf, %w_blk_origin_g, %c0, %grp, %g3s_b, %sgt_s_b, %wv, %w_row, %w_col0_c) : (buffer, offset, index, index, view<2048xi8>, view<1024xi8>, view<128x136xf16>, index, index)
+      scf.if %is_up {
+        %wu_blk_origin = index.scale %blk_idx, %bb_up : index, offset -> offset
+        scf.if %u_iq3s {
+          func.call @ggml_iq3_s_store_group32_f16lut(%wu, %wu_blk_origin, %c0, %grp, %g3s_b, %sgt_s_b, %wv, %w_row, %w_col0_c) : (buffer, offset, index, index, view<4096xi8>, view<4096xi8>, view<128x136xf16>, index, index)
         } else {
-          scf.if %g_iq3x {
-            func.call @ggml_iq3_xxs_store_group32_f16s_sgt1(%w_sel_buf, %w_blk_origin_g, %c0, %grp, %g3x_b, %sgt_x_b, %wv, %w_row, %w_col0_c) : (buffer, offset, index, index, view<1024xi8>, view<512xi8>, view<128x136xf16>, index, index)
+          scf.if %u_iq3x {
+            func.call @ggml_iq3_xxs_store_group32_f16lut(%wu, %wu_blk_origin, %c0, %grp, %g3x_b, %sgt_x_b, %wv, %w_row, %w_col0_c) : (buffer, offset, index, index, view<2048xi8>, view<2048xi8>, view<128x136xf16>, index, index)
           } else {
-            template.apply<@ggml.ud.store_group32_f16_lds>(%fmt_gate, %c_lds_cb_t, %w_sel_buf, %w_blk_origin_g, %c0, %grp, %g3s, %g3x, %cb4, %wv, %w_row, %w_col0_c, %w_col1_c) : (index, i1, buffer, offset, index, index, view<512xi32>, view<256xi32>, view<4x16xi8>, view<128x136xf16>, index, index, index)
+            template.apply<@ggml.ud.store_group32_f16_lds>(%fmt_up, %c_lds_cb_t, %wu, %wu_blk_origin, %c0, %grp, %g3s, %g3x, %cb4, %wv, %w_row, %w_col0_c, %w_col1_c) : (index, i1, buffer, offset, index, index, view<512xi32>, view<256xi32>, view<4x16xi8>, view<128x136xf16>, index, index, index)
           }
         }
       } else {
-            scf.if %is_up {
-              %wu_blk_origin = index.scale %blk_idx, %bb_up : index, offset -> offset
-              scf.if %u_iq3s {
-                func.call @ggml_iq3_s_store_group32_f16s_sgt1(%wu, %wu_blk_origin, %c0, %grp, %g3s_b, %sgt_s_b, %wv, %w_row, %w_col0_c) : (buffer, offset, index, index, view<2048xi8>, view<1024xi8>, view<128x136xf16>, index, index)
-              } else {
-                scf.if %u_iq3x {
-                  func.call @ggml_iq3_xxs_store_group32_f16s_sgt1(%wu, %wu_blk_origin, %c0, %grp, %g3x_b, %sgt_x_b, %wv, %w_row, %w_col0_c) : (buffer, offset, index, index, view<1024xi8>, view<512xi8>, view<128x136xf16>, index, index)
-                } else {
-                  template.apply<@ggml.ud.store_group32_f16_lds>(%fmt_up, %c_lds_cb_t, %wu, %wu_blk_origin, %c0, %grp, %g3s, %g3x, %cb4, %wv, %w_row, %w_col0_c, %w_col1_c) : (index, i1, buffer, offset, index, index, view<512xi32>, view<256xi32>, view<4x16xi8>, view<128x136xf16>, index, index, index)
-                }
-              }
-            } else {
-              %wg_blk_origin = index.scale %blk_idx, %bb_gate : index, offset -> offset
-              scf.if %g_iq3s {
-                func.call @ggml_iq3_s_store_group32_f16s_sgt1(%wg, %wg_blk_origin, %c0, %grp, %g3s_b, %sgt_s_b, %wv, %w_row, %w_col0_c) : (buffer, offset, index, index, view<2048xi8>, view<1024xi8>, view<128x136xf16>, index, index)
-              } else {
-                scf.if %g_iq3x {
-                  func.call @ggml_iq3_xxs_store_group32_f16s_sgt1(%wg, %wg_blk_origin, %c0, %grp, %g3x_b, %sgt_x_b, %wv, %w_row, %w_col0_c) : (buffer, offset, index, index, view<1024xi8>, view<512xi8>, view<128x136xf16>, index, index)
-                } else {
-                  template.apply<@ggml.ud.store_group32_f16_lds>(%fmt_gate, %c_lds_cb_t, %wg, %wg_blk_origin, %c0, %grp, %g3s, %g3x, %cb4, %wv, %w_row, %w_col0_c, %w_col1_c) : (index, i1, buffer, offset, index, index, view<512xi32>, view<256xi32>, view<4x16xi8>, view<128x136xf16>, index, index, index)
-                }
-              }
-            }
+        %wg_blk_origin = index.scale %blk_idx, %bb_gate : index, offset -> offset
+        scf.if %g_iq3s {
+          func.call @ggml_iq3_s_store_group32_f16lut(%wg, %wg_blk_origin, %c0, %grp, %g3s_b, %sgt_s_b, %wv, %w_row, %w_col0_c) : (buffer, offset, index, index, view<4096xi8>, view<4096xi8>, view<128x136xf16>, index, index)
+        } else {
+          scf.if %g_iq3x {
+            func.call @ggml_iq3_xxs_store_group32_f16lut(%wg, %wg_blk_origin, %c0, %grp, %g3x_b, %sgt_x_b, %wv, %w_row, %w_col0_c) : (buffer, offset, index, index, view<2048xi8>, view<2048xi8>, view<128x136xf16>, index, index)
+          } else {
+            template.apply<@ggml.ud.store_group32_f16_lds>(%fmt_gate, %c_lds_cb_t, %wg, %wg_blk_origin, %c0, %grp, %g3s, %g3x, %cb4, %wv, %w_row, %w_col0_c, %w_col1_c) : (index, i1, buffer, offset, index, index, view<512xi32>, view<256xi32>, view<4x16xi8>, view<128x136xf16>, index, index, index)
           }
+        }
+      }
           %nxt = scf.if %use_bpre1_sw -> (vector<16x8xf32>) {
             %x0_hb = index.madd %kt_base, %c16, %x0_base_row : index
             %x1_hb = index.madd %kt_base, %c16, %x1_base_row : index
@@ -3081,10 +3071,10 @@ template.def<@ggml.ud.f16_wmma_swiglu_pair.body> device requires [#target.subgro
 // N=5120 -> 2 WGs/WGP across 20 WGPs), hides the previous tile's residual add
 // inside halves 0..31 of the next tile with same-lane ownership (zero device
 // fences), and stays <= 192 VGPRs (0 spills) across all formats:
-//   - IQ4_XS (fmt 0)  : wlate + bpre2 (non-slice) / bpre1+wrap_dec (slice)
-//   - IQ3_XXS (fmt 3) : wlate + sgt1+gaddr + bpre2 (non-slice) / bpre1+wrap_dec (slice)
-//   - IQ3_S (fmt 2)   : wlate + sgt1+gaddr + bpre1 (non-slice & wrap_dec slice)
-//   - Other formats   : branchless bpre1 generic K-half + same-lane slice
+//   - IQ4_XS (fmt 0)  : branchless bpre2 generic K-half (191 VGPR, zero carried weight regs)
+//   - IQ3_XXS (fmt 3) : wlate + sgt1+gaddr + bpre2
+//   - IQ3_S (fmt 2)   : wlate + sgt1+gaddr + bpre2
+//   - Other formats   : branchless bpre2/bpre1/bpre0 generic K-half
 // LDS layout (40,960 B total, format-specialized LUTs above 36,864 B):
 //   [0 .. 34,816)      : wv (128x136xf16), overlapped with epi4 (16x4x132xf32 = 33,792 B)
 //   [36,864 .. 39,936) : IQ3_S: g3s (2 KiB) + sgt_s (1 KiB); IQ3_XXS: g3x (1 KiB) + sgt_x (512 B)
@@ -3199,7 +3189,8 @@ template.def<@ggml.ud.f16_af512.body_kres_persist> device requires [#target.subg
     %kp_q5k = index.cmp eq, %fmt, %c9_kp : index
     %kp_h0 = scalar.ori %kp_f4, %kp_f7 : i1
     %kp_heavy = scalar.ori %kp_h0, %kp_f10 : i1
-    %kp_b2_ok = scalar.ori %kp_q4k, %kp_q5k : i1
+    %kp_b2_0 = scalar.ori %kp_q4k, %kp_q5k : i1
+    %kp_b2_ok = scalar.ori %kp_b2_0, %is_iq4xs : i1
     %kp_bpre_m0 = scf.select %kp_heavy, %c0, %c1 : index
     %kp_bpre_mode = scf.select %kp_b2_ok, %c2, %kp_bpre_m0 : index
     template.apply<@ggml.ud.stage_grid_lds>(%fmt, %thread, %g3s, %g3x, %cb4) : (index, index, view<512xi32>, view<256xi32>, view<4x16xi8>)
@@ -3234,45 +3225,33 @@ template.def<@ggml.ud.f16_af512.body_kres_persist> device requires [#target.subg
       %x0_base_row = index.madd %wt0, %x_kt_stride, %sub_init : index
       %x1_base_row = index.madd %wt1, %x_kt_stride, %sub_init : index
       %empty = vector.splatf 0.0 : vector<16x8xf32>
-      %result = scf.if %is_iq4xs -> (vector<16x8xf32>) {
-        %h0, %q0 = func.call @ud_iq4xs_load_raw_pk(%w, %w_row_origin, %c0, %w_grp) : (buffer, offset, index, index) -> (vector<2xi32>, vector<4xi32>)
-        %r_iq4, %_hf, %_qf = scf.for %half = [%c0 to %halves step %c1](%acc = %empty : vector<16x8xf32>, %hc = %h0 : vector<2xi32>, %qc = %q0 : vector<4xi32>) -> (vector<16x8xf32>, vector<2xi32>, vector<4xi32>) {
+      %result = scf.if %is_iq3s -> (vector<16x8xf32>) {
+        %d0, %qh0, %sc0, %qsw0, %sgw0 = func.call @ggml_iq3_s_load_raw(%w, %w_row_origin, %c0, %w_grp) : (buffer, offset, index, index) -> (f16, i8, i8, vector<2xi32>, i32)
+        %r3s, %_d, %_qh, %_sc, %_qsw, %_sgw = scf.for %half = [%c0 to %halves step %c1](%acc = %empty : vector<16x8xf32>, %dc = %d0 : f16, %qhc = %qh0 : i8, %scc = %sc0 : i8, %qswc = %qsw0 : vector<2xi32>, %sgwc = %sgw0 : i32) -> (vector<16x8xf32>, f16, i8, i8, vector<2xi32>, i32) {
           %half_p1 = index.add %half, %c1 : index
           %half_n = index.min %half_p1, %halves_m1 : index
-          %nxt, %hn, %qn = func.call @ud_khalf_iq4_b2(%half, %half_n, %acc, %hc, %qc, %w, %w_row_origin, %w_row, %w_grp, %w_col0_c, %w_col1_c, %cb4, %wv, %wv_r, %x, %x0_base_row, %x1_base_row, %x_total_rows) : (index, index, vector<16x8xf32>, vector<2xi32>, vector<4xi32>, buffer, offset, index, index, index, index, view<4x16xi8>, view<128x136xf16>, view<113x136xf16>, buffer, index, index, index) -> (vector<16x8xf32>, vector<2xi32>, vector<4xi32>)
-          scf.yield %nxt, %hn, %qn : vector<16x8xf32>, vector<2xi32>, vector<4xi32>
+          %nxt, %dn, %qhn, %scn, %qswn, %sgwn = func.call @ud_khalf_iq3s_b2(%half, %half_n, %acc, %dc, %qhc, %scc, %qswc, %sgwc, %w, %w_row_origin, %w_row, %w_grp, %w_col0_c, %w_col1_c, %g3s_b, %sgt_s_b, %wv, %wv_r, %x, %x0_base_row, %x1_base_row, %x_total_rows) : (index, index, vector<16x8xf32>, f16, i8, i8, vector<2xi32>, i32, buffer, offset, index, index, index, index, view<2048xi8>, view<1024xi8>, view<128x136xf16>, view<113x136xf16>, buffer, index, index, index) -> (vector<16x8xf32>, f16, i8, i8, vector<2xi32>, i32)
+          scf.yield %nxt, %dn, %qhn, %scn, %qswn, %sgwn : vector<16x8xf32>, f16, i8, i8, vector<2xi32>, i32
         }
-        scf.yield %r_iq4 : vector<16x8xf32>
+        scf.yield %r3s : vector<16x8xf32>
       } else {
-        %r_not4 = scf.if %is_iq3s -> (vector<16x8xf32>) {
-          %d0, %qh0, %sc0, %qsw0, %sgw0 = func.call @ggml_iq3_s_load_raw(%w, %w_row_origin, %c0, %w_grp) : (buffer, offset, index, index) -> (f16, i8, i8, vector<2xi32>, i32)
-          %r3s, %_d, %_qh, %_sc, %_qsw, %_sgw = scf.for %half = [%c0 to %halves step %c1](%acc = %empty : vector<16x8xf32>, %dc = %d0 : f16, %qhc = %qh0 : i8, %scc = %sc0 : i8, %qswc = %qsw0 : vector<2xi32>, %sgwc = %sgw0 : i32) -> (vector<16x8xf32>, f16, i8, i8, vector<2xi32>, i32) {
+        %r_not3s = scf.if %is_iq3x -> (vector<16x8xf32>) {
+          %d0, %a0, %qsw0 = func.call @ggml_iq3_xxs_load_raw(%w, %w_row_origin, %c0, %w_grp) : (buffer, offset, index, index) -> (f16, i32, vector<2xi32>)
+          %r3x, %_d, %_a, %_qsw = scf.for %half = [%c0 to %halves step %c1](%acc = %empty : vector<16x8xf32>, %dc = %d0 : f16, %ac = %a0 : i32, %qswc = %qsw0 : vector<2xi32>) -> (vector<16x8xf32>, f16, i32, vector<2xi32>) {
             %half_p1 = index.add %half, %c1 : index
             %half_n = index.min %half_p1, %halves_m1 : index
-            %nxt, %dn, %qhn, %scn, %qswn, %sgwn = func.call @ud_khalf_iq3s_b2(%half, %half_n, %acc, %dc, %qhc, %scc, %qswc, %sgwc, %w, %w_row_origin, %w_row, %w_grp, %w_col0_c, %w_col1_c, %g3s_b, %sgt_s_b, %wv, %wv_r, %x, %x0_base_row, %x1_base_row, %x_total_rows) : (index, index, vector<16x8xf32>, f16, i8, i8, vector<2xi32>, i32, buffer, offset, index, index, index, index, view<2048xi8>, view<1024xi8>, view<128x136xf16>, view<113x136xf16>, buffer, index, index, index) -> (vector<16x8xf32>, f16, i8, i8, vector<2xi32>, i32)
-            scf.yield %nxt, %dn, %qhn, %scn, %qswn, %sgwn : vector<16x8xf32>, f16, i8, i8, vector<2xi32>, i32
+            %nxt, %dn, %an, %qswn = func.call @ud_khalf_iq3x_b2(%half, %half_n, %acc, %dc, %ac, %qswc, %w, %w_row_origin, %w_row, %w_grp, %w_col0_c, %w_col1_c, %g3x_b, %sgt_x_b, %wv, %wv_r, %x, %x0_base_row, %x1_base_row, %x_total_rows) : (index, index, vector<16x8xf32>, f16, i32, vector<2xi32>, buffer, offset, index, index, index, index, view<1024xi8>, view<512xi8>, view<128x136xf16>, view<113x136xf16>, buffer, index, index, index) -> (vector<16x8xf32>, f16, i32, vector<2xi32>)
+            scf.yield %nxt, %dn, %an, %qswn : vector<16x8xf32>, f16, i32, vector<2xi32>
           }
-          scf.yield %r3s : vector<16x8xf32>
+          scf.yield %r3x : vector<16x8xf32>
         } else {
-          %r_not3s = scf.if %is_iq3x -> (vector<16x8xf32>) {
-            %d0, %a0, %qsw0 = func.call @ggml_iq3_xxs_load_raw(%w, %w_row_origin, %c0, %w_grp) : (buffer, offset, index, index) -> (f16, i32, vector<2xi32>)
-            %r3x, %_d, %_a, %_qsw = scf.for %half = [%c0 to %halves step %c1](%acc = %empty : vector<16x8xf32>, %dc = %d0 : f16, %ac = %a0 : i32, %qswc = %qsw0 : vector<2xi32>) -> (vector<16x8xf32>, f16, i32, vector<2xi32>) {
-              %half_p1 = index.add %half, %c1 : index
-              %half_n = index.min %half_p1, %halves_m1 : index
-              %nxt, %dn, %an, %qswn = func.call @ud_khalf_iq3x_b2(%half, %half_n, %acc, %dc, %ac, %qswc, %w, %w_row_origin, %w_row, %w_grp, %w_col0_c, %w_col1_c, %g3x_b, %sgt_x_b, %wv, %wv_r, %x, %x0_base_row, %x1_base_row, %x_total_rows) : (index, index, vector<16x8xf32>, f16, i32, vector<2xi32>, buffer, offset, index, index, index, index, view<1024xi8>, view<512xi8>, view<128x136xf16>, view<113x136xf16>, buffer, index, index, index) -> (vector<16x8xf32>, f16, i32, vector<2xi32>)
-              scf.yield %nxt, %dn, %an, %qswn : vector<16x8xf32>, f16, i32, vector<2xi32>
-            }
-            scf.yield %r3x : vector<16x8xf32>
-          } else {
-            %r_gen = scf.for %half = [%c0 to %halves step %c1](%acc = %empty : vector<16x8xf32>) -> (vector<16x8xf32>) {
-              %nxt = func.call @ud_kp_gen_khalf(%fmt, %kp_bpre_mode, %half, %acc, %w, %w_row_origin, %w_row, %w_grp, %w_col0_c, %w_col1_c, %g3s, %g3x, %cb4, %wv, %wv_r, %x, %x0_base_row, %x1_base_row, %x_total_rows) : (index, index, index, vector<16x8xf32>, buffer, offset, index, index, index, index, view<512xi32>, view<256xi32>, view<4x16xi8>, view<128x136xf16>, view<113x136xf16>, buffer, index, index, index) -> (vector<16x8xf32>)
-              scf.yield %nxt : vector<16x8xf32>
-            }
-            scf.yield %r_gen : vector<16x8xf32>
+          %r_gen = scf.for %half = [%c0 to %halves step %c1](%acc = %empty : vector<16x8xf32>) -> (vector<16x8xf32>) {
+            %nxt = func.call @ud_kp_gen_khalf(%fmt, %kp_bpre_mode, %half, %acc, %w, %w_row_origin, %w_row, %w_grp, %w_col0_c, %w_col1_c, %g3s, %g3x, %cb4, %wv, %wv_r, %x, %x0_base_row, %x1_base_row, %x_total_rows) : (index, index, index, vector<16x8xf32>, buffer, offset, index, index, index, index, view<512xi32>, view<256xi32>, view<4x16xi8>, view<128x136xf16>, view<113x136xf16>, buffer, index, index, index) -> (vector<16x8xf32>)
+            scf.yield %nxt : vector<16x8xf32>
           }
-          scf.yield %r_not3s : vector<16x8xf32>
+          scf.yield %r_gen : vector<16x8xf32>
         }
-        scf.yield %r_not4 : vector<16x8xf32>
+        scf.yield %r_not3s : vector<16x8xf32>
       }
       func.call @ud_kp_epi4(%result, %wave_has_tokens, %token_base, %channel_base, %rows, %n, %w_row, %w_grp, %epi4_view, %res, %y) : (vector<16x8xf32>, i1, index, index, index, index, index, index, view<16x4x132xf32>, buffer, buffer)
     }

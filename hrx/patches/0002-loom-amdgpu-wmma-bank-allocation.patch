@@ -163,7 +163,7 @@ index 5a0174c5..87bffced 100644
          &decision_arena);
    }
 diff --git a/loom/src/loom/codegen/low/allocation/numbering.c b/loom/src/loom/codegen/low/allocation/numbering.c
-index 214451cf..97835179 100644
+index 214451cf..fe00d14a 100644
 --- a/loom/src/loom/codegen/low/allocation/numbering.c
 +++ b/loom/src/loom/codegen/low/allocation/numbering.c
 @@ -68,8 +68,6 @@ typedef struct loom_low_numbering_state_t {
@@ -194,6 +194,15 @@ index 214451cf..97835179 100644
      state->score += state->scores[i];
    }
    for (uint32_t i = 0; i < state->block_count; ++i) {
+@@ -615,7 +610,7 @@ static void loom_low_numbering_index_preferences(
+   // the same finite budget as successful moves. Finishing one in-flight
+   // crossing and accepted refresh adds at most another linear amount of work.
+   state->work_limit =
+-      16 *
++      256 *
+       (state->extent + (uint64_t)preferences->binding_count + predicate_terms);
+ }
+ 
 @@ -660,8 +655,6 @@ static void loom_low_numbering_score_crossing(
          loom_low_numbering_score_use(state, use_index, state->trial_bases);
      state->trial_scores[use_index] = after;

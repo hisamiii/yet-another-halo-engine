@@ -2,6 +2,27 @@
 
 Matched end-to-end benchmarks, hardware clock-free cycle microbenchmarks, fail-closed accuracy gate results, and discarded experiments for `Qwen3.8-27B-UD-IQ4_XS` on AMD Strix Halo (`gfx1151` + 8-column `xdna2`).
 
+## Wave 8: IQ3 F16 LUT SwiGLU, SGPR weight branching, `numbering.c` `work_limit`, and `kp_4x` `GenB2` (2026-12-08)
+
+Targeted exact-precision GPU prefill GEMM optimizations on top of Wave 7 (`7273af18`), keeping total HRX patches at **3 minimal patches** (1-line `numbering.c` `work_limit` increase folded cleanly into `0002-loom-amdgpu-wmma-bank-allocation.patch`), strict **50/50 NPU FFN split (`8704 / 8704`)**, zero persistent host weight copies, `0` scratch spills, `<= 192` VGPRs across all 53 prefill GEMM kernels, and `avg_BankC = 0.000` on all 17 `swiglu_pair` kernels:
+
+- **`numbering.c` `work_limit` (`16 * -> 256 *`, folded into Patch #2):** unblocked the WMMA bank-conflict search on high-conflict kernels (`sw_3s4x` 11 layers `avg_BankC 1.188 -> 0.180 -> 0.000`, `sw_3s3s` 4 layers `0.555 -> 0.000`, `q3_k_af512_o16` `1.188 -> 0.320`).
+- **Pre-decoded F16 LDS tables (`g3s_f16` 4 KiB + `sgt_s_f16` 4 KiB; `g3x_f16` 2 KiB + `sgt_x_f16` 2 KiB) in `swiglu_pair`:** replaces `IQ3_S` / `IQ3_XXS` `sgt1 + v_perm_b32 + v_fma_mix` with `ds_load_b64` + `ds_load_b128` + `v_xor_b32` + `v_pk_mul_f16` (exact F16 precision, per-pair `scf.schedule.fence`; `sgt1` kept on `af512` and `kres_persist` where lower LDS read bytes win).
+- **SGPR wave-uniform `%wg`/`%wu` branching in `swiglu_pair`:** replaced VGPR `%wr_n >= 64` with SGPR `%wave_k >= 8` and removed `%w_sel_buf`, eliminating VGPR flat-pointer materialization and dropping all 17 `swiglu_pair` kernels to `179-187 VGPR`, `0` spills, `bc = 0.000` (`sw_4x4x` `37.841 -> 37.573 Mcyc` / `94.9%`, `sw_3s4x` `39.486 -> 37.588 Mcyc` / `94.8%`, `sw_3s3s` `38.626 -> 37.469 Mcyc` / `95.1%`, `sw_3x3s` `37.565 -> 37.331 Mcyc` / `95.5%`, `-375M` VALU instructions across 64 layers).
+- **Non-`wlate` `GenB2` (`ud_kp_gen_khalf` `bpre2`) on `kp_4x` (`47` `ffn_down` layers):** removes the 6 carried weight VGPRs (`192 -> 191 VGPR`, `bc = 0.062`), cutting `kp_4x_17k` `19.067 -> 18.918 Mcyc` (`94.2%`, `RD128 4.52M -> 3.88M`, `-6.2 Mcyc` net across all 75 `kp_4x` calls).
+
+### Cooled-per-run matched `pp2048` (`powercfg.py work`, `DPM=auto`, `T_gfx <= 40.0 C` before every run)
+
+| mode (`ptok = 2048`, cooled to `40 C` before every run) | median `tok/s` | best `tok/s` | best `ms` | `Gcyc` | APU W | energy (`J`) | `DR` / `DW` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **`loom-serve` GPU-only (Wave 8, 3 patches)** | **`820.6`** | **`823.3`** | **`2,487.6`** | **`4.338`** | `73.7 W` | **`183.4 J`** | `39.11` / `15.48 GB` |
+| `loom-serve` GPU-only (Wave 7, 3 patches) | `816.2` | `816.2` | `2,509.1` | `4.369` | `73.2 W` | `183.5 J` | `38.63` / `14.89 GB` |
+| `yah_server` GPU-only KV8 (frozen `origin/main`, 93 patches) | `793.6` | `799.1` | `2,580.7` | `4.522` | `72.9 W` | `188.2 J` | `50.67` / `16.92 GB` |
+| **`loom-serve` GPU+NPU 50/50 (Wave 8, 3 patches)** | **`1,089.9`** | **`1,091.8`** | **`1,875.8`** | **`2.951`** | `72.2 W` | **`135.4 J`** | `60.11` / `26.08 GB` |
+
+- **`loom-serve` GPU-only beats frozen `yah_server` GPU-only KV8** by **`+27.0 tok/s`** median (`+24.2 tok/s` best, `-85.1 ms` median / `-93.1 ms` best) with **`-11.6 GB` fewer DRAM reads**, matching `tg128` decode at **`15.63 tok/s`** (`ptok=24, ctok=128`, non-MTP GPU-only), and achieving **100% character-for-character greedy parity** (`math_short`, `code_py`, `long_2k` 308/308 chars exact) against frozen `yah_server` FP16 KV.
+- **Full 64-layer end-to-end silicon utilization:** all 13 active `swiglu_pair` formats run at `93.9-95.5%` of theoretical FP16->F32 WMMA peak, bringing full end-to-end 64-layer `pp2048` execution (including dequant, RMSNorm, GDN, FlashAttention, KV8, lm_head, and runtime) to **`~93.4%`** of the absolute `4.906 Gcyc` pure-WMMA silicon floor.
+
 ## Wave 7: Prefill codegen (Patch #3), MALL reuse, and in-place GDN/residual (2026-12-08)
 
 Targeted codegen, MALL cache-locality, memory-footprint, and occupancy optimizations on top of Wave 6B (`20e9bf5a`), keeping total HRX patches at **3 minimal patches** (`0001-loom-multi-device-stage-execution.patch`, `0002-loom-amdgpu-wmma-bank-allocation.patch`, and `0003-loom-amdgpu-prefill-codegen-opts.patch`), strict **50/50 NPU FFN split (`8704 / 8704`)**, zero persistent host weight copies, and 100% exact W4A16 F16->F32 WMMA precision:
