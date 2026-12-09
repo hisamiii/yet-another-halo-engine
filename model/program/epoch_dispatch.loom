@@ -42,10 +42,10 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
     %pkt_cap, %provider_origin = func.call @qwen38.control_context(%control_state) : (buffer) -> (i64, offset)
     %npu_rel = index.constant 112 : offset
     %npu_origin = index.add %provider_origin, %npu_rel : offset
-    %npu_blk = buffer.view %control_state[%npu_origin] : buffer -> view<640xi32>
-    %st_init = view.load %npu_blk[0] : view<640xi32> -> i32
-    %st_finish_verify = view.load %npu_blk[140] : view<640xi32> -> i32
-    %allow_verify_i32 = view.load %npu_blk[141] : view<640xi32> -> i32
+    %npu_blk = buffer.view %control_state[%npu_origin] : buffer -> view<768xi32>
+    %st_init = view.load %npu_blk[0] : view<768xi32> -> i32
+    %st_finish_verify = view.load %npu_blk[140] : view<768xi32> -> i32
+    %allow_verify_i32 = view.load %npu_blk[141] : view<768xi32> -> i32
     %is_npu_target = scalar.cmpi eq, %target_stage, %st_init : i32
     %has_fv = scalar.cmpi ne, %st_finish_verify, %c0_i32 : i32
     %allow_fv = scalar.cmpi ne, %allow_verify_i32, %c0_i32 : i32
@@ -54,36 +54,44 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
     %mode_ok = scalar.ori %not_verify, %npu_verify_ok : i1
     %use_npu = scalar.andi %is_npu_target, %mode_ok : i1
     %res = scf.if %use_npu -> (i64) {
-        %st_finish = view.load %npu_blk[1] : view<640xi32> -> i32
-        %st_npu_sw_q0 = view.load %npu_blk[2] : view<640xi32> -> i32
-        %st_npu_dn = view.load %npu_blk[3] : view<640xi32> -> i32
-        %s_io = view.load %npu_blk[4] : view<640xi32> -> i32
-        %s_wgu0 = view.load %npu_blk[5] : view<640xi32> -> i32
-        %s_h = view.load %npu_blk[6] : view<640xi32> -> i32
-        %s_wdn0 = view.load %npu_blk[7] : view<640xi32> -> i32
-        %s_wgu1 = view.load %npu_blk[136] : view<640xi32> -> i32
-        %s_wdn1 = view.load %npu_blk[137] : view<640xi32> -> i32
-        %st_npu_sw_hi = view.load %npu_blk[138] : view<640xi32> -> i32
-        %n_batches_i32 = view.load %npu_blk[139] : view<640xi32> -> i32
+        %st_finish = view.load %npu_blk[1] : view<768xi32> -> i32
+        %st_npu_sw_q0 = view.load %npu_blk[2] : view<768xi32> -> i32
+        %st_npu_dn = view.load %npu_blk[3] : view<768xi32> -> i32
+        %s_io = view.load %npu_blk[4] : view<768xi32> -> i32
+        %s_wgu0 = view.load %npu_blk[5] : view<768xi32> -> i32
+        %s_h = view.load %npu_blk[6] : view<768xi32> -> i32
+        %s_wdn0 = view.load %npu_blk[7] : view<768xi32> -> i32
+        %s_wgu1 = view.load %npu_blk[136] : view<768xi32> -> i32
+        %s_wdn1 = view.load %npu_blk[137] : view<768xi32> -> i32
+        %st_npu_sw_hi = view.load %npu_blk[138] : view<768xi32> -> i32
+        %n_batches_i32 = view.load %npu_blk[139] : view<768xi32> -> i32
         %c2_i32 = scalar.constant 2 : i32
         %c3_i32 = scalar.constant 3 : i32
         %has_q1 = scalar.cmpi uge, %n_batches_i32, %c2_i32 : i32
         %has_hi_half = scalar.cmpi uge, %n_batches_i32, %c3_i32 : i32
-        %st_npu_p1 = view.load %npu_blk[142] : view<640xi32> -> i32
-        %s_wp1 = view.load %npu_blk[143] : view<640xi32> -> i32
-        %st_npu_qkv = view.load %npu_blk[272] : view<640xi32> -> i32
-        %s_wqkv = view.load %npu_blk[273] : view<640xi32> -> i32
-        %s_gdn_tmp = view.load %npu_blk[274] : view<640xi32> -> i32
-        %attn_n_chunks_i32 = view.load %npu_blk[278] : view<640xi32> -> i32
-        %st_npu_attn = view.load %npu_blk[279] : view<640xi32> -> i32
-        %st_attn_step = view.load %npu_blk[280] : view<640xi32> -> i32
-        %s_attn_qc = view.load %npu_blk[281] : view<640xi32> -> i32
-        %s_attn_kv0 = view.load %npu_blk[282] : view<640xi32> -> i32
-        %s_attn_kv1 = view.load %npu_blk[283] : view<640xi32> -> i32
-        %s_attn_o0 = view.load %npu_blk[284] : view<640xi32> -> i32
-        %s_attn_o1 = view.load %npu_blk[285] : view<640xi32> -> i32
-        %st_npu_sw_q1 = view.load %npu_blk[286] : view<640xi32> -> i32
-        %st_trim63 = view.load %npu_blk[400] : view<640xi32> -> i32
+        %st_npu_p1 = view.load %npu_blk[142] : view<768xi32> -> i32
+        %s_wp1 = view.load %npu_blk[143] : view<768xi32> -> i32
+        %st_npu_qkv = view.load %npu_blk[272] : view<768xi32> -> i32
+        %s_wqkv = view.load %npu_blk[273] : view<768xi32> -> i32
+        %s_gdn_tmp = view.load %npu_blk[274] : view<768xi32> -> i32
+        %attn_n_chunks_i32 = view.load %npu_blk[278] : view<768xi32> -> i32
+        %st_npu_attn = view.load %npu_blk[279] : view<768xi32> -> i32
+        %st_attn_step = view.load %npu_blk[280] : view<768xi32> -> i32
+        %s_attn_qc = view.load %npu_blk[281] : view<768xi32> -> i32
+        %s_attn_kv0 = view.load %npu_blk[282] : view<768xi32> -> i32
+        %s_attn_kv1 = view.load %npu_blk[283] : view<768xi32> -> i32
+        %s_attn_o0 = view.load %npu_blk[284] : view<768xi32> -> i32
+        %s_attn_o1 = view.load %npu_blk[285] : view<768xi32> -> i32
+        %st_npu_sw_q1 = view.load %npu_blk[286] : view<768xi32> -> i32
+        %st_trim63 = view.load %npu_blk[400] : view<768xi32> -> i32
+        %st_mid_l62_trim = view.load %npu_blk[594] : view<768xi32> -> i32
+        %st_npu_dn_lo = view.load %npu_blk[627] : view<768xi32> -> i32
+        %st_npu_dn_hi = view.load %npu_blk[628] : view<768xi32> -> i32
+        %st_npu_p1_q0 = view.load %npu_blk[757] : view<768xi32> -> i32
+        %st_npu_p1_hi = view.load %npu_blk[758] : view<768xi32> -> i32
+        %st_npu_sw_1536 = view.load %npu_blk[759] : view<768xi32> -> i32
+        %st_npu_p1_8k_q0 = view.load %npu_blk[760] : view<768xi32> -> i32
+        %st_npu_p1_8k_hi = view.load %npu_blk[761] : view<768xi32> -> i32
         %use_npu_attn = scalar.cmpi ne, %attn_n_chunks_i32, %c0_i32 : i32
         %has_trim63 = scalar.cmpi ne, %st_trim63, %c0_i32 : i32
         %not_npu_attn = scalar.cmpi eq, %use_npu_attn, %false_i1 : i1
@@ -92,6 +100,7 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
         %do_trim63 = scalar.andi %trim_ok1, %allow_fv : i1
         %half_ok0 = scalar.andi %allow_fv, %has_hi_half : i1
         %do_half_post = scalar.andi %half_ok0, %not_npu_attn : i1
+        %do_d2 = scalar.andi %do_half_post, %do_half_post : i1
 
         %own_io = func.call @npu_stored_buffer(%s_io) : (i32) -> (ref<@HalBuffer>)
         %own_wgu0 = func.call @npu_stored_buffer(%s_wgu0) : (i32) -> (ref<@HalBuffer>)
@@ -131,6 +140,7 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
         %c3 = index.constant 3 : index
         %c4 = index.constant 4 : index
         %c8 = index.constant 8 : index
+        %c62 = index.constant 62 : index
         %c63 = index.constant 63 : index
         %c64 = index.constant 64 : index
         %c72 = index.constant 72 : index
@@ -143,17 +153,15 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
         %c401 = index.constant 401 : index
         %c465 = index.constant 465 : index
         %c529 = index.constant 529 : index
+        %c595 = index.constant 595 : index
+        %c611 = index.constant 611 : index
+        %c629 = index.constant 629 : index
+        %c693 = index.constant 693 : index
         %z64 = scalar.constant 0 : i64
         %loop_end = scf.select %do_trim63, %c63, %c64 : index
 
-        %last_dn = scf.for %layer = [%c0 to %loop_end step %c1](%prev_dn = %z64 : i64) -> (i64) {
+        %last_dn_lo, %last_dn_hi = scf.for %layer = [%c0 to %loop_end step %c1](%prev_dn_lo = %z64 : i64, %prev_dn_hi = %z64 : i64) -> (i64, i64) {
           %has_prev = index.cmp ne, %layer, %c0 : index
-          scf.if %has_prev {
-            %f_prev = func.call @npu_runner_stage_fence(%st_npu_dn, %prev_dn) : (i32, i64) -> (ref<@HalFence>)
-            %pf_prev = ref.borrow %f_prev : ref<@HalFence> -> ptr<@HalFence>
-            func.call @npu_runner_join(%pf_prev) : (ptr<@HalFence>)
-            ref.release %f_prev : ref<@HalFence>
-          }
 
           %rem4 = index.rem %layer, %c4 : index
           %is_attn = index.cmp eq, %rem4, %c3 : index
@@ -174,112 +182,182 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
           %i_post_q0 = index.add %c288, %layer : index
           %i_post_hi = index.add %c401, %layer : index
           %i_post_q1 = index.add %c529, %layer : index
-          %st_pre_a = view.load %npu_blk[%i_pre_a] : view<640xi32> -> i32
-          %st_mid = view.load %npu_blk[%i_mid] : view<640xi32> -> i32
-          %st_pre_mid = view.load %npu_blk[%i_pre_mid] : view<640xi32> -> i32
-          %st_post = view.load %npu_blk[%i_post] : view<640xi32> -> i32
-          %st_post_q0 = view.load %npu_blk[%i_post_q0] : view<640xi32> -> i32
-          %st_post_q1 = view.load %npu_blk[%i_post_q1] : view<640xi32> -> i32
-          %st_post_hi = view.load %npu_blk[%i_post_hi] : view<640xi32> -> i32
+          %st_pre_a = view.load %npu_blk[%i_pre_a] : view<768xi32> -> i32
+          %st_mid = view.load %npu_blk[%i_mid] : view<768xi32> -> i32
+          %st_pre_mid = view.load %npu_blk[%i_pre_mid] : view<768xi32> -> i32
+          %st_post = view.load %npu_blk[%i_post] : view<768xi32> -> i32
+          %st_post_q0 = view.load %npu_blk[%i_post_q0] : view<768xi32> -> i32
+          %st_post_q1 = view.load %npu_blk[%i_post_q1] : view<768xi32> -> i32
+          %st_post_hi = view.load %npu_blk[%i_post_hi] : view<768xi32> -> i32
 
-          // Phase 1a (GPU): single-launch fused unpack_down_rmsnorm_pack_a -> norm_f16 & npu_a.
-          %g_pre_a = func.call @execute_3(%st_pre_a, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+          // Phase 1a (GPU): Stage D2 overlaps pre_a_lo(0..1536) with prev NPU dn_512_hi(1536..2048).
+          %g_pre_a = scf.if %has_prev -> (i64) {
+            %gp = scf.if %do_d2 -> (i64) {
+              %f_dlo = func.call @npu_runner_stage_fence(%st_npu_dn_lo, %prev_dn_lo) : (i32, i64) -> (ref<@HalFence>)
+              %pf_dlo = ref.borrow %f_dlo : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_join(%pf_dlo) : (ptr<@HalFence>)
+              ref.release %f_dlo : ref<@HalFence>
+              %i_pre_lo = index.add %c629, %layer : index
+              %i_pre_hi = index.add %c693, %layer : index
+              %st_pre_lo = view.load %npu_blk[%i_pre_lo] : view<768xi32> -> i32
+              %st_pre_hi = view.load %npu_blk[%i_pre_hi] : view<768xi32> -> i32
+              %g_plo = func.call @execute_3(%st_pre_lo, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %f_dhi = func.call @npu_runner_stage_fence(%st_npu_dn_hi, %prev_dn_hi) : (i32, i64) -> (ref<@HalFence>)
+              %pf_dhi = ref.borrow %f_dhi : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_join(%pf_dhi) : (ptr<@HalFence>)
+              ref.release %f_dhi : ref<@HalFence>
+              %g_phi_a = func.call @execute_3(%st_pre_hi, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              scf.yield %g_phi_a : i64
+            } else {
+              %f_prev = func.call @npu_runner_stage_fence(%st_npu_dn, %prev_dn_hi) : (i32, i64) -> (ref<@HalFence>)
+              %pf_prev = ref.borrow %f_prev : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_join(%pf_prev) : (ptr<@HalFence>)
+              ref.release %f_prev : ref<@HalFence>
+              %g_pa = func.call @execute_3(%st_pre_a, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              scf.yield %g_pa : i64
+            }
+            scf.yield %gp : i64
+          } else {
+            %g_pa0 = func.call @execute_3(%st_pre_a, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+            scf.yield %g_pa0 : i64
+          }
           %f_pre_a = func.call @npu_runner_fence(%g_pre_a) : (i64) -> (ref<@HalFence>)
           %pf_pre_a = ref.borrow %f_pre_a : ref<@HalFence> -> ptr<@HalFence>
 
           // Phase 1b (Concurrent):
-          //   GDN : NPU qkv_hi(2048) -> z(6144) || GPU qkv_lo(8192)+ab -> unpack_qkv+conv+(chunk||pack W_gu)+tail
-          //   ATT : NPU attn_q_hi(6144)         || GPU attn_q_lo(6144)+k+v+prep
-          %n_p1 = scf.if %is_attn -> (i64) {
-            func.call @npu_runner_stage_join(%st_npu_p1, %pf_pre_a) : (i32, ptr<@HalFence>)
-            %np = func.call @execute_3(%st_npu_p1, %p_io, %p_wp1, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+          //   GDN (do_half_post): Stage P1-D2 splits z(6144) into z_512_q0 + z_1536_hi so gdn_post_q0 overlaps z_1536_hi!
+          //   ATTN / fallback   : single-dispatch NPU p1_2048(6144).
+          %n_p1_q0, %n_p1_hi = scf.if %is_attn -> (i64, i64) {
             %attn_ord_pm = index.div %layer, %c4 : index
-            scf.if %use_npu_attn {
-              %g_attn_pm = func.call @execute_5(%st_pre_mid, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+            %na0, %na1 = scf.if %do_half_post -> (i64, i64) {
+              func.call @npu_runner_stage_join(%st_npu_p1_8k_q0, %pf_pre_a) : (i32, ptr<@HalFence>)
+              %nq0 = func.call @execute_3(%st_npu_p1_8k_q0, %p_io, %p_wp1, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %nhi = func.call @execute_3(%st_npu_p1_8k_hi, %p_io, %p_wp1, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %i_pm_8h = index.add %c595, %attn_ord_pm : index
+              %st_pm_8h = view.load %npu_blk[%i_pm_8h] : view<768xi32> -> i32
+              %g_attn_pm_8h = func.call @execute_5(%st_pm_8h, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              scf.yield %nq0, %nhi : i64, i64
             } else {
-              %i_pm_f16 = index.add %c384, %attn_ord_pm : index
-              %st_pm_f16 = view.load %npu_blk[%i_pm_f16] : view<640xi32> -> i32
-              %g_attn_pm_f16 = func.call @execute_5(%st_pm_f16, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              func.call @npu_runner_stage_join(%st_npu_p1, %pf_pre_a) : (i32, ptr<@HalFence>)
+              %np = func.call @execute_3(%st_npu_p1, %p_io, %p_wp1, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              scf.if %use_npu_attn {
+                %g_attn_pm = func.call @execute_5(%st_pre_mid, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              } else {
+                %i_pm_f16 = index.add %c384, %attn_ord_pm : index
+                %st_pm_f16 = view.load %npu_blk[%i_pm_f16] : view<768xi32> -> i32
+                %g_attn_pm_f16 = func.call @execute_5(%st_pm_f16, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              }
+              scf.yield %z64, %np : i64, i64
             }
-            scf.yield %np : i64
+            scf.yield %na0, %na1 : i64, i64
           } else {
             func.call @npu_runner_stage_join(%st_npu_qkv, %pf_pre_a) : (i32, ptr<@HalFence>)
             %n_qkv = func.call @execute_3(%st_npu_qkv, %p_io, %p_wqkv, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-            %np = func.call @execute_3(%st_npu_p1, %p_io, %p_wp1, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+            %np0, %np1 = scf.if %do_half_post -> (i64, i64) {
+              %nq0 = func.call @execute_3(%st_npu_p1_q0, %p_io, %p_wp1, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %nhi = func.call @execute_3(%st_npu_p1_hi, %p_io, %p_wp1, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              scf.yield %nq0, %nhi : i64, i64
+            } else {
+              %nfull = func.call @execute_3(%st_npu_p1, %p_io, %p_wp1, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              scf.yield %z64, %nfull : i64, i64
+            }
             %g_p1a = func.call @execute_3(%st_pre_mid, %metadata, %p_io, %p_gdn_tmp) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
             %f_qkv = func.call @npu_runner_stage_fence(%st_npu_qkv, %n_qkv) : (i32, i64) -> (ref<@HalFence>)
             %pf_qkv = ref.borrow %f_qkv : ref<@HalFence> -> ptr<@HalFence>
             func.call @npu_runner_join(%pf_qkv) : (ptr<@HalFence>)
             ref.release %f_qkv : ref<@HalFence>
             %i_p1b = index.add %c465, %layer : index
-            %st_p1b = view.load %npu_blk[%i_p1b] : view<640xi32> -> i32
+            %st_p1b = view.load %npu_blk[%i_p1b] : view<768xi32> -> i32
             %g_p1b = func.call @execute_6(%st_p1b, %metadata, %origins, %state, %p_io, %p_gdn_tmp, %p_cur_wgu) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-            scf.yield %np : i64
+            scf.yield %np0, %np1 : i64, i64
           }
           ref.release %f_pre_a : ref<@HalFence>
-          %f_p1 = func.call @npu_runner_stage_fence(%st_npu_p1, %n_p1) : (i32, i64) -> (ref<@HalFence>)
-          %pf_p1 = ref.borrow %f_p1 : ref<@HalFence> -> ptr<@HalFence>
-          func.call @npu_runner_join(%pf_p1) : (ptr<@HalFence>)
-          ref.release %f_p1 : ref<@HalFence>
 
-          // Phase 1c + Phase 2 (Concurrent, exact 50/50 split 8704 GPU / 8704 NPU):
-          %n_dn = scf.if %do_half_post -> (i64) {
-            // Quarter-chunk overlap: post_q0(0..512) -> sw_q0 || post_q1(512..1024) -> sw_q1 || post_hi(1024..2048) -> sw_hi -> dn!
-            %g_pq0 = scf.if %is_attn -> (i64) {
-              %w = func.call @execute_6(%st_post_q0, %residual, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-              scf.yield %w : i64
-            } else {
-              %w = func.call @execute_3(%st_post_q0, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-              scf.yield %w : i64
-            }
-            %f_pq0 = func.call @npu_runner_fence(%g_pq0) : (i64) -> (ref<@HalFence>)
-            %pf_pq0 = ref.borrow %f_pq0 : ref<@HalFence> -> ptr<@HalFence>
-            func.call @npu_runner_stage_join(%st_npu_sw_q0, %pf_pq0) : (i32, ptr<@HalFence>)
-            ref.release %f_pq0 : ref<@HalFence>
-            %n_sw0 = func.call @execute_3(%st_npu_sw_q0, %p_io, %p_cur_wgu, %p_h) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+          // Phase 1c + Phase 2 (Concurrent):
+          %n_dn_lo, %n_dn_hi = scf.if %do_half_post -> (i64, i64) {
+            %nd_lo, %nd_hi = scf.if %is_attn -> (i64, i64) {
+              // ATTN Stage P1-D2 (8h GPU / 16h NPU): join p1_8k_q0 -> post_q0 (overlaps p1_8k_hi!) -> sw_q0 -> join p1_8k_hi -> post_q1 -> sw_q1 || post_hi -> sw_hi -> dn_lo -> dn_hi
+              %f_p1a0 = func.call @npu_runner_stage_fence(%st_npu_p1_8k_q0, %n_p1_q0) : (i32, i64) -> (ref<@HalFence>)
+              %pf_p1a0 = ref.borrow %f_p1a0 : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_join(%pf_p1a0) : (ptr<@HalFence>)
+              ref.release %f_p1a0 : ref<@HalFence>
+              %g_pq0 = func.call @execute_6(%st_post_q0, %residual, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %f_pq0 = func.call @npu_runner_fence(%g_pq0) : (i64) -> (ref<@HalFence>)
+              %pf_pq0 = ref.borrow %f_pq0 : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_stage_join(%st_npu_sw_q0, %pf_pq0) : (i32, ptr<@HalFence>)
+              ref.release %f_pq0 : ref<@HalFence>
+              %n_sw0 = func.call @execute_3(%st_npu_sw_q0, %p_io, %p_cur_wgu, %p_h) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
 
-            %g_pq1 = scf.if %is_attn -> (i64) {
-              %w = func.call @execute_6(%st_post_q1, %residual, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-              scf.yield %w : i64
-            } else {
-              %w = func.call @execute_3(%st_post_q1, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-              scf.yield %w : i64
-            }
-            %f_pq1 = func.call @npu_runner_fence(%g_pq1) : (i64) -> (ref<@HalFence>)
-            %pf_pq1 = ref.borrow %f_pq1 : ref<@HalFence> -> ptr<@HalFence>
-            func.call @npu_runner_stage_join(%st_npu_sw_q1, %pf_pq1) : (i32, ptr<@HalFence>)
-            ref.release %f_pq1 : ref<@HalFence>
-            %n_sw1 = func.call @execute_3(%st_npu_sw_q1, %p_io, %p_cur_wgu, %p_h) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %f_p1ah = func.call @npu_runner_stage_fence(%st_npu_p1_8k_hi, %n_p1_hi) : (i32, i64) -> (ref<@HalFence>)
+              %pf_p1ah = ref.borrow %f_p1ah : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_join(%pf_p1ah) : (ptr<@HalFence>)
+              ref.release %f_p1ah : ref<@HalFence>
+              %g_pq1 = func.call @execute_6(%st_post_q1, %residual, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %f_pq1 = func.call @npu_runner_fence(%g_pq1) : (i64) -> (ref<@HalFence>)
+              %pf_pq1 = ref.borrow %f_pq1 : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_stage_join(%st_npu_sw_q1, %pf_pq1) : (i32, ptr<@HalFence>)
+              ref.release %f_pq1 : ref<@HalFence>
+              %n_sw1 = func.call @execute_3(%st_npu_sw_q1, %p_io, %p_cur_wgu, %p_h) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
 
-            %g_phi = scf.if %is_attn -> (i64) {
-              %w = func.call @execute_6(%st_post_hi, %residual, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-              scf.yield %w : i64
+              %g_phi = func.call @execute_6(%st_post_hi, %residual, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %f_phi = func.call @npu_runner_fence(%g_phi) : (i64) -> (ref<@HalFence>)
+              %pf_phi = ref.borrow %f_phi : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_stage_join(%st_npu_sw_hi, %pf_phi) : (i32, ptr<@HalFence>)
+              ref.release %f_phi : ref<@HalFence>
+              %n_sw2 = func.call @execute_3(%st_npu_sw_hi, %p_io, %p_cur_wgu, %p_h) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %dlo = func.call @execute_3(%st_npu_dn_lo, %p_h, %p_cur_wdn, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %dhi = func.call @execute_3(%st_npu_dn_hi, %p_h, %p_cur_wdn, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              scf.yield %dlo, %dhi : i64, i64
             } else {
-              %wg = scf.if %is_gdn2 -> (i64) {
+              // GDN Stage P1-D2 + sw_1536_hi:
+              // join z_512_q0 (already done!) -> post_q0 (overlaps z_1536_hi!) -> NPU sw_q0 starts immediately ->
+              // join z_1536_hi -> post_q1 + post_hi (overlaps sw_q0!) -> NPU single sw_1536_hi -> dn_lo -> dn_hi!
+              %f_p1q0 = func.call @npu_runner_stage_fence(%st_npu_p1_q0, %n_p1_q0) : (i32, i64) -> (ref<@HalFence>)
+              %pf_p1q0 = ref.borrow %f_p1q0 : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_join(%pf_p1q0) : (ptr<@HalFence>)
+              ref.release %f_p1q0 : ref<@HalFence>
+              %g_pq0 = func.call @execute_3(%st_post_q0, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %f_pq0 = func.call @npu_runner_fence(%g_pq0) : (i64) -> (ref<@HalFence>)
+              %pf_pq0 = ref.borrow %f_pq0 : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_stage_join(%st_npu_sw_q0, %pf_pq0) : (i32, ptr<@HalFence>)
+              ref.release %f_pq0 : ref<@HalFence>
+              %n_sw0 = func.call @execute_3(%st_npu_sw_q0, %p_io, %p_cur_wgu, %p_h) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+
+              %f_p1hi = func.call @npu_runner_stage_fence(%st_npu_p1_hi, %n_p1_hi) : (i32, i64) -> (ref<@HalFence>)
+              %pf_p1hi = ref.borrow %f_p1hi : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_join(%pf_p1hi) : (ptr<@HalFence>)
+              ref.release %f_p1hi : ref<@HalFence>
+              %g_pq1 = func.call @execute_3(%st_post_q1, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %g_phi = scf.if %is_gdn2 -> (i64) {
                 %w = func.call @execute_3(%st_post_hi, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
                 scf.yield %w : i64
               } else {
                 %w = func.call @execute_4(%st_post_hi, %residual, %metadata, %p_io, %p_cur_wdn) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
                 scf.yield %w : i64
               }
-              scf.yield %wg : i64
+              %f_phi = func.call @npu_runner_fence(%g_phi) : (i64) -> (ref<@HalFence>)
+              %pf_phi = ref.borrow %f_phi : ref<@HalFence> -> ptr<@HalFence>
+              func.call @npu_runner_stage_join(%st_npu_sw_1536, %pf_phi) : (i32, ptr<@HalFence>)
+              ref.release %f_phi : ref<@HalFence>
+              %n_sw15 = func.call @execute_3(%st_npu_sw_1536, %p_io, %p_cur_wgu, %p_h) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %dlo = func.call @execute_3(%st_npu_dn_lo, %p_h, %p_cur_wdn, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %dhi = func.call @execute_3(%st_npu_dn_hi, %p_h, %p_cur_wdn, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              scf.yield %dlo, %dhi : i64, i64
             }
-            %f_phi = func.call @npu_runner_fence(%g_phi) : (i64) -> (ref<@HalFence>)
-            %pf_phi = ref.borrow %f_phi : ref<@HalFence> -> ptr<@HalFence>
-            func.call @npu_runner_stage_join(%st_npu_sw_hi, %pf_phi) : (i32, ptr<@HalFence>)
-            ref.release %f_phi : ref<@HalFence>
-            %n_sw2 = func.call @execute_3(%st_npu_sw_hi, %p_io, %p_cur_wgu, %p_h) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-            %nd = func.call @execute_3(%st_npu_dn, %p_h, %p_cur_wdn, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-            scf.yield %nd : i64
+            scf.yield %nd_lo, %nd_hi : i64, i64
           } else {
             // Whole-chunk fallback (<=1024 tokens, multi-span, or use_npu_attn):
+            %f_p1fb = func.call @npu_runner_stage_fence(%st_npu_p1, %n_p1_hi) : (i32, i64) -> (ref<@HalFence>)
+            %pf_p1fb = ref.borrow %f_p1fb : ref<@HalFence> -> ptr<@HalFence>
+            func.call @npu_runner_join(%pf_p1fb) : (ptr<@HalFence>)
+            ref.release %f_p1fb : ref<@HalFence>
             %g_post = scf.if %is_attn -> (i64) {
               %gw = scf.if %use_npu_attn -> (i64) {
                 %attn_ord = index.div %layer, %c4 : index
                 %i_sprep = index.add %c352, %attn_ord : index
                 %i_spost = index.add %c368, %attn_ord : index
-                %st_sprep = view.load %npu_blk[%i_sprep] : view<640xi32> -> i32
-                %st_spost = view.load %npu_blk[%i_spost] : view<640xi32> -> i32
+                %st_sprep = view.load %npu_blk[%i_sprep] : view<768xi32> -> i32
+                %st_spost = view.load %npu_blk[%i_spost] : view<768xi32> -> i32
 
                 %g_prep = func.call @execute_7(%st_sprep, %metadata, %origins, %state, %tokens, %p_io, %p_attn_qc, %p_attn_kv0) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
                 %attn_n_chunks = index.cast %attn_n_chunks_i32 : i32 to index
@@ -350,12 +428,25 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
               %n_sw2 = func.call @execute_3(%st_npu_sw_hi, %p_io, %p_cur_wgu, %p_h) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
             }
             %nd = func.call @execute_3(%st_npu_dn, %p_h, %p_cur_wdn, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-            scf.yield %nd : i64
+            scf.yield %z64, %nd : i64, i64
           }
 
           scf.if %has_next {
             scf.if %is_gdn2 {
-              %g_mid = func.call @execute_6(%st_mid, %residual, %metadata, %p_io, %p_nxt_wgu, %p_nxt_wdn, %p_wp1) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              %is_l62 = index.cmp eq, %layer, %c62 : index
+              %use_l62_trim = scalar.andi %is_l62, %do_trim63 : i1
+              scf.if %use_l62_trim {
+                %g_mid = func.call @execute_3(%st_mid_l62_trim, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+              } else {
+                scf.if %do_half_post {
+                  %gdn2_ord = index.div %layer, %c4 : index
+                  %i_mid_8k = index.add %c611, %gdn2_ord : index
+                  %st_mid_8k = view.load %npu_blk[%i_mid_8k] : view<768xi32> -> i32
+                  %g_mid = func.call @execute_6(%st_mid_8k, %residual, %metadata, %p_io, %p_nxt_wgu, %p_nxt_wdn, %p_wp1) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+                } else {
+                  %g_mid = func.call @execute_6(%st_mid, %residual, %metadata, %p_io, %p_nxt_wgu, %p_nxt_wdn, %p_wp1) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+                }
+              }
             } else {
               scf.if %is_gdn1 {
                 %g_mid = func.call @execute_6(%st_mid, %residual, %metadata, %p_io, %p_nxt_wdn, %p_wp1, %p_wqkv) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
@@ -366,33 +457,45 @@ template.def<@qwen38.epoch.target> @qwen38_epoch_dispatch(%control_state: buffer
           } else {
             %g_mid = func.call @execute_3(%st_mid, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
           }
-          scf.yield %n_dn : i64
+          scf.yield %n_dn_lo, %n_dn_hi : i64, i64
         }
 
-        // Join final NPU Down (L62 when trimmed, L63 otherwise) on GPU.
-        %f_last = func.call @npu_runner_stage_fence(%st_npu_dn, %last_dn) : (i32, i64) -> (ref<@HalFence>)
-        %pf_last = ref.borrow %f_last : ref<@HalFence> -> ptr<@HalFence>
-        func.call @npu_runner_join(%pf_last) : (ptr<@HalFence>)
-        ref.release %f_last : ref<@HalFence>
-
         %g_fin = scf.if %do_trim63 -> (i64) {
-          // Layer 63 trimmed path: Phase 1a + Phase 1b (full KV cache update) + trimmed selected-rows O+FFN+head.
-          %st_pre63 = view.load %npu_blk[71] : view<640xi32> -> i32
-          %st_pm63 = view.load %npu_blk[399] : view<640xi32> -> i32
-          %g_pre63 = func.call @execute_3(%st_pre63, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-          %f_pre63 = func.call @npu_runner_fence(%g_pre63) : (i64) -> (ref<@HalFence>)
-          %pf_pre63 = ref.borrow %f_pre63 : ref<@HalFence> -> ptr<@HalFence>
-          func.call @npu_runner_stage_join(%st_npu_p1, %pf_pre63) : (i32, ptr<@HalFence>)
-          ref.release %f_pre63 : ref<@HalFence>
-          %n_p1_63 = func.call @execute_3(%st_npu_p1, %p_io, %p_wp1, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-          %g_pm63 = func.call @execute_5(%st_pm63, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-          %f_p1_63 = func.call @npu_runner_stage_fence(%st_npu_p1, %n_p1_63) : (i32, i64) -> (ref<@HalFence>)
-          %pf_p1_63 = ref.borrow %f_p1_63 : ref<@HalFence> -> ptr<@HalFence>
-          func.call @npu_runner_join(%pf_p1_63) : (ptr<@HalFence>)
-          ref.release %f_p1_63 : ref<@HalFence>
+          // Layer 63 full Q+FA trimmed path: Stage D2 unpack+norm, then GPU K/V cache update + 1-row Q/FA/O/FFN/head (zero NPU L63 p1!).
+          %g_pre63 = scf.if %do_d2 -> (i64) {
+            %f_dlo63 = func.call @npu_runner_stage_fence(%st_npu_dn_lo, %last_dn_lo) : (i32, i64) -> (ref<@HalFence>)
+            %pf_dlo63 = ref.borrow %f_dlo63 : ref<@HalFence> -> ptr<@HalFence>
+            func.call @npu_runner_join(%pf_dlo63) : (ptr<@HalFence>)
+            ref.release %f_dlo63 : ref<@HalFence>
+            %st_pre63_lo = view.load %npu_blk[692] : view<768xi32> -> i32
+            %st_pre63_hi = view.load %npu_blk[756] : view<768xi32> -> i32
+            %g_p63lo = func.call @execute_3(%st_pre63_lo, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+            %f_dhi63 = func.call @npu_runner_stage_fence(%st_npu_dn_hi, %last_dn_hi) : (i32, i64) -> (ref<@HalFence>)
+            %pf_dhi63 = ref.borrow %f_dhi63 : ref<@HalFence> -> ptr<@HalFence>
+            func.call @npu_runner_join(%pf_dhi63) : (ptr<@HalFence>)
+            ref.release %f_dhi63 : ref<@HalFence>
+            %g_p63hi = func.call @execute_3(%st_pre63_hi, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+            scf.yield %g_p63hi : i64
+          } else {
+            %f_last62 = func.call @npu_runner_stage_fence(%st_npu_dn, %last_dn_hi) : (i32, i64) -> (ref<@HalFence>)
+            %pf_last62 = ref.borrow %f_last62 : ref<@HalFence> -> ptr<@HalFence>
+            func.call @npu_runner_join(%pf_last62) : (ptr<@HalFence>)
+            ref.release %f_last62 : ref<@HalFence>
+            %st_pre63 = view.load %npu_blk[71] : view<768xi32> -> i32
+            %g_p63 = func.call @execute_3(%st_pre63, %residual, %metadata, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+            scf.yield %g_p63 : i64
+          }
+          %st_trim63_kv = view.load %npu_blk[593] : view<768xi32> -> i32
+          %g_kv63 = func.call @execute_6(%st_trim63_kv, %residual, %metadata, %origins, %state, %tokens, %p_io) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
           %ft = func.call @execute_7(%st_trim63, %residual, %metadata, %origins, %state, %tokens, %p_io, %outputs) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
           scf.yield %ft : i64
         } else {
+          // Join final Layer 63 NPU Down on GPU.
+          %last_dn_stage = scf.select %do_d2, %st_npu_dn_hi, %st_npu_dn : i32
+          %f_last = func.call @npu_runner_stage_fence(%last_dn_stage, %last_dn_hi) : (i32, i64) -> (ref<@HalFence>)
+          %pf_last = ref.borrow %f_last : ref<@HalFence> -> ptr<@HalFence>
+          func.call @npu_runner_join(%pf_last) : (ptr<@HalFence>)
+          ref.release %f_last : ref<@HalFence>
           %fn_full = scf.if %verify -> (i64) {
             %fv = func.call @execute_6(%st_finish_verify, %residual, %metadata, %p_io, %tokens, %committed, %results) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
             scf.yield %fv : i64

@@ -2873,13 +2873,11 @@ func.def inline @npu_ffn_swiglu_1024_hi_worker_owner(%a_own_ch: channel<tile<115
       low.invoke @npu_ffn_swiglu_1024_hi_mma_strip_first(%a_nbr_buf, %a_i32, %w_buf, %w0_i32, %c_buf, %c_nbr_i32) : (buffer, i32, buffer, i32, buffer, i32)
       func.call @npu_ffn_swiglu_1024_hi_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)
       channel.release %ar : read<tile<1152xi32>>
-      %an1 = index.add %aslot, %c1 : index
-      %anm = index.rem %an1, %c2 : index
+      %anm = index.sub %c1, %aslot : index
       scf.yield %anm : index
     }
     channel.release %wr0 : read<tile<4608xi32>>
-    %ws1_t = index.add %ws_p, %c1 : index
-    %ws1 = index.rem %ws1_t, %c2 : index
+    %ws1 = index.sub %c1, %ws_p : index
     %ws_end, %as_end = scf.for %kc = [%c1 to %n_kc step %c1](%ws = %ws1 : index, %as_k = %as_after0 : index) -> (index, index) {
       %wr, %wv = channel.acquire %w_ch : channel<tile<4608xi32>> -> (read<tile<4608xi32>>, view<4608xi32>)
       %w_b = index.mul %ws, %w_rec_b : index
@@ -2900,13 +2898,11 @@ func.def inline @npu_ffn_swiglu_1024_hi_worker_owner(%a_own_ch: channel<tile<115
         low.invoke @npu_ffn_swiglu_1024_hi_mma_strip_acc(%a_nbr_buf, %a_i32, %w_buf, %w_i32, %c_buf, %c_nbr_i32) : (buffer, i32, buffer, i32, buffer, i32)
         func.call @npu_ffn_swiglu_1024_hi_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)
         channel.release %ar : read<tile<1152xi32>>
-        %an1 = index.add %aslot, %c1 : index
-        %anm = index.rem %an1, %c2 : index
+        %anm = index.sub %c1, %aslot : index
         scf.yield %anm : index
       }
       channel.release %wr : read<tile<4608xi32>>
-      %wn1 = index.add %ws, %c1 : index
-      %wnm = index.rem %wn1, %c2 : index
+      %wnm = index.sub %c1, %ws : index
       scf.yield %wnm, %as_next : index, index
     }
     %po = index.scale %pan, %h_pan_b : index, offset -> offset
@@ -3086,13 +3082,11 @@ func.def inline @npu_ffn_swiglu_1024_hi_worker_peer(%a_own_ch: channel<tile<1152
       low.invoke @npu_ffn_swiglu_1024_hi_mma_strip_first(%a_nbr_buf, %a_i32, %w_buf, %w0_i32, %c_buf, %c_nbr_i32) : (buffer, i32, buffer, i32, buffer, i32)
       func.call @npu_ffn_swiglu_1024_hi_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)
       channel.release %ar : read<tile<1152xi32>>
-      %an1 = index.add %aslot, %c1 : index
-      %anm = index.rem %an1, %c2 : index
+      %anm = index.sub %c1, %aslot : index
       scf.yield %anm : index
     }
     channel.release %wr0 : read<tile<4608xi32>>
-    %ws1_t = index.add %ws_p, %c1 : index
-    %ws1 = index.rem %ws1_t, %c2 : index
+    %ws1 = index.sub %c1, %ws_p : index
     %ws_end, %as_end = scf.for %kc = [%c1 to %n_kc step %c1](%ws = %ws1 : index, %as_k = %as_after0 : index) -> (index, index) {
       %wr, %wv = channel.acquire %w_ch : channel<tile<4608xi32>> -> (read<tile<4608xi32>>, view<4608xi32>)
       %w_b = index.mul %ws, %w_rec_b : index
@@ -3113,13 +3107,11 @@ func.def inline @npu_ffn_swiglu_1024_hi_worker_peer(%a_own_ch: channel<tile<1152
         low.invoke @npu_ffn_swiglu_1024_hi_mma_strip_acc(%a_nbr_buf, %a_i32, %w_buf, %w_i32, %c_buf, %c_nbr_i32) : (buffer, i32, buffer, i32, buffer, i32)
         func.call @npu_ffn_swiglu_1024_hi_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)
         channel.release %ar : read<tile<1152xi32>>
-        %an1 = index.add %aslot, %c1 : index
-        %anm = index.rem %an1, %c2 : index
+        %anm = index.sub %c1, %aslot : index
         scf.yield %anm : index
       }
       channel.release %wr : read<tile<4608xi32>>
-      %wn1 = index.add %ws, %c1 : index
-      %wnm = index.rem %wn1, %c2 : index
+      %wnm = index.sub %c1, %ws : index
       scf.yield %wnm, %as_next : index, index
     }
     %mb_0 = index.constant 0 : index

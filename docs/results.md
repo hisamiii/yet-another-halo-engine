@@ -2,6 +2,55 @@
 
 Matched end-to-end benchmarks, hardware clock-free cycle microbenchmarks, fail-closed accuracy gate results, and discarded experiments for `Qwen3.8-27B-UD-IQ4_XS` on AMD Strix Halo (`gfx1151` + 8-column `xdna2`).
 
+## Wave 10: ERT Async NPU Egress, Stage D2/P1-D2 Overlap, Fatter Phase-1b Splits, L63 Q+FA Trim, and `1,339.7 tok/s` `pp2048` (2026-12-09)
+
+Targeted NPU microkernel, pipeline-overlap, Phase-1b rebalancing, and last-layer trim optimizations on top of Wave 9, pushing cooled `powercfg.py work` GPU+NPU `pp2048` throughput from **`1,296.9 tok/s` best / `1,280.5 tok/s` median** up to **`1,339.7 tok/s` (`1,528.7 ms`) best / `1,324.8 tok/s` (`1,546.0 ms`) median** (**`+42.8 tok/s` best / `+44.3 tok/s` median**, **`-50.5 ms` best / `-53.4 ms` median**, reaching **`~97.1%`** of the `SPL = 80 W` combined GPU+NPU silicon floor), while preserving strict **50/50 NPU FFN split (`8704 / 8704`)**, **0 persistent host RAM weight copies**, **3 minimal HRX patches**, exact W4A16/BFP16 precision, `DPM = auto`, and **10/10 fail-closed verification gates** passing with 0 new `dmesg` faults:
+
+- **ERT `CONFIGURATION` 100%-async NPU egress (`model/gen_npu_ffn.py`):**
+  - Replaced synchronous core-to-Shim peer-copy egress on all `mode in ("down", "proj")` NPU kernels with 32 uniform compute cores (zero peer copy, zero owner/peer asymmetry, zero egress wait) feeding 32 `DISTRIBUTION` `@<pfx>_c_fwd1` strands (`Core -> MemTile`, 4/col + 2 ingress = `6 <= 6` MemTile S2MM queues, `64 KB` MemTile C) drained by a single unrolled ERT `CONFIGURATION` `@<pfx>_ert_egress` strand (`grp2_sync` for `total_panels <= 60`, `grp1_all32` for `> 60`) in the exact drop-in production C layout.
+  - Replaced `index.add + index.rem %c2` with `index.sub %c1` across all workers.
+  - Live standalone `xdna://0` speedups (`powercfg.py work`): `p1_6144` `3.743 ms (34.42 TF)` -> **`3.335 ms (38.64 TF, peak 38.97)`** (`-0.408 ms/layer`), `p1_8192` **`4.270 ms (40.23 TF, peak 40.59)`**, `p1_12288` **`6.184 ms (41.67 TF, peak 41.90)`**, `dn_8704` `5.386 ms (33.89 TF)` -> **`4.662 ms (39.16 TF, peak 39.24)`** (`-0.724 ms/layer`), `qkv_3072` **`1.907 ms (33.79 TF)`**, `sw_1536_hi` **`7.145 ms (38.32 TF)`** vs `sw_q1 (2.561) + sw_hi (4.857) = 7.418 ms` (`-0.273 ms/layer`).
+- **Stage D2 (`dn_1536_lo` + `dn_512_hi`) & Stage P1-D2 on all 63 layers (`model/gen_npu_ffn.py`, `model/gen_gpu_bfp16_carrier.py`, `model/program/{prepare,npu_ffn_stages,epoch_dispatch}.loom`):**
+  - Splits Phase 2 `ffn_down` into `@npu_ffn_down_1536_lo` (`3.594 ms`, `38.09 TF`) + `@npu_ffn_down_512_hi` (`1.339 ms`, `34.07 TF`) so next-layer GPU `pre_a_lo` (`0..1536`) overlaps with NPU `dn_512_hi`.
+  - Splits Phase 1b projections into `q0(0..512)` + `hi(512..2048)` (`@npu_proj_512_6144_q0` + `@npu_proj_1536_6144_hi` on GDN; `@npu_proj_512_8192_q0` + `@npu_proj_1536_8192_hi` on ATTN) so GPU `post_q0(0..512)` overlaps 100% with NPU `p1_hi`, followed by `@npu_ffn_swiglu_512_q0` + single-dispatch **`@npu_ffn_swiglu_1536_hi`** (eliminating 48 NPU dispatches + 48 fences vs Wave 9's `512 + 512 + 1024`).
+- **Fatter Phase-1b NPU splits (`model/gen_npu_ffn.py`, `model/gen_ud_dispatch.py`, `model/program/kernel/attention_kv8_spans.loom`, `model/program/npu_ffn_stages.loom`):**
+  - **GDN (48 layers):** rebalanced `in_proj_qkv` from `8192 GPU / 2048 NPU` to **`7168 GPU / 3072 NPU`** (`@npu_proj_2048_3072`, replacing `npu_proj_2048_2048`).
+  - **Attention (15 layers on `do_half_post`):** rebalanced `attn_q` from `6144 GPU / 6144 NPU` to **`4096 GPU / 8192 NPU`** (`8h GPU / 16h NPU`, with `@qwen38_attention_query_prepare_8h_f16_spans` and `@qwen38_attention_query_prepare_hi16_bf16_f16_spans`). Whole-chunk / `<= 1024` / `use_npu_attn` paths cleanly retain `6144/6144`.
+- **Layer 63 full Q+FA trim (`model/program/kernel/attention_kv8_spans.loom`, `model/program/{npu_ffn_stages,prepare,epoch_dispatch}.loom`):**
+  - When `draft_depth = 0`, L62 runs `@qwen38_npu_layer_mid_last` (zero L63 weight packs) and L63 skips NPU `p1`, 2,047 Q rows, and 63/64 FlashAttention blocks: `@qwen38_npu_l63_trim_kv` computes full K+V+`kv_prepare` alongside 1-row `ud_proj_attn_q_decode[63, 1]`, followed by `@qwen38_npu_last_layer_trim_finish` (`@qwen38_attention_query_prepare_sel_f32_to_f16` + 1-block `@qwen38_attention_spans_f16_io_matrix_sel` + 1-row O+FFN+head; clean no-op when `sel_count == 0` on non-final chunks of `long_10k`).
+
+### Cooled-per-run `pp2048` (`powercfg.py work`, `DPM=auto`, `T_gfx <= 40.0 C`, `amdxdna pm=active`)
+
+All 5 timed runs cooled to `T_gfx <= 40.0 C` before a wake ping ensuring `amdxdna pm=active` and unique uncached exact `ptok = 2048` prefixes (`cached = 0`), with `powercfg.py stock` restored afterward:
+
+| run (`ptok = 2048`, Wave 10 final) | `tok/s` | wall `ms` | `sclk` (`MHz`) | `ipu` (`MHz`) | `fclk` (`MHz`) | APU W |
+|---|---:|---:|---:|---:|---:|---:|
+| run 1 | `1,320.8` | `1,550.6` | `1,605` | `1,774` | `1,976` | `73.8 W` |
+| run 2 | `1,332.3` | `1,537.2` | `1,608` | `1,775` | `1,978` | `74.4 W` |
+| run 3 (median) | **`1,324.8`** | **`1,546.0`** | `1,606` | `1,775` | `1,977` | `74.0 W` |
+| run 4 | `1,320.8` | `1,550.6` | `1,604` | `1,774` | `1,976` | `73.7 W` |
+| run 5 (best) | **`1,339.7`** | **`1,528.7`** | `1,606` | `1,775` | `1,977` | `75.2 W` |
+| **Wave 10 summary (5 runs)** | **`1,324.8` med / `1,339.7` best** | **`1,546.0` med / `1,528.7` best** | `~1,606` | `~1,775` | `~1,977` | `74.2 W` avg |
+| Wave 9 baseline (`512+512+1024`) | `1,280.5` med / `1,296.9` best | `1,599.4` med / `1,579.2` best | `~1,530` | `~1,790` | `~1,988` | `71.5 W` |
+
+### `SPL = 80 W` combined GPU+NPU roofline and FFN split sweep
+
+Under `powercfg.py work` (`SPL = 80 W`, `NPU turbo`, `DPM = auto`), `NPU turbo` (`ipu ~ 1,775-1,790 MHz`, `fclk ~ 1,977-1,988 MHz`) plus SoC consumes `~30-35 W`, leaving `~40-45 W` for the GPU (`sclk ~ 1,605-1,635 MHz`, `~37 TF`), matching the NPU's concurrent effective throughput (`~36-37 TF`). Sweeping the FFN split `I_npu` across `7168..10240` under identical cooled `SPL = 80 W` conditions confirms `8704 / 8704` is a razor-sharp 50/50 equilibrium (`T_gpu == T_npu`):
+
+| `I_npu` / `I_gpu` FFN split | best `tok/s` | best `ms` | bottleneck |
+|---|---:|---:|---|
+| `7168 / 10240` | `1,246.5` | `1,643.0` | GPU-bound |
+| `7680 / 9728` | `1,260.6` | `1,624.6` | GPU-bound |
+| `8192 / 9216` | `1,280.9` | `1,598.9` | GPU-bound |
+| **`8704 / 8704` (production)** | **`1,339.7`** | **`1,528.7`** | **balanced (`T_gpu == T_npu`)** |
+| `9216 / 8192` | `1,285.9` | `1,592.6` | NPU-bound |
+| `9728 / 7680` | `1,222.5` | `1,675.2` | NPU-bound |
+| `10240 / 7168` | `1,192.5` | `1,717.4` | NPU-bound |
+
+With `98.12 TFLOP` total GEMM work across 64 layers (`~73 TF` combined GPU+NPU under `SPL = 80 W`) plus `~140 ms` non-GEMM/runtime overhead, the physical `SPL = 80 W` floor is `~1,484 ms` (`~1,380 tok/s`) -- Wave 10 achieves **`97.1%`** of that floor (`1,528.7 ms` / `1,339.7 tok/s`). Reaching `1,600 tok/s` (`<= 1,280 ms`) would require `~90+ TF` sustained combined compute (`~120-130 W` sustained APU power, above `powercfg.py work`'s `SPL 80` cap).
+
+- **Discarded experiments during Wave 10:** `lookahead = 3` (`dn_8704` regressed `4.662 -> 4.810 ms`) and `lookahead = 4` (`54,326 B` core PMEM overflow, `ERR_XDNA_058`) in `_emit_mma_strip_fn`; SwiGLU 2-way pipelined `loop2` (`24 > 20 mbms` regs, `ERR_BACKEND_005`), `unroll2` (`18,002 > 16,384 B` PMEM, `ERR_XDNA_058`), and nested 3-loop zero-div/rem (`+0.033 ms` slower than 1-loop); direct `bf16` `vector.siluf`/`vector.tanhf` (`ERR_LOWERING_036`; AIE2P already lowers `f32` `vector.tanhf<afn>` to native `OP_NATIVE_BF16_TANH`); and `QKV 6144/4096` (slower than `7168/3072`).
+
 ## Wave 9: Hybrid GPU+NPU Pipeline Overlap, Fused Carriers, and `1,296.9 tok/s` `pp2048` (2026-12-08)
 
 Targeted hybrid GPU+NPU pipeline, carrier, and scheduling optimizations on top of Wave 8 (`c797ab4c`), pushing cooled `powercfg.py work` GPU+NPU `pp2048` throughput from **`1,091.8 tok/s` (`1,875.8 ms`)** up to **`1,296.9 tok/s` (`1,579.2 ms`) best / `1,280.5 tok/s` (`1,599.4 ms`) median** (**`+205.1 tok/s` / `+18.8%` / `-296.6 ms` / `-22.5 J`**), while preserving strict **50/50 NPU FFN split (`8704 / 8704`)**, **0 persistent host RAM weight copies**, **3 minimal HRX patches**, exact W4A16/BFP16 precision, `DPM = auto`, and **10/10 fail-closed verification gates** passing with 0 new `dmesg` faults:
@@ -229,20 +278,20 @@ Single XDNA dispatch processing all `12,288` query rows (`m_batches = 24` = 6 Q 
 | 65,536 | 113.24 | 84.93 | 56.4 (`7 x 8K`) | **-28.5 ms (100% hidden)** |
 | 131,072 | 225.49 | 169.12 | 121.0 (`15 x 8K`) | **-48.1 ms (100% hidden)** |
 
-## Fail-closed verification scorecard (Wave 7, 2026-12-08)
+## Fail-closed verification scorecard (Wave 10, 2026-12-09)
 
 | gate | result | key metrics |
 |---|---|---|
 | `gates/motif_check.py` | **7/7 PASS** | All 7 GGML format motifs `max_abs = 0.000e+00` on `rdna://0`, `--sanitizer=all` |
-| `gates/linear_check.py` | **42/42 PASS** | All 12 GGML formats (GEMV, WMMA, AF512, SwiGLU, 11 `kres_persist` tests) on `rdna://0`, `--sanitizer=all` |
-| `gates/kv8_check.py` | **4/4 PASS** | Prefill `cos = 0.99997861` (`rel_l2 = 6.542e-3`), decode `cos = 0.99997866`, `--sanitizer=all` |
-| `gates/npu_gemm_check.py` | **12/12 PASS** | Phase-1 `npu_proj` + Phase-2 `SwiGLU -> Down`, `cos = 0.99983-0.99997`, `DPM=auto` |
+| `gates/linear_check.py --sanitizer=all` | **42/42 PASS** | All 12 GGML formats (GEMV, WMMA, AF512, SwiGLU, 11 `kres_persist` tests) on `rdna://0`, `--sanitizer=all` |
+| `gates/kv8_check.py --sanitizer=all` | **4/4 PASS** | Prefill `cos = 0.99997861` (`rel_l2 = 6.542e-3`), decode `cos = 0.99997866`, `--sanitizer=all` |
+| `gates/npu_gemm_check.py` | **12/12 PASS** | All 12 formats end-to-end GPU->NPU(32-core ERT async egress)->GPU, `cos = 0.99983-0.99997`, `DPM=auto`, 0 new dmesg faults |
 | `gates/npu_attn_check.py` | **PASS** | Single-chunk `cos = 0.999941`, 2-chunk additivity `cos = 0.999941`, e2e paged 16K GPU+NPU (`T = 387`, GPU ASAN) **`cos = 0.999989`** (`0.999956` on NPU heads `18..23`), `DPM=auto`, 0 new dmesg faults |
-| `gates/npu_pingpong_check.py` | **PASS** | 1000 + 100 post-5.5s-autosuspend iterations bit-exact (`234.7 us/iter`), negative fail-closed check, `DPM=auto`, 0 new dmesg faults |
-| `gates/parity_check.py --compare-npu --require-auto-dpm` | **5/5 PASS** | `math_short`, `code_py`, `needle_2k`, `long_10k` (`11,764` tok hitting NPU FA) all `exact=True`; `long_2k` `jacc=0.33`, `DPM=auto` |
-| `gates/parity_check.py --require-auto-dpm` (vs frozen `yah_server`) | **3/3 PASS** | `math_short` and `code_py` exact `1.00`, `long_2k` 47-char common prefix, `DPM=auto` |
-| `gates/npu_stress_check.py --preset chat-npu --runs 50` | **50/50 PASS** | 50 hybrid runs incl. 5.5s NPU autosuspend (`91.2 s`), `DPM=auto`, 0 new dmesg faults |
-| `gates/serve_api_check.py --preset chat-npu` | **8/8 PASS** | `/health`, `/v1/models`, `/v1/status`, `--ui`, `/v1/chat/completions`, `/v1/responses` (sync+SSE+reasoning), prefix cache (`cached_tokens=558`), tool calling, `DPM=auto` |
+| `gates/npu_pingpong_check.py` | **PASS** | 1000 + 100 post-5.5s-autosuspend iterations bit-exact (`252.1 us/iter`), negative fail-closed check, `DPM=auto`, 0 new dmesg faults |
+| `gates/parity_check.py --compare-npu --require-auto-dpm` | **5/5 PASS** | `math_short`, `code_py`, `needle_2k`, `long_10k` (`11,764` tok hitting NPU FA) all `exact=True`; `long_2k` `jacc=0.72`, `DPM=auto` |
+| `gates/parity_check.py --require-auto-dpm` (vs frozen `yah_server`) | **3/3 PASS** | `math_short` (`31/31`), `code_py` (`179/179`), and `long_2k` (`308/308` chars) all `exact=True` (`1.00`), `DPM=auto` |
+| `gates/npu_stress_check.py --runs 50` | **50/50 PASS** | 50 hybrid `chat-npu` runs incl. 5.5s NPU autosuspend (`84.3 s`), `DPM=auto`, 0 new dmesg faults |
+| `gates/serve_api_check.py` | **8/8 PASS** | `/health`, `/v1/models`, `/v1/status`, `--ui`, `/v1/chat/completions`, `/v1/responses` (sync+SSE+reasoning), prefix cache (`cached_tokens=558`), tool calling (`chat-npu`), `DPM=auto` |
 
 ## Experiments tried and discarded
 

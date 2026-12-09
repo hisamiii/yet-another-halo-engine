@@ -502,7 +502,8 @@ def main() -> None:
         "",
         "command.def public target(@qwen38_execution) @ud_pack_p1_bfp16(%layer: index, %k: index, %n_out: index) launch(%parameters: buffer, %w_bfp16: buffer) where [range(%layer, 0, 64)] {",
         "  %c0 = index.constant 0 : index",
-        "  %c6144 = index.constant 6144 : index",
+        "  %c12288 = index.constant 12288 : index",
+        "  %q_row_start = index.sub %c12288, %n_out : index",
         "  scf.switch %layer {",
     ]
     for layer in range(64):
@@ -511,7 +512,7 @@ def main() -> None:
             row_start = "%c0"
         elif layer in attn_q_by_layer:
             _, tname, qtype, nbytes, _, _ = attn_q_by_layer[layer]
-            row_start = "%c6144"
+            row_start = "%q_row_start"
         else:
             continue
         pp1 = f"gpu_pack_w_p1_{qtype.lower()}"
@@ -591,11 +592,12 @@ def main() -> None:
         "}",
     ]
 
-    # GPU GGML -> BFP16EBS8 carrier for GDN attn_qkv high rows [8192..10240) (K=5120, N=2048)
+    # GPU GGML -> BFP16EBS8 carrier for GDN attn_qkv high rows [10240-n_out..10240)
     lines += [
         "",
         "command.def public target(@qwen38_execution) @ud_pack_qkv_hi_bfp16(%layer: index, %k: index, %n_out: index) launch(%parameters: buffer, %w_bfp16: buffer) where [range(%layer, 0, 64)] {",
-        "  %c8192 = index.constant 8192 : index",
+        "  %c10240 = index.constant 10240 : index",
+        "  %row_start = index.sub %c10240, %n_out : index",
         "  scf.switch %layer {",
     ]
     for layer, (_, qname, qtype, qbytes, _, _) in sorted(attn_qkv_by_layer.items()):
@@ -603,7 +605,7 @@ def main() -> None:
         lines += [
             f"    case {layer} {{",
             f'      %wq = command.parameter %parameters, "{qname}" : view<{qbytes}xi8>',
-            f"      kernel.launch @{pp1}[%k, %n_out](%k, %n_out, %c8192, %wq, %w_bfp16) : [index, index](index, index, index, view<{qbytes}xi8>, buffer)",
+            f"      kernel.launch @{pp1}[%k, %n_out](%k, %n_out, %row_start, %wq, %w_bfp16) : [index, index](index, index, index, view<{qbytes}xi8>, buffer)",
             "    }",
         ]
     lines += [

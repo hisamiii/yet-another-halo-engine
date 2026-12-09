@@ -253,11 +253,11 @@ func.def public @text_encode_epoch_v2(%control_state: buffer, %plan: buffer, %in
     %_pkt_cap, %prov_off = func.call @qwen38.control_context(%control_state) : (buffer) -> (i64, offset)
     %npu_rel = index.constant 112 : offset
     %npu_off = index.add %prov_off, %npu_rel : offset
-    %npu_blk = buffer.view %control_state[%npu_off] : buffer -> view<640xi32>
+    %npu_blk = buffer.view %control_state[%npu_off] : buffer -> view<768xi32>
     %span0_pos = view.load %requests[%c0, 1] : view<[%first]x9xi32> -> i32
-    view.store %first_count, %npu_blk[275] : i32, view<640xi32>
-    view.store %span0_pos, %npu_blk[276] : i32, view<640xi32>
-    view.store %first_tokens, %npu_blk[277] : i32, view<640xi32>
+    view.store %first_count, %npu_blk[275] : i32, view<768xi32>
+    view.store %span0_pos, %npu_blk[276] : i32, view<768xi32>
+    view.store %first_tokens, %npu_blk[277] : i32, view<768xi32>
   }
   %state_bytes = buffer.length %control_state
   %transfer_bytes = func.call pure @qwen38.transfer_bytes() : () -> (offset)
