@@ -100,10 +100,11 @@ def emit() -> str:
     e("}")
     e("")
 
-    # Kernel 1: GPU F16 activation -> NPU 4-M-group TK=256 BFP16EBS8 A layout (single 512-row slice for unit gate).
+    # Kernel 1: GPU F16 activation -> NPU BFP16EBS8 A layout (unit gate helpers).
     # Production prefill uses the fused rmsnorm+pack_a and unpack_down+rmsnorm+pack_a kernels below.
-    for kname, m_batches, is_half in [
-        ("gpu_pack_a_bfp16_512", 1, False),
+    for kname, m_batches, is_half, is_tk512 in [
+        ("gpu_pack_a_bfp16_512", 1, False, False),
+        ("gpu_pack_a_bfp16_p1_512", 1, False, True),
     ]:
         e(f'kernel.def target(@npu_carrier_wave32) export("{kname}") @{kname}(%k: index) {{')
         e("  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index")
@@ -205,17 +206,26 @@ def emit() -> str:
             e(f"  %bo{s} = index.cast %bo{s}_idx : index to offset")
             e(f"  func.call @bfp16_encode8_store(%v{s}, %lds, %bo{s}) : (vector<8xf16>, buffer, offset)")
         e("  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)")
-        if is_half:
+        if is_tk512:
+            e("  %k_chunks512 = index.div %k_chunks, %c2 : index")
+            e("  %kc512 = index.div %kc, %c2 : index")
+            e("  %sub_kc = index.rem %kc, %c2 : index")
+            e("  %wg_mt = index.madd %mt_col, %k_chunks512, %kc512 : index")
+            e("  %wg_mp = index.madd %wg_mt, %c4, %as : index")
+            e("  %wg_ord = index.madd %wg_mp, %c2, %sub_kc : index")
+        elif is_half:
             e("  %c_mb = index.constant 4 : index")
             e("  %mt_mb = index.madd %mt_col, %c_mb, %mb : index")
             e("  %wg_mt = index.madd %mt_mb, %k_chunks, %kc : index")
+            e("  %wg_ord = index.madd %wg_mt, %c4, %as : index")
         elif m_batches > 1:
             e(f"  %c_mb = index.constant {m_batches} : index")
             e("  %mt_mb = index.madd %mt_col, %c_mb, %mb : index")
             e("  %wg_mt = index.madd %mt_mb, %k_chunks, %kc : index")
+            e("  %wg_ord = index.madd %wg_mt, %c4, %as : index")
         else:
             e("  %wg_mt = index.madd %mt_col, %k_chunks, %kc : index")
-        e("  %wg_ord = index.madd %wg_mt, %c4, %as : index")
+            e("  %wg_ord = index.madd %wg_mt, %c4, %as : index")
         e("  %out_off = index.scale %wg_ord, %lds_bytes : index, offset -> offset")
         e("  %lds_local = buffer.assume.memory_space<workgroup> %lds : buffer")
         e("  %lds_i32 = buffer.view %lds_local[%origin] : buffer -> view<1152xi32>")
@@ -241,6 +251,7 @@ def emit() -> str:
     e("  %is_up = index.assume %is_up_arg [range(%is_up_arg, 0, 1)] : index")
     e("  %c0 = index.constant 0 : index")
     e("  %c1 = index.constant 1 : index")
+    e("  %c2 = index.constant 2 : index")
     e("  %c4 = index.constant 4 : index")
     e("  %c8 = index.constant 8 : index")
     e("  %c9 = index.constant 9 : index")
@@ -322,6 +333,8 @@ def emit() -> str:
     e("  %i_npu = index.assume %i_npu_arg [range(%i_npu_arg, 256, 32768), multiple_of(%i_npu_arg, 256)] : index")
     e("  %c0 = index.constant 0 : index")
     e("  %c1 = index.constant 1 : index")
+    e("  %c2 = index.constant 2 : index")
+    e("  %c3_e = index.constant 3 : index")
     e("  %c4 = index.constant 4 : index")
     e("  %c5 = index.constant 5 : index")
     e("  %c8 = index.constant 8 : index")
@@ -331,10 +344,12 @@ def emit() -> str:
     e("  %c72 = index.constant 72 : index")
     e("  %c144 = index.constant 144 : index")
     e("  %c256 = index.constant 256 : index")
+    e("  %c576 = index.constant 576 : index")
     e("  %c1152 = index.constant 1152 : index")
     e("  %c4608 = index.constant 4608 : index")
     e("  %c9216 = index.constant 9216 : index")
     e("  %origin = index.constant 0 : offset")
+    e("  %half_bytes = index.constant 9216 : offset")
     e("  %pair_bytes = index.constant 18432 : offset")
     e("  %k_chunks = index.div %k, %c256 : index")
     e("  %n_panels = index.div %i_npu, %c256 : index")
@@ -395,7 +410,7 @@ def emit() -> str:
 
     # Template body for GGML -> BFP16EBS8 2-batch W_down carrier (TK=256 = 1 GGML macro-block!).
     # W_dn layout: [ns 0..7][k_half 0..1][panel 0..N/512-1][kc 0..K_half/256-1][np 0..3][k_step 0..31][half 0..1][r0 0..7][9 B]
-    # 256 threads/WG handle 1 (ns, k_half, panel, kc) = 64 rows x 256 K = 18432 B (4608 i32 = 18 i32/thread).
+    # 256 threads/WG handle 1 (ns, k_half, panel, kc) = 64 rows x 256 K = 18432 B (1152 v4i32 b128 stores).
     e("template.decl @npu.pack_w_down.body(%fmt: index, %block_bytes: offset, %k_total: index, %k_start: index, %k_npu: index, %n_out: index, %w_ggml: buffer, %w_bfp16: buffer)")
     e("")
     e("template.def<@npu.pack_w_down.body> device @npu_pack_w_down_body(%fmt: index, %block_bytes: offset, %k_total_arg: index, %k_start_arg: index, %k_npu_arg: index, %n_out_arg: index, %w_arg: buffer, %out_arg: buffer) {")
@@ -489,37 +504,43 @@ def emit() -> str:
     e("}")
     e("")
 
-    # Kernel 3b: 1-batch GGML -> BFP16EBS8 weight carrier for Phase-1 NPU projections (K=5120, N=6144, row_start).
-    # Layout: [ns 0..7][panel 0..N/512-1][kc 0..K/256-1][np 0..3][k_step 0..31][half 0..1][r0 0..7][9 B].
+    # Kernel 3b: 1-K-batch S_W=2 (tn_c=64, 32 rows/col, 256 cols/panel, TK=512) GGML -> BFP16EBS8 weight carrier
+    # for TK=512 Phase-1 NPU projections (K=5120 -> 10x512, N=5120/6144/12288, row_start).
+    # Layout: [col_w 0..7][panel 0..N/256-1][kc512 0..K/512-1][np 0..1][sub_kc 0..1][k_step 0..31][half 0..1][r0 0..7][9 B].
     e("template.decl @npu.pack_w_p1.body(%fmt: index, %block_bytes: offset, %k: index, %n_out: index, %row_start: index, %w_ggml: buffer, %w_bfp16: buffer)")
     e("")
     e("template.def<@npu.pack_w_p1.body> device @npu_pack_w_p1_body(%fmt: index, %block_bytes: offset, %k_arg: index, %n_out_arg: index, %row_start_arg: index, %w_arg: buffer, %out_arg: buffer) {")
     e("  %w, %out = buffer.assume.noalias %w_arg, %out_arg : buffer, buffer")
-    e("  %k = index.assume %k_arg [range(%k_arg, 256, 32768), multiple_of(%k_arg, 256)] : index")
-    e("  %n_out = index.assume %n_out_arg [range(%n_out_arg, 512, 32768), multiple_of(%n_out_arg, 512)] : index")
-    e("  %row_start = index.assume %row_start_arg [range(%row_start_arg, 0, 32768), multiple_of(%row_start_arg, 512)] : index")
+    e("  %k = index.assume %k_arg [range(%k_arg, 512, 32768), multiple_of(%k_arg, 512)] : index")
+    e("  %n_out = index.assume %n_out_arg [range(%n_out_arg, 256, 32768), multiple_of(%n_out_arg, 256)] : index")
+    e("  %row_start = index.assume %row_start_arg [range(%row_start_arg, 0, 32768), multiple_of(%row_start_arg, 256)] : index")
     e("  %c0 = index.constant 0 : index")
     e("  %c1 = index.constant 1 : index")
+    e("  %c2 = index.constant 2 : index")
     e("  %c4 = index.constant 4 : index")
     e("  %c8 = index.constant 8 : index")
     e("  %c9 = index.constant 9 : index")
     e("  %c16 = index.constant 16 : index")
-    e("  %c18 = index.constant 18 : index")
     e("  %c32 = index.constant 32 : index")
-    e("  %c64 = index.constant 64 : index")
     e("  %c72 = index.constant 72 : index")
     e("  %c144 = index.constant 144 : index")
     e("  %c256 = index.constant 256 : index")
+    e("  %c288 = index.constant 288 : index")
     e("  %c512 = index.constant 512 : index")
     e("  %c4608 = index.constant 4608 : index")
     e("  %origin = index.constant 0 : offset")
-    e("  %lds_bytes = index.constant 18432 : offset")
+    e("  %tile_bytes = index.constant 4608 : offset")
+    e("  %lds_bytes = index.constant 9216 : offset")
+    e("  %rec_bytes = index.constant 18432 : offset")
     e("  %n_kc = index.div %k, %c256 : index")
-    e("  %n_panels = index.div %n_out, %c512 : index")
+    e("  %n_kc512 = index.div %k, %c512 : index")
+    e("  %n_panels = index.div %n_out, %c256 : index")
     e("  %row_bytes = index.scale %n_kc, %block_bytes : index, offset -> offset")
-    e("  %kc = kernel.workgroup.id<x> : index")
+    e("  %k_idx = kernel.workgroup.id<x> : index")
     e("  %panel = kernel.workgroup.id<y> : index")
-    e("  %ns = kernel.workgroup.id<z> : index")
+    e("  %col_w = kernel.workgroup.id<z> : index")
+    e("  %kc512 = index.div %k_idx, %c2 : index")
+    e("  %sub_kc = index.rem %k_idx, %c2 : index")
     e("  %t0 = kernel.workitem.id<x> : index")
     e("  %t = index.assume %t0 [range(%t0, 0, 255)] : index")
     e("  %row32 = index.div %t, %c8 : index")
@@ -529,47 +550,47 @@ def emit() -> str:
     e("  %row16 = index.rem %row32, %c16 : index")
     e("  %half = index.div %row16, %c8 : index")
     e("  %r0 = index.rem %row16, %c8 : index")
-    e("  %p_row = index.madd %panel, %c512, %row_start : index")
-    e("  %ns_row = index.madd %ns, %c64, %p_row : index")
+    e("  %p_row = index.madd %panel, %c256, %row_start : index")
+    e("  %col_row = index.madd %col_w, %c32, %p_row : index")
+    e("  %w_row = index.add %col_row, %row32 : index")
+    e("  %w_orig = index.scale %w_row, %row_bytes : index, offset -> offset")
+    e("  %h0, %h1 = template.apply<@ggml.ud.load_group32_f16>(%fmt, %w, %w_orig, %k_idx, %group) : (index, buffer, offset, index, index) -> (vector<16xf16>, vector<16xf16>)")
     e("  %lds = buffer.alloca<workgroup> align(16) %lds_bytes : buffer")
     e("  %k_step_base = index.mul %grp8, %c4 : index")
-    e("  %half_r0 = index.madd %r0, %c9, %c0 : index")
-    e("  %hr_off = index.madd %half, %c72, %half_r0 : index")
-    for rh in range(2):
-        e(f"  %r_off_{rh} = index.constant {rh * 32} : index")
-        e(f"  %row64_{rh} = index.add %row32, %r_off_{rh} : index")
-        e(f"  %w_row_{rh} = index.add %ns_row, %row64_{rh} : index")
-        e(f"  %w_orig_{rh} = index.scale %w_row_{rh}, %row_bytes : index, offset -> offset")
-        e(f"  %h0_{rh}, %h1_{rh} = template.apply<@ggml.ud.load_group32_f16>(%fmt, %w, %w_orig_{rh}, %kc, %group) : (index, buffer, offset, index, index) -> (vector<16xf16>, vector<16xf16>)")
-        e(f"  %np_add_{rh} = index.constant {rh * 2} : index")
-        e(f"  %np_{rh} = index.add %np_loc, %np_add_{rh} : index")
-        e(f"  %base_{rh} = index.madd %np_{rh}, %c4608, %hr_off : index")
-        e(f"  %v0_{rh} = vector.slice %h0_{rh}[0] : vector<16xf16> -> vector<8xf16>")
-        e(f"  %v1_{rh} = vector.slice %h0_{rh}[8] : vector<16xf16> -> vector<8xf16>")
-        e(f"  %v2_{rh} = vector.slice %h1_{rh}[0] : vector<16xf16> -> vector<8xf16>")
-        e(f"  %v3_{rh} = vector.slice %h1_{rh}[8] : vector<16xf16> -> vector<8xf16>")
-        for s in range(4):
-            e(f"  %cs_{rh}_{s} = index.constant {s} : index")
-            e(f"  %ks_{rh}_{s} = index.add %k_step_base, %cs_{rh}_{s} : index")
-            e(f"  %bo_{rh}_{s}_idx = index.madd %ks_{rh}_{s}, %c144, %base_{rh} : index")
-            e(f"  %bo_{rh}_{s} = index.cast %bo_{rh}_{s}_idx : index to offset")
-            e(f"  func.call @bfp16_encode8_store(%v{s}_{rh}, %lds, %bo_{rh}_{s}) : (vector<8xf16>, buffer, offset)")
+    e("  %np_off = index.mul %np_loc, %c4608 : index")
+    e("  %half_off = index.madd %half, %c72, %np_off : index")
+    e("  %r0_off = index.madd %r0, %c9, %half_off : index")
+    e("  %v0 = vector.slice %h0[0] : vector<16xf16> -> vector<8xf16>")
+    e("  %v1 = vector.slice %h0[8] : vector<16xf16> -> vector<8xf16>")
+    e("  %v2 = vector.slice %h1[0] : vector<16xf16> -> vector<8xf16>")
+    e("  %v3 = vector.slice %h1[8] : vector<16xf16> -> vector<8xf16>")
+    for s in range(4):
+        e(f"  %cs_{s} = index.constant {s} : index")
+        e(f"  %ks_{s} = index.add %k_step_base, %cs_{s} : index")
+        e(f"  %bo_{s}_idx = index.madd %ks_{s}, %c144, %r0_off : index")
+        e(f"  %bo_{s} = index.cast %bo_{s}_idx : index to offset")
+        e(f"  func.call @bfp16_encode8_store(%v{s}, %lds, %bo_{s}) : (vector<8xf16>, buffer, offset)")
     e("  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)")
-    e("  %nsp = index.madd %ns, %n_panels, %panel : index")
-    e("  %nspk = index.madd %nsp, %n_kc, %kc : index")
-    e("  %out_off = index.scale %nspk, %lds_bytes : index, offset -> offset")
+    e("  %cp = index.madd %col_w, %n_panels, %panel : index")
+    e("  %rec_idx = index.madd %cp, %n_kc512, %kc512 : index")
+    e("  %rec_off = index.scale %rec_idx, %rec_bytes : index, offset -> offset")
+    e("  %sub_off = index.scale %sub_kc, %tile_bytes : index, offset -> offset")
+    e("  %out_off0 = index.add %rec_off, %sub_off : offset")
+    e("  %out_off1 = index.add %out_off0, %lds_bytes : offset")
     e("  %lds_local = buffer.assume.memory_space<workgroup> %lds : buffer")
-    e("  %lds_v4 = buffer.view %lds_local[%origin] : buffer -> view<1152x4xi32>")
-    e("  %out_v4 = buffer.view %out[%out_off] : buffer -> view<1152x4xi32>")
-    e("  %c5_e = index.constant 5 : index")
-    e("  %c1152 = index.constant 1152 : index")
-    e("  scf.for %j = [%c0 to %c5_e step %c1] unroll schedule(linear) {")
+    e("  %lds_v4_0 = buffer.view %lds_local[%origin] : buffer -> view<288x4xi32>")
+    e("  %lds_v4_1 = buffer.view %lds_local[%tile_bytes] : buffer -> view<288x4xi32>")
+    e("  %out_v4_0 = buffer.view %out[%out_off0] : buffer -> view<288x4xi32>")
+    e("  %out_v4_1 = buffer.view %out[%out_off1] : buffer -> view<288x4xi32>")
+    e("  scf.for %j = [%c0 to %c2 step %c1] unroll schedule(linear) {")
     e("    %idx = index.madd %j, %c256, %t : index")
-    e("    %ok = index.cmp ult, %idx, %c1152 : index")
+    e("    %ok = index.cmp ult, %idx, %c288 : index")
     e("    scf.if %ok {")
-    e("      %bi = index.assume %idx [range(%idx, 0, 1151)] : index")
-    e("      %w4 = vector.load %lds_v4[%bi, 0] : view<1152x4xi32> -> vector<4xi32>")
-    e("      vector.store %w4, %out_v4[%bi, 0] : vector<4xi32>, view<1152x4xi32>")
+    e("      %bi = index.assume %idx [range(%idx, 0, 287)] : index")
+    e("      %w4_0 = vector.load %lds_v4_0[%bi, 0] : view<288x4xi32> -> vector<4xi32>")
+    e("      vector.store %w4_0, %out_v4_0[%bi, 0] : vector<4xi32>, view<288x4xi32>")
+    e("      %w4_1 = vector.load %lds_v4_1[%bi, 0] : view<288x4xi32> -> vector<4xi32>")
+    e("      vector.store %w4_1, %out_v4_1[%bi, 0] : vector<4xi32>, view<288x4xi32>")
     e("    }")
     e("  }")
     e("  template.return")
@@ -579,14 +600,13 @@ def emit() -> str:
     # Export all 12 format carriers for W_p1, W_gu half, and W_down.
     for fname, fid, bb in FORMATS:
         e(f'kernel.def target(@npu_carrier_wave32) export("gpu_pack_w_p1_{fname}") @gpu_pack_w_p1_{fname}(%k: index, %n_out: index) {{')
-        e("  %bk = index.assume %k [range(%k, 256, 32768), multiple_of(%k, 256)] : index")
-        e("  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index")
+        e("  %bk = index.assume %k [range(%k, 512, 32768), multiple_of(%k, 512)] : index")
+        e("  %bn = index.assume %n_out [range(%n_out, 256, 32768), multiple_of(%n_out, 256)] : index")
         e("  %c1 = index.constant 1 : index")
         e("  %c8 = index.constant 8 : index")
         e("  %c256 = index.constant 256 : index")
-        e("  %c512 = index.constant 512 : index")
         e("  %k_chunks = index.div %bk, %c256 : index")
-        e("  %n_panels = index.div %bn, %c512 : index")
+        e("  %n_panels = index.div %bn, %c256 : index")
         e("  kernel.launch.config workgroups(%k_chunks, %n_panels, %c8) workgroup_size(%c256, %c1, %c1) : index")
         e("} launch(%k: index, %n_out: index, %row_start: index, %w: buffer, %out: buffer) {")
         e(f"  %fmt = index.constant {fid} : index")
@@ -651,8 +671,8 @@ def emit() -> str:
         e("}")
         e("")
 
-    # Kernel 4: Unpack 2-batch NPU C_down (BF16 tiled) and sum both K-halves + residual into F32 residual[live_rows, n_out].
-    # _512 (m_batches=1 for unit gate) and _2048 (single-launch m_batches=4 for final layer L=63).
+    # Kernel 4: Unpack 2-batch S_A=2 (128x64, 512 cols/panel) NPU C_down (BF16 tiled) and sum both K-halves
+    # + residual into F32 residual[live_rows, n_out].
     for kname, m_batches in [("gpu_unpack_c_down_bf16_residual_512", 1), ("gpu_unpack_c_down_bf16_residual_2048", 4)]:
         e(f'kernel.def target(@npu_carrier_wave32) export("{kname}") @{kname}(%n_out: index) {{')
         e("  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index")
@@ -772,7 +792,10 @@ def emit() -> str:
         e("")
 
     # Helper: emit the shared fused BFP16EBS8 pack-A tail (reusing LDS[8192..12800)) + dead-WG zero-pad.
-    def emit_fused_pack_a_epilogue(a_buf_var: str):
+    # tk512_a=False: TK=256 layout [mt_col 0..7][mb 0..3][kc256 0..19][as 0..3][4608 B] (SwiGLU).
+    # tk512_a=True:  TK=512 layout [mt_col 0..7][mb 0..3][kc512 0..9][as 0..3][sub_kc 0..1][4608 B] (Phase-1b).
+    def emit_fused_pack_a_epilogue(a_buf_var: str, tk512_a: bool = False):
+        kc_stride_c = "%c1152" if tk512_a else "%c4608"
         e("    %bfp_lds_i32 = buffer.view %lds_loc[%bfp_off] : buffer -> view<1152xi32>")
         e("    %dp_o = index.div %o_ksub, %c16 : index")
         e("    %kt_in = index.rem %o_ksub, %c16 : index")
@@ -795,7 +818,7 @@ def emit() -> str:
                 e(f"    %rm_j{j} = index.rem %wj{j}, %c576 : index")
                 e(f"    %ks_j{j} = index.div %rm_j{j}, %c18 : index")
                 e(f"    %iw_j{j} = index.rem %rm_j{j}, %c18 : index")
-                e(f"    %o0_j{j} = index.mul %dp_j{j}, %c4608 : index")
+                e(f"    %o0_j{j} = index.mul %dp_j{j}, {kc_stride_c} : index")
                 e(f"    %o1_j{j} = index.madd %ks_j{j}, %c36, %o0_j{j} : index")
                 e(f"    %off_j{j} = index.add %o1_j{j}, %iw_j{j} : index")
             else:
@@ -804,7 +827,7 @@ def emit() -> str:
                 e(f"    %rm_j{j} = index.sub %wj{j}_c, %c576 : index")
                 e(f"    %ks_j{j} = index.div %rm_j{j}, %c18 : index")
                 e(f"    %iw_j{j} = index.rem %rm_j{j}, %c18 : index")
-                e(f"    %o1_j{j} = index.madd %ks_j{j}, %c36, %c4608 : index")
+                e(f"    %o1_j{j} = index.madd %ks_j{j}, %c36, {kc_stride_c} : index")
                 e(f"    %off_j{j} = index.add %o1_j{j}, %iw_j{j} : index")
         e("    %z4h = vector.splatf 0.0 : vector<4xf16>")
         e("    scf.for %g = [%c0 to %c10 step %c1] unroll {")
@@ -829,9 +852,14 @@ def emit() -> str:
         e("      vector.store %v8, %out_tiled[%t_tile, %o_ktile, %o_tin, %o_kin] : vector<8xf16>, view<[%t_tiles]x320x16x16xf16>")
         e("      func.call @bfp16_encode8_store(%v8, %lds, %bo_off) : (vector<8xf16>, buffer, offset)")
         e("      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)")
-        e("      %wg_mt_g = index.add %wg_base_mt, %p_base : index")
-        e("      %wg_ord_g = index.madd %wg_mt_g, %c4, %as : index")
-        e("      %dst_g0 = index.mul %wg_ord_g, %c1152 : index")
+        if tk512_a:
+            e("      %wg_mt_g = index.add %wg_base_mt512, %g : index")
+            e("      %wg_ord_g = index.madd %wg_mt_g, %c4, %as : index")
+            e("      %dst_g0 = index.mul %wg_ord_g, %c2304 : index")
+        else:
+            e("      %wg_mt_g = index.add %wg_base_mt, %p_base : index")
+            e("      %wg_ord_g = index.madd %wg_mt_g, %c4, %as : index")
+            e("      %dst_g0 = index.mul %wg_ord_g, %c1152 : index")
         e("      %dst_g = index.madd %t_half, %c18, %dst_g0 : index")
         for j in range(3):
             if j < 2:
@@ -850,11 +878,18 @@ def emit() -> str:
         e("      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)")
         e("    }")
 
-    def emit_dead_wg_zero_pad(a_buf_var: str):
+    def emit_dead_wg_zero_pad(a_buf_var: str, tk512_a: bool = False):
         e("    %zero32 = scalar.constant 0 : i32")
         e("    scf.for %kc_z = [%c0 to %c20 step %c1] {")
-        e("      %wg_mt_z = index.add %wg_base_mt, %kc_z : index")
-        e("      %wg_ord_z = index.madd %wg_mt_z, %c4, %as : index")
+        if tk512_a:
+            e("      %kc512_z = index.div %kc_z, %c2 : index")
+            e("      %sub_z = index.rem %kc_z, %c2 : index")
+            e("      %wg_mt_z = index.add %wg_base_mt512, %kc512_z : index")
+            e("      %wg_mp_z = index.madd %wg_mt_z, %c4, %as : index")
+            e("      %wg_ord_z = index.madd %wg_mp_z, %c2, %sub_z : index")
+        else:
+            e("      %wg_mt_z = index.add %wg_base_mt, %kc_z : index")
+            e("      %wg_ord_z = index.madd %wg_mt_z, %c4, %as : index")
         e("      %dst_z0 = index.mul %wg_ord_z, %c1152 : index")
         e("      %dst_z = index.madd %t_half, %c18, %dst_z0 : index")
         for jz in range(2):
@@ -919,6 +954,7 @@ def emit() -> str:
         e("  %c2304 = index.constant 2304 : index")
         e("  %c4608 = index.constant 4608 : index")
         e("  %c8192 = index.constant 8192 : index")
+        e("  %c9216 = index.constant 9216 : index")
         e("  %origin = index.constant 0 : offset")
         e("  %bfp_off = index.constant 8192 : offset")
         e("  %u16_stride = index.constant 2 : offset")
@@ -954,6 +990,7 @@ def emit() -> str:
         e("  %mt_col = index.madd %g_blk, %c2, %parity : index")
         e("  %mt_mb = index.madd %mt_col, %c4, %mb : index")
         e("  %wg_base_mt = index.mul %mt_mb, %c20 : index")
+        e("  %wg_base_mt512 = index.mul %mt_mb, %c10 : index")
         e("  %thread0 = kernel.workitem.id<x> : index")
         e("  %thread = index.assume %thread0 [range(%thread0, 0, 511)] : index")
         e("  %a_i32 = buffer.view %a_out[%origin] : buffer -> view<2949120xi32>")
@@ -1080,20 +1117,22 @@ def emit() -> str:
         e("    %o_tin = index.add %t_half_off, %o_tin_loc : index")
         e("    %o_half = index.rem %o_rem, %c2 : index")
         e("    %o_kin = index.mul %o_half, %c8 : index")
-        emit_fused_pack_a_epilogue("%a_i32")
+        emit_fused_pack_a_epilogue("%a_i32", tk512_a=True)
         e("  } else {")
-        emit_dead_wg_zero_pad("%a_i32")
+        emit_dead_wg_zero_pad("%a_i32", tk512_a=True)
         e("  }")
         e("  kernel.return")
         e("}")
         e("")
 
     # Kernel 4c: Fused RMSNorm -> fragment-major F16 norm_f16 AND BFP16EBS8 npu_a directly (H=5120).
-    # Emits full-2048 (256 WGs), half-1024 (128 WGs, post_hi), and qtr-512 (64 WGs, post_q0/post_q1).
-    for kname, wg_cnt, has_wg_base in [
-        ("gpu_rmsnorm_pack_a_f16_2048", 256, False),
-        ("gpu_rmsnorm_pack_a_f16_half", 128, True),
-        ("gpu_rmsnorm_pack_a_f16_qtr", 64, True),
+    # Emits full-2048 (256 WGs), half-1024 (128 WGs, post_hi), qtr-512 (64 WGs, post_q0/post_q1) for SwiGLU (TK=256),
+    # plus p1_2048 (TK=512 A layout) for Layer 0 Phase-1a!
+    for kname, wg_cnt, has_wg_base, tk512_a in [
+        ("gpu_rmsnorm_pack_a_f16_2048", 256, False, False),
+        ("gpu_rmsnorm_pack_a_f16_p1_2048", 256, False, True),
+        ("gpu_rmsnorm_pack_a_f16_half", 128, True, False),
+        ("gpu_rmsnorm_pack_a_f16_qtr", 64, True, False),
     ]:
         e(f'kernel.def target(@npu_carrier_wave32) export("{kname}") @{kname}() {{')
         e("  %c1 = index.constant 1 : index")
@@ -1128,6 +1167,7 @@ def emit() -> str:
         e("  %c2304 = index.constant 2304 : index")
         e("  %c4608 = index.constant 4608 : index")
         e("  %c8192 = index.constant 8192 : index")
+        e("  %c9216 = index.constant 9216 : index")
         e("  %origin = index.constant 0 : offset")
         e("  %bfp_off = index.constant 8192 : offset")
         e("  %red_off = index.constant 12800 : offset")
@@ -1162,6 +1202,7 @@ def emit() -> str:
         e("  %mt_col = index.madd %g_blk, %c2, %parity : index")
         e("  %mt_mb = index.madd %mt_col, %c4, %mb : index")
         e("  %wg_base_mt = index.mul %mt_mb, %c20 : index")
+        e("  %wg_base_mt512 = index.mul %mt_mb, %c10 : index")
         e("  %thread0 = kernel.workitem.id<x> : index")
         e("  %thread = index.assume %thread0 [range(%thread0, 0, 511)] : index")
         e("  %a_i32 = buffer.view %a_out[%origin] : buffer -> view<2949120xi32>")
@@ -1229,16 +1270,16 @@ def emit() -> str:
         e("    %o_tin = index.add %t_half_off, %o_tin_loc : index")
         e("    %o_half = index.rem %o_rem, %c2 : index")
         e("    %o_kin = index.mul %o_half, %c8 : index")
-        emit_fused_pack_a_epilogue("%a_i32")
+        emit_fused_pack_a_epilogue("%a_i32", tk512_a=tk512_a)
         e("  } else {")
-        emit_dead_wg_zero_pad("%a_i32")
+        emit_dead_wg_zero_pad("%a_i32", tk512_a=tk512_a)
         e("  }")
         e("  kernel.return")
         e("}")
         e("")
 
-    # Kernel 5: Unpack 1-batch NPU BF16 tiled output -> overwrite row-major F32/F16 dst[live_rows, n_out].
-    # Emits _f32_512 (unit gate), _f32_2048, and _f16_2048 (DNO16 GDN z_buf).
+    # Kernel 5: Unpack 1-K-batch S_W=2 (tm_c=64, tn_c=64, 256 cols/panel, TK=512) NPU BF16 tiled output
+    # -> overwrite row-major F32/F16 dst[live_rows, n_out].
     for kname, m_batches, out_f16 in [
         ("gpu_unpack_c_bf16_f32_512", 1, False),
         ("gpu_unpack_c_bf16_f32_2048", 4, False),
@@ -1248,18 +1289,19 @@ def emit() -> str:
         lds_cols = 72 if out_f16 else 68
         lds_bytes = 16 * lds_cols * (2 if out_f16 else 4)
         e(f'kernel.def target(@npu_carrier_wave32) export("{kname}") @{kname}(%n_out: index) {{')
-        e("  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index")
+        e("  %bn = index.assume %n_out [range(%n_out, 256, 32768), multiple_of(%n_out, 256)] : index")
         e("  %c1 = index.constant 1 : index")
+        e("  %c4 = index.constant 4 : index")
         e(f"  %cy = index.constant {4 * m_batches} : index")
         e("  %c8 = index.constant 8 : index")
         e("  %c128 = index.constant 128 : index")
-        e("  %c512 = index.constant 512 : index")
-        e("  %n_panels = index.div %bn, %c512 : index")
-        e("  %x_wgs = index.mul %n_panels, %c8 : index")
+        e("  %c256 = index.constant 256 : index")
+        e("  %n_panels = index.div %bn, %c256 : index")
+        e("  %x_wgs = index.mul %n_panels, %c4 : index")
         e("  kernel.launch.config workgroups(%x_wgs, %cy, %c8) workgroup_size(%c128, %c1, %c1) : index")
         e(f"}} launch(%control: buffer, %n_out_arg: index, %c_bf16: buffer, %dst_out: buffer) {{")
         e("  %c_in, %dst = buffer.assume.noalias %c_bf16, %dst_out : buffer, buffer")
-        e("  %n_out = index.assume %n_out_arg [range(%n_out_arg, 512, 32768), multiple_of(%n_out_arg, 512)] : index")
+        e("  %n_out = index.assume %n_out_arg [range(%n_out_arg, 256, 32768), multiple_of(%n_out_arg, 256)] : index")
         e("  %c0 = index.constant 0 : index")
         e("  %c1 = index.constant 1 : index")
         e("  %c2 = index.constant 2 : index")
@@ -1268,6 +1310,7 @@ def emit() -> str:
         e("  %c16 = index.constant 16 : index")
         e("  %c32 = index.constant 32 : index")
         e("  %c128 = index.constant 128 : index")
+        e("  %c256 = index.constant 256 : index")
         e("  %c512 = index.constant 512 : index")
         e("  %c1024 = index.constant 1024 : index")
         e("  %origin = index.constant 0 : offset")
@@ -1275,7 +1318,7 @@ def emit() -> str:
         e("  %live_i32 = view.load %ctrl_view[0] : view<1xi32> -> i32")
         e("  %live_rows0 = index.cast %live_i32 : i32 to index")
         e("  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 2048)] : index")
-        e("  %n_panels = index.div %n_out, %c512 : index")
+        e("  %n_panels = index.div %n_out, %c256 : index")
         e("  %pm = kernel.workgroup.id<x> : index")
         e("  %y0_wg = kernel.workgroup.id<y> : index")
         if m_batches > 1:
@@ -1286,13 +1329,15 @@ def emit() -> str:
             e("  %r = index.assume %y0_wg [range(%y0_wg, 0, 3)] : index")
         e("  %col0_wg = kernel.workgroup.id<z> : index")
         e("  %col = index.assume %col0_wg [range(%col0_wg, 0, 7)] : index")
-        e("  %g = index.div %col, %c2 : index")
-        e("  %col_off = index.rem %col, %c2 : index")
-        e("  %ns0 = index.madd %col_off, %c4, %r : index")
-        e("  %ns = index.assume %ns0 [range(%ns0, 0, 7)] : index")
-        e("  %panel0 = index.div %pm, %c8 : index")
+        e("  %ns4 = index.div %col, %c2 : index")
+        e("  %mghi = index.rem %col, %c2 : index")
+        e("  %mg = index.madd %mghi, %c4, %r : index")
+        e("  %g = index.div %mg, %c2 : index")
+        e("  %parity = index.rem %mg, %c2 : index")
+        e("  %panel0 = index.div %pm, %c4 : index")
         e("  %panel = index.assume %panel0 [lt(%panel0, %n_panels)] : index")
-        e("  %m16 = index.rem %pm, %c8 : index")
+        e("  %as = index.rem %pm, %c4 : index")
+        e("  %m16_tok = index.madd %as, %c2, %parity : index")
         e("  %t0 = kernel.workitem.id<x> : index")
         e("  %t = index.assume %t0 [range(%t0, 0, 127)] : index")
         e("  %np = index.div %t, %c32 : index")
@@ -1317,7 +1362,7 @@ def emit() -> str:
         e("  %u16_stride = index.constant 2 : offset")
         e("  %sh16 = vector.splati 16 : vector<8xi32>")
         e("  %b0p = index.madd %cr_mb, %n_panels, %panel : index")
-        e("  %b0pm = index.madd %b0p, %c8, %m16 : index")
+        e("  %b0pm = index.madd %b0p, %c4, %as : index")
         e("  %b0_tile = index.mul %b0pm, %c1024 : index")
         e("  %b0_u16 = index.madd %t, %c8, %b0_tile : index")
         e("  %b0_off = index.scale %b0_u16, %u16_stride : index, offset -> offset")
@@ -1336,7 +1381,7 @@ def emit() -> str:
         e("  %col8 = index.rem %t, %c8 : index")
         e("  %col64 = index.mul %col8, %c8 : index")
         e("  %tok0 = index.mul %g, %c128 : index")
-        e("  %tok1 = index.madd %m16, %c16, %tok0 : index")
+        e("  %tok1 = index.madd %m16_tok, %c16, %tok0 : index")
         if m_batches > 1:
             e("  %tok_loc = index.add %tok1, %row16 : index")
             e("  %tok = index.madd %mb, %c512, %tok_loc : index")
@@ -1346,14 +1391,15 @@ def emit() -> str:
         e("  scf.if %tok_live {")
         e("    %btok = index.assume %tok [lt(%tok, %live_rows)] : index")
         e(f"    %v_lds = vector.load %lds_v[%row16, %col64] : view<16x{lds_cols}x{elem_ty}> -> vector<8x{elem_ty}>")
-        e(f"    %dv = buffer.view %dst[%origin] : buffer -> view<[%live_rows]x[%n_panels]x8x8x8x{elem_ty}>")
-        e(f"    vector.store %v_lds, %dv[%btok, %panel, %ns, %col8, 0] : vector<8x{elem_ty}>, view<[%live_rows]x[%n_panels]x8x8x8x{elem_ty}>")
+        e(f"    %dv = buffer.view %dst[%origin] : buffer -> view<[%live_rows]x[%n_panels]x4x8x8x{elem_ty}>")
+        e(f"    vector.store %v_lds, %dv[%btok, %panel, %ns4, %col8, 0] : vector<8x{elem_ty}>, view<[%live_rows]x[%n_panels]x4x8x8x{elem_ty}>")
         e("  }")
         e("  kernel.return")
         e("}")
         e("")
 
-    # Kernel 6: Single-launch M=2048 unpack 1-batch NPU BF16 tiled output -> overwrite strided slice dst[live_rows, col_offset .. col_offset+n_out).
+    # Kernel 6: Single-launch M=2048 unpack 1-K-batch S_W=2 (64x64, TK=512) NPU BF16 tiled output
+    # -> overwrite strided slice dst[live_rows, col_offset .. col_offset+n_out).
     for kname, out_f16 in [
         ("gpu_unpack_c_bf16_f32_strided_2048", False),
         ("gpu_unpack_c_bf16_f16_strided_2048", True),
@@ -1362,19 +1408,20 @@ def emit() -> str:
         lds_cols = 72 if out_f16 else 68
         lds_bytes = 16 * lds_cols * (2 if out_f16 else 4)
         e(f'kernel.def target(@npu_carrier_wave32) export("{kname}") @{kname}(%n_out: index) {{')
-        e("  %bn = index.assume %n_out [range(%n_out, 512, 32768), multiple_of(%n_out, 512)] : index")
+        e("  %bn = index.assume %n_out [range(%n_out, 256, 32768), multiple_of(%n_out, 256)] : index")
         e("  %c1 = index.constant 1 : index")
-        e("  %c16 = index.constant 16 : index")
+        e("  %c4 = index.constant 4 : index")
         e("  %c8 = index.constant 8 : index")
+        e("  %c16 = index.constant 16 : index")
         e("  %c128 = index.constant 128 : index")
-        e("  %c512 = index.constant 512 : index")
-        e("  %n_panels = index.div %bn, %c512 : index")
-        e("  %x_wgs = index.mul %n_panels, %c8 : index")
+        e("  %c256 = index.constant 256 : index")
+        e("  %n_panels = index.div %bn, %c256 : index")
+        e("  %x_wgs = index.mul %n_panels, %c4 : index")
         e("  kernel.launch.config workgroups(%x_wgs, %c16, %c8) workgroup_size(%c128, %c1, %c1) : index")
         e("} launch(%control: buffer, %n_out_arg: index, %dst_stride_arg: index, %col_off_arg: index, %c_bf16: buffer, %dst_out: buffer) {")
         e("  %c_in, %dst = buffer.assume.noalias %c_bf16, %dst_out : buffer, buffer")
-        e("  %n_out = index.assume %n_out_arg [range(%n_out_arg, 512, 32768), multiple_of(%n_out_arg, 512)] : index")
-        e("  %dst_stride = index.assume %dst_stride_arg [range(%dst_stride_arg, 512, 32768), multiple_of(%dst_stride_arg, 64)] : index")
+        e("  %n_out = index.assume %n_out_arg [range(%n_out_arg, 256, 32768), multiple_of(%n_out_arg, 256)] : index")
+        e("  %dst_stride = index.assume %dst_stride_arg [range(%dst_stride_arg, 256, 32768), multiple_of(%dst_stride_arg, 64)] : index")
         e("  %col_off = index.assume %col_off_arg [range(%col_off_arg, 0, 32768), multiple_of(%col_off_arg, 64)] : index")
         e("  %c0 = index.constant 0 : index")
         e("  %c1 = index.constant 1 : index")
@@ -1385,6 +1432,7 @@ def emit() -> str:
         e("  %c32 = index.constant 32 : index")
         e("  %c64 = index.constant 64 : index")
         e("  %c128 = index.constant 128 : index")
+        e("  %c256 = index.constant 256 : index")
         e("  %c512 = index.constant 512 : index")
         e("  %c1024 = index.constant 1024 : index")
         e("  %origin = index.constant 0 : offset")
@@ -1392,7 +1440,7 @@ def emit() -> str:
         e("  %live_i32 = view.load %ctrl_view[0] : view<1xi32> -> i32")
         e("  %live_rows0 = index.cast %live_i32 : i32 to index")
         e("  %live_rows = index.assume %live_rows0 [range(%live_rows0, 0, 2048)] : index")
-        e("  %n_panels = index.div %n_out, %c512 : index")
+        e("  %n_panels = index.div %n_out, %c256 : index")
         e("  %pm = kernel.workgroup.id<x> : index")
         e("  %y0_wg = kernel.workgroup.id<y> : index")
         e("  %y_wg = index.assume %y0_wg [range(%y0_wg, 0, 15)] : index")
@@ -1400,13 +1448,15 @@ def emit() -> str:
         e("  %r = index.rem %y_wg, %c4 : index")
         e("  %col0_wg = kernel.workgroup.id<z> : index")
         e("  %col = index.assume %col0_wg [range(%col0_wg, 0, 7)] : index")
-        e("  %g = index.div %col, %c2 : index")
-        e("  %col_off_c = index.rem %col, %c2 : index")
-        e("  %ns0 = index.madd %col_off_c, %c4, %r : index")
-        e("  %ns = index.assume %ns0 [range(%ns0, 0, 7)] : index")
-        e("  %panel0 = index.div %pm, %c8 : index")
+        e("  %ns4 = index.div %col, %c2 : index")
+        e("  %mghi = index.rem %col, %c2 : index")
+        e("  %mg = index.madd %mghi, %c4, %r : index")
+        e("  %g = index.div %mg, %c2 : index")
+        e("  %parity = index.rem %mg, %c2 : index")
+        e("  %panel0 = index.div %pm, %c4 : index")
         e("  %panel = index.assume %panel0 [lt(%panel0, %n_panels)] : index")
-        e("  %m16 = index.rem %pm, %c8 : index")
+        e("  %as = index.rem %pm, %c4 : index")
+        e("  %m16_tok = index.madd %as, %c2, %parity : index")
         e("  %t0 = kernel.workitem.id<x> : index")
         e("  %t = index.assume %t0 [range(%t0, 0, 127)] : index")
         e("  %np = index.div %t, %c32 : index")
@@ -1427,7 +1477,7 @@ def emit() -> str:
         e("  %u16_stride = index.constant 2 : offset")
         e("  %sh16 = vector.splati 16 : vector<8xi32>")
         e("  %b0p = index.madd %cr_mb, %n_panels, %panel : index")
-        e("  %b0pm = index.madd %b0p, %c8, %m16 : index")
+        e("  %b0pm = index.madd %b0p, %c4, %as : index")
         e("  %b0_tile = index.mul %b0pm, %c1024 : index")
         e("  %b0_u16 = index.madd %t, %c8, %b0_tile : index")
         e("  %b0_off = index.scale %b0_u16, %u16_stride : index, offset -> offset")
@@ -1446,15 +1496,15 @@ def emit() -> str:
         e("  %col8 = index.rem %t, %c8 : index")
         e("  %col64 = index.mul %col8, %c8 : index")
         e("  %tok0 = index.mul %g, %c128 : index")
-        e("  %tok1 = index.madd %m16, %c16, %tok0 : index")
+        e("  %tok1 = index.madd %m16_tok, %c16, %tok0 : index")
         e("  %tok_loc = index.add %tok1, %row16 : index")
         e("  %tok = index.madd %mb, %c512, %tok_loc : index")
         e("  %tok_live = index.cmp ult, %tok, %live_rows : index")
         e("  scf.if %tok_live {")
         e("    %btok = index.assume %tok [lt(%tok, %live_rows)] : index")
         e(f"    %v_lds = vector.load %lds_v[%row16, %col64] : view<16x{lds_cols}x{elem_ty}> -> vector<8x{elem_ty}>")
-        e("    %out_p = index.madd %panel, %c512, %col_off : index")
-        e("    %out_ns = index.madd %ns, %c64, %out_p : index")
+        e("    %out_p = index.madd %panel, %c256, %col_off : index")
+        e("    %out_ns = index.madd %ns4, %c64, %out_p : index")
         e("    %out_c0 = index.add %out_ns, %col64 : index")
         e("    %dst_stride8 = index.div %dst_stride, %c8 : index")
         e("    %out_c8_0 = index.div %out_c0, %c8 : index")

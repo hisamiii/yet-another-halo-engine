@@ -2547,7 +2547,7 @@ func.def inline @npu_ffn_swiglu_512_q1_a_fwd4(%cur: read<tile<1152xi32>>, %d0: c
 func.def inline @npu_ffn_swiglu_512_q1_a_replay(%src: channel<tile<1152xi32>>, %d0: channel<tile<1152xi32>>, %d1: channel<tile<1152xi32>>, %d2: channel<tile<1152xi32>>, %d3: channel<tile<1152xi32>>) {
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
-  %reps = index.constant 34 : index
+  %reps = index.constant 36 : index
   %rd_0, %pay_0 = channel.acquire %src : channel<tile<1152xi32>> -> (read<tile<1152xi32>>, view<1152xi32>)
   %rd_1, %pay_1 = channel.acquire %src : channel<tile<1152xi32>> -> (read<tile<1152xi32>>, view<1152xi32>)
   %rd_2, %pay_2 = channel.acquire %src : channel<tile<1152xi32>> -> (read<tile<1152xi32>>, view<1152xi32>)
@@ -2797,7 +2797,7 @@ func.def inline @npu_ffn_swiglu_512_q1_a_replay(%src: channel<tile<1152xi32>>, %
 func.def inline @npu_ffn_swiglu_512_q1_w_ingress(%input: buffer, %base_off: offset, %mt_ch: channel<tile<4608xi32>>) {
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
-  %total = index.constant 680 : index
+  %total = index.constant 720 : index
   %rec_b = index.constant 18432 : offset
   scf.for %rec = [%c0 to %total step %c1] {
     %rel = index.scale %rec, %rec_b : index, offset -> offset
@@ -2815,7 +2815,7 @@ func.def inline @npu_ffn_swiglu_512_q1_w_ingress(%input: buffer, %base_off: offs
 func.def inline @npu_ffn_swiglu_512_q1_w_dist4(%src: channel<tile<4608xi32>>, %d0: channel<tile<4608xi32>>, %d1: channel<tile<4608xi32>>, %d2: channel<tile<4608xi32>>, %d3: channel<tile<4608xi32>>) {
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
-  %total = index.constant 680 : index
+  %total = index.constant 720 : index
   scf.for %rec = [%c0 to %total step %c1] {
     %rd, %pay = channel.acquire %src : channel<tile<4608xi32>> -> (read<tile<4608xi32>>, view<4608xi32>)
     %r0, %r1, %r2, %r3 = channel.fanout %rd : read<tile<4608xi32>> -> (read<tile<4608xi32>>, read<tile<4608xi32>>, read<tile<4608xi32>>, read<tile<4608xi32>>)
@@ -2836,14 +2836,14 @@ func.def inline @npu_ffn_swiglu_512_q1_worker_owner(%a_own_ch: channel<tile<1152
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
-  %n_pan = index.constant 34 : index
+  %n_pan = index.constant 36 : index
   %half_mp = index.constant 4 : index
   %a_rec_b = index.constant 4608 : index
   %w_rec_b = index.constant 18432 : index
   %c_st_b = index.constant 2048 : index
   %n_kc = index.constant 20 : index
   %h_pan_b = index.constant 18432 : offset
-  %h_odd_d = index.constant 2506752 : offset
+  %h_odd_d = index.constant 2654208 : offset
   %h_nbr_d = index.constant 576 : offset
   %c_bf16 = buffer.view %c_buf[%orig] : buffer -> view<8192xbf16>
   %ns_other = index.sub %c1, %ns_par : index
@@ -3048,7 +3048,7 @@ func.def inline @npu_ffn_swiglu_512_q1_worker_peer(%a_own_ch: channel<tile<1152x
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
-  %n_pan = index.constant 34 : index
+  %n_pan = index.constant 36 : index
   %half_mp = index.constant 4 : index
   %a_rec_b = index.constant 4608 : index
   %w_rec_b = index.constant 18432 : index
@@ -3787,73 +3787,73 @@ pipeline.def<kernel> public retain target(@npu_ffn_swiglu_512_q1_array) @npu_ffn
   %wo_0 = index.constant 0 : offset
   pipeline.strand workers([0, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_ingress(%w_d, %wo_0, %mt_wc_0) : (buffer, offset, channel<tile<4608xi32>>) }
   pipeline.strand workers([0, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_dist4(%mt_wc_0, %wc_0_0, %wc_2_0, %wc_4_0, %wc_6_0) : (channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>) }
-  %wo_1 = index.constant 12533760 : offset
+  %wo_1 = index.constant 13271040 : offset
   pipeline.strand workers([1, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_ingress(%w_d, %wo_1, %mt_wc_1) : (buffer, offset, channel<tile<4608xi32>>) }
   pipeline.strand workers([1, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_dist4(%mt_wc_1, %wc_0_1, %wc_2_1, %wc_4_1, %wc_6_1) : (channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>) }
-  %wo_2 = index.constant 25067520 : offset
+  %wo_2 = index.constant 26542080 : offset
   pipeline.strand workers([2, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_ingress(%w_d, %wo_2, %mt_wc_2) : (buffer, offset, channel<tile<4608xi32>>) }
   pipeline.strand workers([2, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_dist4(%mt_wc_2, %wc_0_2, %wc_2_2, %wc_4_2, %wc_6_2) : (channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>) }
-  %wo_3 = index.constant 37601280 : offset
+  %wo_3 = index.constant 39813120 : offset
   pipeline.strand workers([3, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_ingress(%w_d, %wo_3, %mt_wc_3) : (buffer, offset, channel<tile<4608xi32>>) }
   pipeline.strand workers([3, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_dist4(%mt_wc_3, %wc_0_3, %wc_2_3, %wc_4_3, %wc_6_3) : (channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>) }
-  %wo_4 = index.constant 50135040 : offset
+  %wo_4 = index.constant 53084160 : offset
   pipeline.strand workers([4, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_ingress(%w_d, %wo_4, %mt_wc_4) : (buffer, offset, channel<tile<4608xi32>>) }
   pipeline.strand workers([4, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_dist4(%mt_wc_4, %wc_1_0, %wc_3_0, %wc_5_0, %wc_7_0) : (channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>) }
-  %wo_5 = index.constant 62668800 : offset
+  %wo_5 = index.constant 66355200 : offset
   pipeline.strand workers([5, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_ingress(%w_d, %wo_5, %mt_wc_5) : (buffer, offset, channel<tile<4608xi32>>) }
   pipeline.strand workers([5, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_dist4(%mt_wc_5, %wc_1_1, %wc_3_1, %wc_5_1, %wc_7_1) : (channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>) }
-  %wo_6 = index.constant 75202560 : offset
+  %wo_6 = index.constant 79626240 : offset
   pipeline.strand workers([6, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_ingress(%w_d, %wo_6, %mt_wc_6) : (buffer, offset, channel<tile<4608xi32>>) }
   pipeline.strand workers([6, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_dist4(%mt_wc_6, %wc_1_2, %wc_3_2, %wc_5_2, %wc_7_2) : (channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>) }
-  %wo_7 = index.constant 87736320 : offset
+  %wo_7 = index.constant 92897280 : offset
   pipeline.strand workers([7, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_ingress(%w_d, %wo_7, %mt_wc_7) : (buffer, offset, channel<tile<4608xi32>>) }
   pipeline.strand workers([7, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_w_dist4(%mt_wc_7, %wc_1_3, %wc_3_3, %wc_5_3, %wc_7_3) : (channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>, channel<tile<4608xi32>>) }
-  %ho_0_0 = index.constant 626688 : offset
+  %ho_0_0 = index.constant 663552 : offset
   pipeline.strand workers([0, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_0_0, %ab_0_0, %ab_0_1, %wc_0_0, %wb_0_0, %sc_0_0, %sc_0_1, %c0, %cb_0_0, %oc0_0_0, %oc1_0_0, %oc0_0_1, %oc1_0_1, %o_d, %ho_0_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([0, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_0_1, %ab_0_1, %ab_0_0, %wc_0_1, %wb_0_1, %sc_0_1, %sc_0_0, %c1, %cb_0_1, %oc0_0_1, %oc1_0_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_0_2 = index.constant 627840 : offset
+  %ho_0_2 = index.constant 664704 : offset
   pipeline.strand workers([0, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_0_2, %ab_0_2, %ab_0_3, %wc_0_2, %wb_0_2, %sc_0_2, %sc_0_3, %c0, %cb_0_2, %oc0_0_2, %oc1_0_2, %oc0_0_3, %oc1_0_3, %o_d, %ho_0_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([0, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_0_3, %ab_0_3, %ab_0_2, %wc_0_3, %wb_0_3, %sc_0_3, %sc_0_2, %c1, %cb_0_3, %oc0_0_3, %oc1_0_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_1_0 = index.constant 628992 : offset
+  %ho_1_0 = index.constant 665856 : offset
   pipeline.strand workers([1, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_1_0, %ab_1_0, %ab_1_1, %wc_1_0, %wb_1_0, %sc_1_0, %sc_1_1, %c0, %cb_1_0, %oc0_1_0, %oc1_1_0, %oc0_1_1, %oc1_1_1, %o_d, %ho_1_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([1, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_1_1, %ab_1_1, %ab_1_0, %wc_1_1, %wb_1_1, %sc_1_1, %sc_1_0, %c1, %cb_1_1, %oc0_1_1, %oc1_1_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_1_2 = index.constant 630144 : offset
+  %ho_1_2 = index.constant 667008 : offset
   pipeline.strand workers([1, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_1_2, %ab_1_2, %ab_1_3, %wc_1_2, %wb_1_2, %sc_1_2, %sc_1_3, %c0, %cb_1_2, %oc0_1_2, %oc1_1_2, %oc0_1_3, %oc1_1_3, %o_d, %ho_1_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([1, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_1_3, %ab_1_3, %ab_1_2, %wc_1_3, %wb_1_3, %sc_1_3, %sc_1_2, %c1, %cb_1_3, %oc0_1_3, %oc1_1_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_2_0 = index.constant 5640192 : offset
+  %ho_2_0 = index.constant 5971968 : offset
   pipeline.strand workers([2, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_2_0, %ab_2_0, %ab_2_1, %wc_2_0, %wb_2_0, %sc_2_0, %sc_2_1, %c0, %cb_2_0, %oc0_2_0, %oc1_2_0, %oc0_2_1, %oc1_2_1, %o_d, %ho_2_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([2, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_2_1, %ab_2_1, %ab_2_0, %wc_2_1, %wb_2_1, %sc_2_1, %sc_2_0, %c1, %cb_2_1, %oc0_2_1, %oc1_2_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_2_2 = index.constant 5641344 : offset
+  %ho_2_2 = index.constant 5973120 : offset
   pipeline.strand workers([2, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_2_2, %ab_2_2, %ab_2_3, %wc_2_2, %wb_2_2, %sc_2_2, %sc_2_3, %c0, %cb_2_2, %oc0_2_2, %oc1_2_2, %oc0_2_3, %oc1_2_3, %o_d, %ho_2_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([2, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_2_3, %ab_2_3, %ab_2_2, %wc_2_3, %wb_2_3, %sc_2_3, %sc_2_2, %c1, %cb_2_3, %oc0_2_3, %oc1_2_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_3_0 = index.constant 5642496 : offset
+  %ho_3_0 = index.constant 5974272 : offset
   pipeline.strand workers([3, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_3_0, %ab_3_0, %ab_3_1, %wc_3_0, %wb_3_0, %sc_3_0, %sc_3_1, %c0, %cb_3_0, %oc0_3_0, %oc1_3_0, %oc0_3_1, %oc1_3_1, %o_d, %ho_3_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([3, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_3_1, %ab_3_1, %ab_3_0, %wc_3_1, %wb_3_1, %sc_3_1, %sc_3_0, %c1, %cb_3_1, %oc0_3_1, %oc1_3_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_3_2 = index.constant 5643648 : offset
+  %ho_3_2 = index.constant 5975424 : offset
   pipeline.strand workers([3, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_3_2, %ab_3_2, %ab_3_3, %wc_3_2, %wb_3_2, %sc_3_2, %sc_3_3, %c0, %cb_3_2, %oc0_3_2, %oc1_3_2, %oc0_3_3, %oc1_3_3, %o_d, %ho_3_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([3, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_3_3, %ab_3_3, %ab_3_2, %wc_3_3, %wb_3_3, %sc_3_3, %sc_3_2, %c1, %cb_3_3, %oc0_3_3, %oc1_3_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_4_0 = index.constant 10653696 : offset
+  %ho_4_0 = index.constant 11280384 : offset
   pipeline.strand workers([4, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_4_0, %ab_4_0, %ab_4_1, %wc_4_0, %wb_4_0, %sc_4_0, %sc_4_1, %c0, %cb_4_0, %oc0_4_0, %oc1_4_0, %oc0_4_1, %oc1_4_1, %o_d, %ho_4_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([4, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_4_1, %ab_4_1, %ab_4_0, %wc_4_1, %wb_4_1, %sc_4_1, %sc_4_0, %c1, %cb_4_1, %oc0_4_1, %oc1_4_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_4_2 = index.constant 10654848 : offset
+  %ho_4_2 = index.constant 11281536 : offset
   pipeline.strand workers([4, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_4_2, %ab_4_2, %ab_4_3, %wc_4_2, %wb_4_2, %sc_4_2, %sc_4_3, %c0, %cb_4_2, %oc0_4_2, %oc1_4_2, %oc0_4_3, %oc1_4_3, %o_d, %ho_4_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([4, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_4_3, %ab_4_3, %ab_4_2, %wc_4_3, %wb_4_3, %sc_4_3, %sc_4_2, %c1, %cb_4_3, %oc0_4_3, %oc1_4_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_5_0 = index.constant 10656000 : offset
+  %ho_5_0 = index.constant 11282688 : offset
   pipeline.strand workers([5, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_5_0, %ab_5_0, %ab_5_1, %wc_5_0, %wb_5_0, %sc_5_0, %sc_5_1, %c0, %cb_5_0, %oc0_5_0, %oc1_5_0, %oc0_5_1, %oc1_5_1, %o_d, %ho_5_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([5, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_5_1, %ab_5_1, %ab_5_0, %wc_5_1, %wb_5_1, %sc_5_1, %sc_5_0, %c1, %cb_5_1, %oc0_5_1, %oc1_5_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_5_2 = index.constant 10657152 : offset
+  %ho_5_2 = index.constant 11283840 : offset
   pipeline.strand workers([5, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_5_2, %ab_5_2, %ab_5_3, %wc_5_2, %wb_5_2, %sc_5_2, %sc_5_3, %c0, %cb_5_2, %oc0_5_2, %oc1_5_2, %oc0_5_3, %oc1_5_3, %o_d, %ho_5_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([5, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_5_3, %ab_5_3, %ab_5_2, %wc_5_3, %wb_5_3, %sc_5_3, %sc_5_2, %c1, %cb_5_3, %oc0_5_3, %oc1_5_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_6_0 = index.constant 15667200 : offset
+  %ho_6_0 = index.constant 16588800 : offset
   pipeline.strand workers([6, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_6_0, %ab_6_0, %ab_6_1, %wc_6_0, %wb_6_0, %sc_6_0, %sc_6_1, %c0, %cb_6_0, %oc0_6_0, %oc1_6_0, %oc0_6_1, %oc1_6_1, %o_d, %ho_6_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([6, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_6_1, %ab_6_1, %ab_6_0, %wc_6_1, %wb_6_1, %sc_6_1, %sc_6_0, %c1, %cb_6_1, %oc0_6_1, %oc1_6_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_6_2 = index.constant 15668352 : offset
+  %ho_6_2 = index.constant 16589952 : offset
   pipeline.strand workers([6, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_6_2, %ab_6_2, %ab_6_3, %wc_6_2, %wb_6_2, %sc_6_2, %sc_6_3, %c0, %cb_6_2, %oc0_6_2, %oc1_6_2, %oc0_6_3, %oc1_6_3, %o_d, %ho_6_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([6, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_6_3, %ab_6_3, %ab_6_2, %wc_6_3, %wb_6_3, %sc_6_3, %sc_6_2, %c1, %cb_6_3, %oc0_6_3, %oc1_6_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_7_0 = index.constant 15669504 : offset
+  %ho_7_0 = index.constant 16591104 : offset
   pipeline.strand workers([7, 2], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_7_0, %ab_7_0, %ab_7_1, %wc_7_0, %wb_7_0, %sc_7_0, %sc_7_1, %c0, %cb_7_0, %oc0_7_0, %oc1_7_0, %oc0_7_1, %oc1_7_1, %o_d, %ho_7_0) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([7, 3], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_7_1, %ab_7_1, %ab_7_0, %wc_7_1, %wb_7_1, %sc_7_1, %sc_7_0, %c1, %cb_7_1, %oc0_7_1, %oc1_7_1) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
-  %ho_7_2 = index.constant 15670656 : offset
+  %ho_7_2 = index.constant 16592256 : offset
   pipeline.strand workers([7, 4], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_owner(%ac_7_2, %ab_7_2, %ab_7_3, %wc_7_2, %wb_7_2, %sc_7_2, %sc_7_3, %c0, %cb_7_2, %oc0_7_2, %oc1_7_2, %oc0_7_3, %oc1_7_3, %o_d, %ho_7_2) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, channel<tile<144xi32>>, buffer, offset) }
   pipeline.strand workers([7, 5], [1, 1], [1, 1]) { func.call @npu_ffn_swiglu_512_q1_worker_peer(%ac_7_3, %ab_7_3, %ab_7_2, %wc_7_3, %wb_7_3, %sc_7_3, %sc_7_2, %c1, %cb_7_3, %oc0_7_3, %oc1_7_3) : (channel<tile<1152xi32>>, buffer, buffer, channel<tile<4608xi32>>, buffer, channel<tile<1xi32>>, channel<tile<1xi32>>, index, buffer, channel<tile<144xi32>>, channel<tile<144xi32>>) }
 }
