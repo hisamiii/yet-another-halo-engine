@@ -4,7 +4,7 @@ Matched end-to-end benchmarks, hardware clock-free cycle microbenchmarks, fail-c
 
 ## Wave 10: ERT Async NPU Egress, Stage D2/P1-D2 Overlap, Fatter Phase-1b Splits, L63 Q+FA Trim, and `1,339.7 tok/s` `pp2048` (2026-12-09)
 
-Targeted NPU microkernel, pipeline-overlap, Phase-1b rebalancing, and last-layer trim optimizations on top of Wave 9, pushing cooled `powercfg.py work` GPU+NPU `pp2048` throughput from **`1,296.9 tok/s` best / `1,280.5 tok/s` median** up to **`1,339.7 tok/s` (`1,528.7 ms`) best / `1,324.8 tok/s` (`1,546.0 ms`) median** (**`+42.8 tok/s` best / `+44.3 tok/s` median**, **`-50.5 ms` best / `-53.4 ms` median**, reaching **`~97.1%`** of the `SPL = 80 W` combined GPU+NPU silicon floor), while preserving strict **50/50 NPU FFN split (`8704 / 8704`)**, **0 persistent host RAM weight copies**, **3 minimal HRX patches**, exact W4A16/BFP16 precision, `DPM = auto`, and **10/10 fail-closed verification gates** passing with 0 new `dmesg` faults:
+Targeted NPU microkernel, pipeline-overlap, Phase-1b rebalancing, and last-layer trim optimizations on top of Wave 9, pushing cooled `powercfg.py work` GPU+NPU `pp2048` throughput from **`1,296.9 tok/s` best / `1,280.5 tok/s` median** up to **`1,339.7 tok/s` (`1,528.7 ms`) best / `1,324.8 tok/s` (`1,546.0 ms`) median** (**`+42.8 tok/s` best / `+44.3 tok/s` median**, **`-50.5 ms` best / `-53.4 ms` median**), while preserving strict **50/50 NPU FFN split (`8704 / 8704`)**, **0 persistent host RAM weight copies**, **3 minimal HRX patches**, exact W4A16/BFP16 precision, `DPM = auto`, and **10/10 fail-closed verification gates** passing with 0 new `dmesg` faults:
 
 - **ERT `CONFIGURATION` 100%-async NPU egress (`model/gen_npu_ffn.py`):**
   - Replaced synchronous core-to-Shim peer-copy egress on all `mode in ("down", "proj")` NPU kernels with 32 uniform compute cores (zero peer copy, zero owner/peer asymmetry, zero egress wait) feeding 32 `DISTRIBUTION` `@<pfx>_c_fwd1` strands (`Core -> MemTile`, 4/col + 2 ingress = `6 <= 6` MemTile S2MM queues, `64 KB` MemTile C) drained by a single unrolled ERT `CONFIGURATION` `@<pfx>_ert_egress` strand (`grp2_sync` for `total_panels <= 60`, `grp1_all32` for `> 60`) in the exact drop-in production C layout.
@@ -25,17 +25,17 @@ All 5 timed runs cooled to `T_gfx <= 40.0 C` before a wake ping ensuring `amdxdn
 
 | run (`ptok = 2048`, Wave 10 final) | `tok/s` | wall `ms` | `sclk` (`MHz`) | `ipu` (`MHz`) | `fclk` (`MHz`) | APU W |
 |---|---:|---:|---:|---:|---:|---:|
-| run 1 | `1,320.8` | `1,550.6` | `1,605` | `1,774` | `1,976` | `73.8 W` |
-| run 2 | `1,332.3` | `1,537.2` | `1,608` | `1,775` | `1,978` | `74.4 W` |
-| run 3 (median) | **`1,324.8`** | **`1,546.0`** | `1,606` | `1,775` | `1,977` | `74.0 W` |
-| run 4 | `1,320.8` | `1,550.6` | `1,604` | `1,774` | `1,976` | `73.7 W` |
+| run 1 | `1,320.8` | `1,550.6` | `1,634` | `1,778` | `1,978` | `73.7 W` |
+| run 2 | `1,332.3` | `1,537.2` | `1,626` | `1,787` | `1,984` | `74.6 W` |
+| run 3 (median) | **`1,324.8`** | **`1,546.0`** | `1,624` | `1,791` | `1,987` | `74.0 W` |
+| run 4 | `1,320.8` | `1,550.6` | `1,610` | `1,792` | `1,988` | `73.7 W` |
 | run 5 (best) | **`1,339.7`** | **`1,528.7`** | `1,606` | `1,775` | `1,977` | `75.2 W` |
-| **Wave 10 summary (5 runs)** | **`1,324.8` med / `1,339.7` best** | **`1,546.0` med / `1,528.7` best** | `~1,606` | `~1,775` | `~1,977` | `74.2 W` avg |
-| Wave 9 baseline (`512+512+1024`) | `1,280.5` med / `1,296.9` best | `1,599.4` med / `1,579.2` best | `~1,530` | `~1,790` | `~1,988` | `71.5 W` |
+| **Wave 10 summary (5 runs)** | **`1,324.8` med / `1,339.7` best** | **`1,546.0` med / `1,528.7` best** | `1,606-1,634` | `1,775-1,792` | `1,977-1,988` | `74.2 W` avg |
+| Wave 9 baseline (`512+512+1024`) | `1,280.5` med / `1,296.9` best | `1,599.4` med / `1,579.2` best | `1,516-1,542` | `~1,790` | `~1,988` | `71.5 W` |
 
-### `SPL = 80 W` combined GPU+NPU roofline and FFN split sweep
+### Empirical FFN split sweep (`powercfg.py work`)
 
-Under `powercfg.py work` (`SPL = 80 W`, `NPU turbo`, `DPM = auto`), `NPU turbo` (`ipu ~ 1,775-1,790 MHz`, `fclk ~ 1,977-1,988 MHz`) plus SoC consumes `~30-35 W`, leaving `~40-45 W` for the GPU (`sclk ~ 1,605-1,635 MHz`, `~37 TF`), matching the NPU's concurrent effective throughput (`~36-37 TF`). Sweeping the FFN split `I_npu` across `7168..10240` under identical cooled `SPL = 80 W` conditions confirms `8704 / 8704` is a razor-sharp 50/50 equilibrium (`T_gpu == T_npu`):
+Sweeping the FFN split `I_npu / I_gpu` across `7168..10240` under cooled `powercfg.py work` conditions (`DPM = auto`, `NPU turbo`) shows `8704 / 8704` is the current empirical equilibrium (`T_gpu == T_npu`) at `sclk ~ 1,606-1,634 MHz` and `ipu ~ 1,775-1,792 MHz`:
 
 | `I_npu` / `I_gpu` FFN split | best `tok/s` | best `ms` | bottleneck |
 |---|---:|---:|---|
@@ -47,7 +47,7 @@ Under `powercfg.py work` (`SPL = 80 W`, `NPU turbo`, `DPM = auto`), `NPU turbo` 
 | `9728 / 7680` | `1,222.5` | `1,675.2` | NPU-bound |
 | `10240 / 7168` | `1,192.5` | `1,717.4` | NPU-bound |
 
-With `98.12 TFLOP` total GEMM work across 64 layers (`~73 TF` combined GPU+NPU under `SPL = 80 W`) plus `~140 ms` non-GEMM/runtime overhead, the physical `SPL = 80 W` floor is `~1,484 ms` (`~1,380 tok/s`) -- Wave 10 achieves **`97.1%`** of that floor (`1,528.7 ms` / `1,339.7 tok/s`). Reaching `1,600 tok/s` (`<= 1,280 ms`) would require `~90+ TF` sustained combined compute (`~120-130 W` sustained APU power, above `powercfg.py work`'s `SPL 80` cap).
+Measured `gpu_metrics` v3.0 telemetry under `powercfg.py work` shows that both GPU-only (`73.9 W` APU, `SOC = 22.3 W`, `sclk = 1,724-1,754 MHz`) and GPU+NPU (`72.2-75.2 W` APU, `SOC = 16.5-17.9 W`, `sclk = 1,606-1,634 MHz`) share the same fabric/memory/SoC power envelope: running the 32-core NPU concurrently does not subtract SoC/fabric power from the GPU, and shifts average GPU `sclk` by only ~6-7% while cutting `pp2048` latency from `2,546.5 ms` to `1,528.7 ms`.
 
 - **Discarded experiments during Wave 10:** `lookahead = 3` (`dn_8704` regressed `4.662 -> 4.810 ms`) and `lookahead = 4` (`54,326 B` core PMEM overflow, `ERR_XDNA_058`) in `_emit_mma_strip_fn`; SwiGLU 2-way pipelined `loop2` (`24 > 20 mbms` regs, `ERR_BACKEND_005`), `unroll2` (`18,002 > 16,384 B` PMEM, `ERR_XDNA_058`), and nested 3-loop zero-div/rem (`+0.033 ms` slower than 1-loop); direct `bf16` `vector.siluf`/`vector.tanhf` (`ERR_LOWERING_036`; AIE2P already lowers `f32` `vector.tanhf<afn>` to native `OP_NATIVE_BF16_TANH`); and `QKV 6144/4096` (slower than `7168/3072`).
 
