@@ -2043,9 +2043,9 @@ func.def inline @ud_khalf_iq3x_b2(%half: index, %half_n: index, %acc: vector<16x
 // memory while all 512 threads decode 128 weight rows x K128 into a single 34,816 B padded
 // LDS panel (4x less weight decode traffic vs 128x128). Coalesced wave-private LDS epilogue
 // reuses the weight panel for 16-byte global stores/residual-adds with full tail guards.
-template.decl @ggml.ud.f16_af512.body_impl(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %output_is_f16: i1, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer)
+template.decl @ggml.ud.f16_af512.body_impl_rt(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %output_is_f16: i1, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %y_stride: index, %rt_start: index, %rt_end: index, %x: buffer, %w: buffer, %y: buffer)
 
-template.def<@ggml.ud.f16_af512.body_impl> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_impl(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %output_is_f16: i1, %live_rows_arg: index, %k_arg: index, %w_k_arg: index, %n_arg: index, %y_stride_arg: index, %x_arg: buffer, %w_arg: buffer, %y_arg: buffer) {
+template.def<@ggml.ud.f16_af512.body_impl_rt> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_impl_rt(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %output_is_f16: i1, %live_rows_arg: index, %k_arg: index, %w_k_arg: index, %n_arg: index, %y_stride_arg: index, %rt_start_arg: index, %rt_end_arg: index, %x_arg: buffer, %w_arg: buffer, %y_arg: buffer) {
   %x, %w, %y = buffer.assume.noalias %x_arg, %w_arg, %y_arg : buffer, buffer, buffer
   %rows = index.assume %live_rows_arg [range(%live_rows_arg, 1, 2048)] : index
   %k = index.assume %k_arg [range(%k_arg, 256, 32768), multiple_of(%k_arg, 256)] : index
@@ -2076,7 +2076,11 @@ template.def<@ggml.ud.f16_af512.body_impl> device requires [#target.subgroup.siz
   %c2000 = index.constant 1000 : index
 
   %padded_rows = index.add %rows, %c511 : index
-  %row_tiles = index.div %padded_rows, %c512 : index
+  %row_tiles_all = index.div %padded_rows, %c512 : index
+  %rt_lo = index.min %rt_start_arg, %row_tiles_all : index
+  %rt_hi0 = index.min %rt_end_arg, %row_tiles_all : index
+  %rt_hi = index.max %rt_hi0, %rt_lo : index
+  %row_tiles = index.sub %rt_hi, %rt_lo : index
   %padded_n = index.add %n, %c127 : index
   %channel_tiles = index.div %padded_n, %c128 : index
   %total_tiles = index.mul %row_tiles, %channel_tiles : index
@@ -2119,7 +2123,8 @@ template.def<@ggml.ud.f16_af512.body_impl> device requires [#target.subgroup.siz
     %rt_m1_a = index.sub %row_tiles, %c1 : index
     %rt_inv_a = index.sub %rt_m1_a, %row_tile_raw : index
     %row_tile0 = scf.select %grp_rev_a, %rt_inv_a, %row_tile_raw : index
-    %row_tile = index.assume %row_tile0 [ge(%row_tile0, %c0), lt(%row_tile0, %row_tiles)] : index
+    %row_tile_loc = index.assume %row_tile0 [ge(%row_tile0, %c0), lt(%row_tile0, %row_tiles)] : index
+    %row_tile = index.add %rt_lo, %row_tile_loc : index
     %token_base = index.mul %row_tile, %c512 : index
     %channel_base = index.mul %channel_tile, %c128 : index
 
@@ -2577,6 +2582,33 @@ template.def<@ggml.ud.f16_af512.body_impl> device requires [#target.subgroup.siz
       }
     }
   }
+  template.return
+}
+
+template.decl @ggml.ud.f16_af512.body_impl(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %output_is_f16: i1, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer)
+
+template.def<@ggml.ud.f16_af512.body_impl> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_impl(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %output_is_f16: i1, %live_rows: index, %k: index, %w_k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer) {
+  %c0 = index.constant 0 : index
+  %c4 = index.constant 4 : index
+  template.apply<@ggml.ud.f16_af512.body_impl_rt>(%fmt, %block_bytes, %input_is_f16, %residual_add, %output_is_f16, %live_rows, %k, %w_k, %n, %y_stride, %c0, %c4, %x, %w, %y) : (index, offset, i1, i1, i1, index, index, index, index, index, index, index, buffer, buffer, buffer)
+  template.return
+}
+
+template.decl @ggml.ud.f16_af512.body_o16_nstride_rt(%fmt: index, %block_bytes: offset, %live_rows: index, %input_size: index, %output_size: index, %y_stride: index, %rt_start: index, %rt_end: index, %x: buffer, %w: buffer, %y: buffer)
+
+template.def<@ggml.ud.f16_af512.body_o16_nstride_rt> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_o16_nstride_rt(%fmt: index, %block_bytes: offset, %live_rows: index, %k: index, %n: index, %y_stride: index, %rt_start: index, %rt_end: index, %x: buffer, %w: buffer, %y: buffer) {
+  %in_f16 = scalar.constant true : i1
+  %res = scalar.constant false : i1
+  %out_f16 = scalar.constant true : i1
+  template.apply<@ggml.ud.f16_af512.body_impl_rt>(%fmt, %block_bytes, %in_f16, %res, %out_f16, %live_rows, %k, %k, %n, %y_stride, %rt_start, %rt_end, %x, %w, %y) : (index, offset, i1, i1, i1, index, index, index, index, index, index, index, buffer, buffer, buffer)
+  template.return
+}
+
+template.decl @ggml.ud.f16_af512.body_rt(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %input_size: index, %output_size: index, %rt_start: index, %rt_end: index, %x: buffer, %w: buffer, %y: buffer)
+
+template.def<@ggml.ud.f16_af512.body_rt> device requires [#target.subgroup.size<32>] @ggml_ud_f16_af512_body_rt(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %k: index, %n: index, %rt_start: index, %rt_end: index, %x: buffer, %w: buffer, %y: buffer) {
+  %out_f16 = scalar.constant false : i1
+  template.apply<@ggml.ud.f16_af512.body_impl_rt>(%fmt, %block_bytes, %input_is_f16, %residual_add, %out_f16, %live_rows, %k, %k, %n, %n, %rt_start, %rt_end, %x, %w, %y) : (index, offset, i1, i1, i1, index, index, index, index, index, index, index, buffer, buffer, buffer)
   template.return
 }
 

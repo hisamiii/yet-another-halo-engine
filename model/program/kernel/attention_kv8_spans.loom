@@ -913,11 +913,13 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
   %out_head_base = index.mul %head, %c256 : index
   %out_col8 = index.add %out_head_base, %col8 : index
 
-  // Lane -> NPU 1-batch BF16 tile sub-indices (Q: coff=0, Gate: coff=1; same r, np, hn!)
-  %r_ns = index.div %lane, %c8 : index
-  %rem8 = index.rem %lane, %c8 : index
-  %np = index.div %rem8, %c2 : index
-  %hn = index.rem %rem8, %c2 : index
+  // Lane -> NPU 1-batch SA2 (tn=32) BF16 tile sub-indices (Q: pan=2*lhead, Gate: pan=2*lhead+1)
+  %coff = index.div %lane, %c16 : index
+  %rem16 = index.rem %lane, %c16 : index
+  %r_ns = index.div %rem16, %c4 : index
+  %rem4 = index.rem %rem16, %c4 : index
+  %np = index.div %rem4, %c2 : index
+  %hn = index.rem %rem4, %c2 : index
 
   %rotates = index.cmp ult, %lane, %c8 : index
   %is_lo = index.cmp ult, %lane, %c4 : index
@@ -1000,49 +1002,44 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
         %gtok = index.add %token_begin, %tok : index
         %mb = index.div %gtok, %c512 : index
         %t_mb = index.rem %gtok, %c512 : index
-        %g = index.div %t_mb, %c128 : index
+        %g_blk = index.div %t_mb, %c128 : index
         %t_g = index.rem %t_mb, %c128 : index
         %m16 = index.div %t_g, %c16 : index
         %t_16 = index.rem %t_g, %c16 : index
-        %as = index.div %m16, %c2 : index
-        %parity = index.rem %m16, %c2 : index
-        %mg = index.madd %g, %c2, %parity : index
         %hm = index.div %t_16, %c8 : index
         %r0_t = index.rem %t_16, %c8 : index
         %st0 = index.madd %np, %c2, %hm : index
         %st1 = index.madd %st0, %c2, %hn : index
         %st2 = index.madd %st1, %c8, %r0_t : index
         %u16_in = index.mul %st2, %c8 : index
-        %mghi = index.div %mg, %c4 : index
-        %r_mg = index.rem %mg, %c4 : index
-        %col_a = index.madd %r_ns, %c2, %mghi : index
-        %cr_a = index.madd %col_a, %c4, %r_mg : index
-        %crmb = index.madd %cr_a, %c4, %mb : index
+
+        // Read Q (panel 2*lhead) from NPU SA2 (tn=32, 24 panels) BF16 tiled output
         %c24 = index.constant 24 : index
+        %col = index.madd %g_blk, %c2, %coff : index
+        %cr = index.madd %col, %c4, %r_ns : index
+        %crmb = index.madd %cr, %c4, %mb : index
         %pan_q = index.mul %lhead, %c2 : index
+        %tp_q = index.madd %crmb, %c24, %pan_q : index
+        %tm_q = index.madd %tp_q, %c8, %m16 : index
+        %u16_q = index.madd %tm_q, %c512, %u16_in : index
+        %off_q = index.scale %u16_q, %u16_stride : index, offset -> offset
+        %cv_q = buffer.view %c_na[%off_q] : buffer -> view<8xi16>
+        %raw_q = vector.load %cv_q[0] : view<8xi16> -> vector<8xi16>
+        %eq_u32 = vector.extui %raw_q : vector<8xi16> to vector<8xi32>
+        %sq_sh = vector.shli %eq_u32, %sh16 : vector<8xi32>
+        %rq8 = vector.bitcast %sq_sh : vector<8xi32> to vector<8xf32>
+
+        // Read Gate (panel 2*lhead+1) from NPU SA2 (tn=32, 24 panels) BF16 tiled output -> F16 store into qg_full
         %pan_g = index.add %pan_q, %c1 : index
-
-        // Read Q (panel 2*lhead, 1-batch) from NPU S_W=2 (64x64, TK=512) BF16 tiled output
-        %tp_q0 = index.madd %crmb, %c24, %pan_q : index
-        %tm_q0 = index.madd %tp_q0, %c4, %as : index
-        %u16_q0 = index.madd %tm_q0, %c1024, %u16_in : index
-        %off_q0 = index.scale %u16_q0, %u16_stride : index, offset -> offset
-        %cv_q0 = buffer.view %c_na[%off_q0] : buffer -> view<8xi16>
-        %raw_q0 = vector.load %cv_q0[0] : view<8xi16> -> vector<8xi16>
-        %eq0_u32 = vector.extui %raw_q0 : vector<8xi16> to vector<8xi32>
-        %sq0_sh = vector.shli %eq0_u32, %sh16 : vector<8xi32>
-        %rq8 = vector.bitcast %sq0_sh : vector<8xi32> to vector<8xf32>
-
-        // Read Gate (panel 2*lhead+1, 1-batch) from NPU S_W=2 (64x64, TK=512) BF16 tiled output -> F16 store into qg_full
-        %tp_g0 = index.madd %crmb, %c24, %pan_g : index
-        %tm_g0 = index.madd %tp_g0, %c4, %as : index
-        %u16_g0 = index.madd %tm_g0, %c1024, %u16_in : index
-        %off_g0 = index.scale %u16_g0, %u16_stride : index, offset -> offset
-        %cv_g0 = buffer.view %c_na[%off_g0] : buffer -> view<8xi16>
-        %raw_g0 = vector.load %cv_g0[0] : view<8xi16> -> vector<8xi16>
-        %eg0_u32 = vector.extui %raw_g0 : vector<8xi16> to vector<8xi32>
-        %sg0_sh = vector.shli %eg0_u32, %sh16 : vector<8xi32>
-        %rg8 = vector.bitcast %sg0_sh : vector<8xi32> to vector<8xf32>
+        %tp_g = index.madd %crmb, %c24, %pan_g : index
+        %tm_g = index.madd %tp_g, %c8, %m16 : index
+        %u16_g = index.madd %tm_g, %c512, %u16_in : index
+        %off_g = index.scale %u16_g, %u16_stride : index, offset -> offset
+        %cv_g = buffer.view %c_na[%off_g] : buffer -> view<8xi16>
+        %raw_g = vector.load %cv_g[0] : view<8xi16> -> vector<8xi16>
+        %eg_u32 = vector.extui %raw_g : vector<8xi16> to vector<8xi32>
+        %sg_sh = vector.shli %eg_u32, %sh16 : vector<8xi32>
+        %rg8 = vector.bitcast %sg_sh : vector<8xi32> to vector<8xf32>
         %rg8h = vector.fptrunc %rg8 : vector<8xf32> to vector<8xf16>
         vector.store %rg8h, %qg_view[%tok, %g_col8] : vector<8xf16>, view<[%token_count]x12288xf16>
 
@@ -1222,7 +1219,8 @@ kernel.def export("qwen38_attention_query_prepare_half_spans") @qwen38_attention
 }
 
 
-// Low-8-head F16 query RMSNorm + NEOX RoPE from stride-12288 F16 qg_full (GPU Phase 1b).
+// Low-6-head F16 query RMSNorm + NEOX RoPE from stride-12288 F16 qg_full (GPU Phase 1b).
+// %tg_base / %tg_lim select full (0, 256), q0 (0, 64), or hi (64, 256) 8-token groups.
 kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prepare_8h_f16_spans") @qwen38_attention_query_prepare_8h_f16_spans(%token_extent: index, %span_capacity: index) {
   %tokens = index.assume %token_extent [range(%token_extent, 0, 2048)] : index
   %spans = index.assume %span_capacity [range(%span_capacity, 0, 2147483647)] : index
@@ -1230,7 +1228,7 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
   %c8 = index.constant 8 : index
   %tok_p7 = index.add %tokens, %c7 : index
   %tok_groups = index.div %tok_p7, %c8 : index
-  %heads = index.constant 8 : index
+  %heads = index.constant 6 : index
   %threads = index.constant 256 : index
   %c1 = index.constant 1 : index
   %units = target.execution.unit.count : index
@@ -1240,7 +1238,7 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
   %target_limit = index.mul %bounded_units, %queued_groups_per_unit : index
   %row_workers, %span_workers = func.call pure @qwen38_span_workers(%tok_groups, %spans, %heads, %target_limit) : (index, index, index, index) -> (index, index)
   kernel.launch.config workgroups(%heads, %row_workers, %span_workers) workgroup_size(%threads, %c1, %c1) : index
-} launch(%mixed_inputs: index, %epoch: buffer, %epsilon: f32, %projection: buffer, %weight: buffer, %query: buffer, %input_tokens: buffer) {
+} launch(%mixed_inputs: index, %tg_base: index, %tg_lim: index, %epoch: buffer, %epsilon: f32, %projection: buffer, %weight: buffer, %query: buffer, %input_tokens: buffer) {
   %proj_na, %w_na, %q_na = buffer.assume.noalias %projection, %weight, %query : buffer, buffer, buffer
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -1263,7 +1261,7 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
   %c32_i32 = scalar.constant 32 : i32
 
   %head_value = kernel.workgroup.id<x> : index
-  %head = index.assume %head_value [range(%head_value, 0, 7)] : index
+  %head = index.assume %head_value [range(%head_value, 0, 5)] : index
   %wave0 = kernel.subgroup.id : index
   %wave = index.assume %wave0 [range(%wave0, 0, 7)] : index
   %lane0 = kernel.subgroup.lane.id : index
@@ -1342,10 +1340,15 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
     %q_view = buffer.view %q_na[%act_origin] : buffer -> view<[%token_count]x6144xf16>
     %tc_p7 = index.add %token_count, %c7 : index
     %tg_count = index.div %tc_p7, %c8 : index
-
-    %tg_m1 = index.sub %tg_count, %c1 : index
-    scf.for %tg_raw = [%first_tg to %tg_count step %tg_step] {
-      %tg0 = index.sub %tg_m1, %tg_raw : index
+    %tg_hi = index.min %tg_count, %tg_lim : index
+    %tg_lo = index.min %tg_base, %tg_hi : index
+    %tg_span = index.sub %tg_hi, %tg_lo : index
+    %tg_has = index.cmp ugt, %tg_span, %c0 : index
+    scf.if %tg_has {
+    %tg_m1 = index.sub %tg_span, %c1 : index
+    scf.for %tg_raw = [%first_tg to %tg_span step %tg_step] {
+      %tg_rev = index.sub %tg_m1, %tg_raw : index
+      %tg0 = index.add %tg_lo, %tg_rev : index
       %tg = index.assume %tg0 [ge(%tg0, %c0), lt(%tg0, %tg_count)] : index
       %tok0 = index.madd %tg, %c8, %wave : index
       %tok_active = index.cmp ult, %tok0, %token_count : index
@@ -1487,12 +1490,13 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
         vector.store %rot8h, %q_view[%tok, %out_col8] : vector<8xf16>, view<[%token_count]x6144xf16>
       }
     }
+    }
   }
   kernel.return
 }
 
 
-// High-16-head fused NPU BF16-tiled read -> F16 query RMSNorm + NEOX RoPE + F16 gate scatter into qg_full.
+// High-18-head fused NPU BF16-tiled read -> F16 query RMSNorm + NEOX RoPE + F16 gate scatter into qg_full.
 // %tg_base / %tg_lim select full (0, 256), lo half (0, 128), or hi half (128, 256) 8-token groups.
 kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prepare_hi16_bf16_f16_spans") @qwen38_attention_query_prepare_hi16_bf16_f16_spans(%token_extent: index, %span_capacity: index) {
   %tokens = index.assume %token_extent [range(%token_extent, 0, 2048)] : index
@@ -1501,7 +1505,7 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
   %c8 = index.constant 8 : index
   %tok_p7 = index.add %tokens, %c7 : index
   %tok_groups = index.div %tok_p7, %c8 : index
-  %heads = index.constant 16 : index
+  %heads = index.constant 18 : index
   %threads = index.constant 256 : index
   %c1 = index.constant 1 : index
   %units = target.execution.unit.count : index
@@ -1524,6 +1528,7 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
   %c8 = index.constant 8 : index
   %c12 = index.constant 12 : index
   %c16 = index.constant 16 : index
+  %c18 = index.constant 18 : index
   %c128 = index.constant 128 : index
   %c256 = index.constant 256 : index
   %c512 = index.constant 512 : index
@@ -1540,8 +1545,8 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
   %sh16 = vector.splati 16 : vector<8xi32>
 
   %lhead_val = kernel.workgroup.id<x> : index
-  %lhead = index.assume %lhead_val [range(%lhead_val, 0, 15)] : index
-  %head = index.add %lhead, %c8 : index
+  %lhead = index.assume %lhead_val [range(%lhead_val, 0, 17)] : index
+  %head = index.add %lhead, %c6 : index
   %wave0 = kernel.subgroup.id : index
   %wave = index.assume %wave0 [range(%wave0, 0, 7)] : index
   %lane0 = kernel.subgroup.lane.id : index
@@ -1557,11 +1562,13 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
   %out_head_base = index.mul %head, %c256 : index
   %out_col8 = index.add %out_head_base, %col8 : index
 
-  // Lane -> NPU 1-batch BF16 tile sub-indices (Q: coff=0, Gate: coff=1; same r, np, hn!)
-  %r_ns = index.div %lane, %c8 : index
-  %rem8 = index.rem %lane, %c8 : index
-  %np = index.div %rem8, %c2 : index
-  %hn = index.rem %rem8, %c2 : index
+  // Lane -> NPU 1-batch SA2 (tn=32) BF16 tile sub-indices (Q: pan=2*lhead, Gate: pan=2*lhead+1)
+  %coff = index.div %lane, %c16 : index
+  %rem16 = index.rem %lane, %c16 : index
+  %r_ns = index.div %rem16, %c4 : index
+  %rem4 = index.rem %rem16, %c4 : index
+  %np = index.div %rem4, %c2 : index
+  %hn = index.rem %rem4, %c2 : index
 
   %rotates = index.cmp ult, %lane, %c8 : index
   %is_lo = index.cmp ult, %lane, %c4 : index
@@ -1644,49 +1651,44 @@ kernel.def target(@qwen38_attn_spans_wave32) export("qwen38_attention_query_prep
         %gtok = index.add %token_begin, %tok : index
         %mb = index.div %gtok, %c512 : index
         %t_mb = index.rem %gtok, %c512 : index
-        %g = index.div %t_mb, %c128 : index
+        %g_blk = index.div %t_mb, %c128 : index
         %t_g = index.rem %t_mb, %c128 : index
         %m16 = index.div %t_g, %c16 : index
         %t_16 = index.rem %t_g, %c16 : index
-        %as = index.div %m16, %c2 : index
-        %parity = index.rem %m16, %c2 : index
-        %mg = index.madd %g, %c2, %parity : index
         %hm = index.div %t_16, %c8 : index
         %r0_t = index.rem %t_16, %c8 : index
         %st0 = index.madd %np, %c2, %hm : index
         %st1 = index.madd %st0, %c2, %hn : index
         %st2 = index.madd %st1, %c8, %r0_t : index
         %u16_in = index.mul %st2, %c8 : index
-        %mghi = index.div %mg, %c4 : index
-        %r_mg = index.rem %mg, %c4 : index
-        %col_a = index.madd %r_ns, %c2, %mghi : index
-        %cr_a = index.madd %col_a, %c4, %r_mg : index
-        %crmb = index.madd %cr_a, %c4, %mb : index
-        %c32 = index.constant 32 : index
+
+        // Read Q (panel 2*lhead) from NPU SA2 (tn=32, 36 panels) BF16 tiled output
+        %c36 = index.constant 36 : index
+        %col = index.madd %g_blk, %c2, %coff : index
+        %cr = index.madd %col, %c4, %r_ns : index
+        %crmb = index.madd %cr, %c4, %mb : index
         %pan_q = index.mul %lhead, %c2 : index
+        %tp_q = index.madd %crmb, %c36, %pan_q : index
+        %tm_q = index.madd %tp_q, %c8, %m16 : index
+        %u16_q = index.madd %tm_q, %c512, %u16_in : index
+        %off_q = index.scale %u16_q, %u16_stride : index, offset -> offset
+        %cv_q = buffer.view %c_na[%off_q] : buffer -> view<8xi16>
+        %raw_q = vector.load %cv_q[0] : view<8xi16> -> vector<8xi16>
+        %eq_u32 = vector.extui %raw_q : vector<8xi16> to vector<8xi32>
+        %sq_sh = vector.shli %eq_u32, %sh16 : vector<8xi32>
+        %rq8 = vector.bitcast %sq_sh : vector<8xi32> to vector<8xf32>
+
+        // Read Gate (panel 2*lhead+1) from NPU SA2 (tn=32, 36 panels) BF16 tiled output -> F16 store into qg_full
         %pan_g = index.add %pan_q, %c1 : index
-
-        // Read Q (panel 2*lhead, 1-batch) from NPU S_W=2 (64x64, TK=512) BF16 tiled output
-        %tp_q0 = index.madd %crmb, %c32, %pan_q : index
-        %tm_q0 = index.madd %tp_q0, %c4, %as : index
-        %u16_q0 = index.madd %tm_q0, %c1024, %u16_in : index
-        %off_q0 = index.scale %u16_q0, %u16_stride : index, offset -> offset
-        %cv_q0 = buffer.view %c_na[%off_q0] : buffer -> view<8xi16>
-        %raw_q0 = vector.load %cv_q0[0] : view<8xi16> -> vector<8xi16>
-        %eq0_u32 = vector.extui %raw_q0 : vector<8xi16> to vector<8xi32>
-        %sq0_sh = vector.shli %eq0_u32, %sh16 : vector<8xi32>
-        %rq8 = vector.bitcast %sq0_sh : vector<8xi32> to vector<8xf32>
-
-        // Read Gate (panel 2*lhead+1, 1-batch) from NPU S_W=2 (64x64, TK=512) BF16 tiled output -> F16 store into qg_full
-        %tp_g0 = index.madd %crmb, %c32, %pan_g : index
-        %tm_g0 = index.madd %tp_g0, %c4, %as : index
-        %u16_g0 = index.madd %tm_g0, %c1024, %u16_in : index
-        %off_g0 = index.scale %u16_g0, %u16_stride : index, offset -> offset
-        %cv_g0 = buffer.view %c_na[%off_g0] : buffer -> view<8xi16>
-        %raw_g0 = vector.load %cv_g0[0] : view<8xi16> -> vector<8xi16>
-        %eg0_u32 = vector.extui %raw_g0 : vector<8xi16> to vector<8xi32>
-        %sg0_sh = vector.shli %eg0_u32, %sh16 : vector<8xi32>
-        %rg8 = vector.bitcast %sg0_sh : vector<8xi32> to vector<8xf32>
+        %tp_g = index.madd %crmb, %c36, %pan_g : index
+        %tm_g = index.madd %tp_g, %c8, %m16 : index
+        %u16_g = index.madd %tm_g, %c512, %u16_in : index
+        %off_g = index.scale %u16_g, %u16_stride : index, offset -> offset
+        %cv_g = buffer.view %c_na[%off_g] : buffer -> view<8xi16>
+        %raw_g = vector.load %cv_g[0] : view<8xi16> -> vector<8xi16>
+        %eg_u32 = vector.extui %raw_g : vector<8xi16> to vector<8xi32>
+        %sg_sh = vector.shli %eg_u32, %sh16 : vector<8xi32>
+        %rg8 = vector.bitcast %sg_sh : vector<8xi32> to vector<8xf32>
         %rg8h = vector.fptrunc %rg8 : vector<8xf32> to vector<8xf16>
         vector.store %rg8h, %qg_view[%tok, %g_col8] : vector<8xf16>, view<[%token_count]x12288xf16>
 
@@ -1867,6 +1869,55 @@ kernel.def export("qwen38_attention_kv_prepare_spans") @qwen38_attention_kv_prep
     %value_origin = index.add %key_origin, %cache_bytes : offset
     %token_count = func.call @qwen38_span_token_count(%epoch, %control_origin) : (buffer, offset) -> (index)
     scf.for %token = [%first_token to %token_count step %token_step] {
+      template.apply<@qwen38.attention.kv_prepare>(%logical_capacity, %head, %token, %lane, %epoch, %epsilon, %key_projection, %value_projection, %weight, %state, %state, %source_position, %control_origin, %token_begin, %key_origin, %value_origin, %rows, %map_origin, %pool_capacity, %mixed_inputs, %input_tokens) : (index, index, index, index, buffer, f32, buffer, buffer, buffer, buffer, buffer, i32, offset, index, offset, offset, buffer, offset, index, index, buffer)
+      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    }
+  }
+  kernel.return
+}
+
+kernel.def export("qwen38_attention_kv_prepare_spans_rt") @qwen38_attention_kv_prepare_spans_rt(%token_extent: index, %span_capacity: index) {
+  %tokens = index.assume %token_extent [range(%token_extent, 0, 2048)] : index
+  %spans = index.assume %span_capacity [range(%span_capacity, 0, 2147483647)] : index
+  %heads = index.constant 4 : index
+  %threads = index.constant 256 : index
+  %c1 = index.constant 1 : index
+  %units = target.execution.unit.count : index
+  %unit_limit = index.constant 156 : index
+  %queued_groups_per_unit = index.constant 64 : index
+  %bounded_units = index.min %units, %unit_limit : index
+  %target_limit = index.mul %bounded_units, %queued_groups_per_unit : index
+  %row_workers, %span_workers = func.call pure @qwen38_span_workers(%tokens, %spans, %heads, %target_limit) : (index, index, index, index) -> (index, index)
+  kernel.launch.config workgroups(%heads, %row_workers, %span_workers) workgroup_size(%threads, %c1, %c1) : index
+} launch(%mixed_inputs: index, %tok_base: index, %tok_lim: index, %epoch: buffer, %rows: buffer, %layer_origin: offset, %epsilon: f32, %key_projection: buffer, %value_projection: buffer, %weight: buffer, %state: buffer, %input_tokens: buffer) {
+  %first_span = kernel.workgroup.id<z> : index
+  %span_step = kernel.workgroup.count<z> : index
+  %first_token = kernel.workgroup.id<y> : index
+  %token_step = kernel.workgroup.count<y> : index
+  %span_count = func.call readonly @qwen38_span_count(%epoch) : (buffer) -> (index)
+  scf.for %span = [%first_span to %span_count step %span_step] {
+    %head_value = kernel.workgroup.id<x> : index
+    %head = index.assume %head_value [range(%head_value, 0, 3)] : index
+    %lane_value = kernel.workitem.id<x> : index
+    %lane = index.assume %lane_value [range(%lane_value, 0, 255)] : index
+    %control_origin, %token_begin, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
+    %source_position = func.call @qwen38_span_source_position(%epoch, %span) : (buffer, index) -> (i32)
+    %key_origin = func.call @qwen38_row_kv_origin(%rows, %row, %layer_origin) : (buffer, index, offset) -> (offset)
+    %logical_capacity = config.get @qwen38.attention.cache_capacity : index
+    %pool_capacity = config.get @qwen38.attention.pool_capacity : index
+    %c0 = index.constant 0 : index
+    %paged = index.cmp ne, %pool_capacity, %c0 : index
+    %cache_capacity = scf.select %paged, %pool_capacity, %logical_capacity : index
+    %map_origin = func.call @qwen38_row_kv_map_origin(%rows, %row) : (buffer, index) -> (offset)
+    %cache_row_bytes = index.constant 1088 : offset
+    %cache_bytes = index.scale %cache_capacity, %cache_row_bytes : index, offset -> offset
+    %value_origin = index.add %key_origin, %cache_bytes : offset
+    %token_count = func.call @qwen38_span_token_count(%epoch, %control_origin) : (buffer, offset) -> (index)
+    %tok_hi = index.min %token_count, %tok_lim : index
+    %tok_lo = index.min %tok_base, %tok_hi : index
+    %tok_span = index.sub %tok_hi, %tok_lo : index
+    scf.for %tok_rel = [%first_token to %tok_span step %token_step] {
+      %token = index.add %tok_lo, %tok_rel : index
       template.apply<@qwen38.attention.kv_prepare>(%logical_capacity, %head, %token, %lane, %epoch, %epsilon, %key_projection, %value_projection, %weight, %state, %state, %source_position, %control_origin, %token_begin, %key_origin, %value_origin, %rows, %map_origin, %pool_capacity, %mixed_inputs, %input_tokens) : (index, index, index, index, buffer, f32, buffer, buffer, buffer, buffer, buffer, i32, offset, index, offset, offset, buffer, offset, index, index, buffer)
       kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
     }

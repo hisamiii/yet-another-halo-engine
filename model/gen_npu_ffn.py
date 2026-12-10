@@ -207,6 +207,195 @@ def _emit_mma_strip_fn(
     e("")
 
 
+def _emit_mma_2row_zacc_fn(
+    lines: list[str],
+    core_sym: str,
+    fn_name: str,
+    np_cnt: int,
+    k_steps: int,
+    inline: bool = True,
+) -> None:
+    """Emit fused 2-row BF16-C MMA strip ([A_own, A_nbr]) with hardware zero-acc (ctrl=780+zflag)."""
+    e = lines.append
+    inl = "inline " if inline else ""
+    np_total = 2 * np_cnt
+    e(
+        f"low.func.def {inl}target<amd.xdna.aie2p.core>(@{core_sym}) @{fn_name}("
+        "%ao_base: reg<aie2p.ep>, %an_base: reg<aie2p.ep>, %a_off: reg<aie2p.er>, "
+        "%w_base: reg<aie2p.ep>, %w_off: reg<aie2p.er>, "
+        "%c_base: reg<aie2p.ep>, %co_off: reg<aie2p.er>, %cn_off: reg<aie2p.er>, "
+        "%zflag: reg<aie2p.er>) asm {"
+    )
+    e("  %a_mod = mov.modifier %a_off")
+    e("  %a_mod2 = copy %a_mod : reg<aie2p.em> -> reg<aie2p.em>")
+    e("  %ao_buf = padda.modifier %ao_base, %a_mod")
+    e("  %an_buf = padda.modifier %an_base, %a_mod2")
+    e("  %w_mod = mov.modifier %w_off")
+    e("  %w_buf = padda.modifier %w_base, %w_mod")
+    e("  %co_mod = mov.modifier %co_off")
+    e("  %c_base2 = copy %c_base : reg<aie2p.ep> -> reg<aie2p.ep>")
+    e("  %co_buf = padda.modifier %c_base, %co_mod")
+    e("  %cn_mod = mov.modifier %cn_off")
+    e("  %cn_buf = padda.modifier %c_base2, %cn_mod")
+    e("  %ctrl = mova.i32 780")
+    e("  %ctrl0 = add.rr %ctrl, %zflag")
+    e("  %m128 = mova.modifier 128")
+    e("  %c_ld = copy %co_buf : reg<aie2p.ep> -> reg<aie2p.ep>")
+    e("  %c_st = copy %co_buf : reg<aie2p.ep> -> reg<aie2p.ep>")
+    cur_ld = "%c_ld"
+    cur_st = "%c_st"
+
+    def switch_ld(tag: str) -> None:
+        nonlocal cur_ld
+        e(f"  %cld_sw_{tag} = copy %cn_buf : reg<aie2p.ep> -> reg<aie2p.ep>")
+        cur_ld = f"%cld_sw_{tag}"
+
+    def switch_st(tag: str) -> None:
+        nonlocal cur_st
+        e(f"  %cst_sw_{tag} = copy %cn_buf : reg<aie2p.ep> -> reg<aie2p.ep>")
+        cur_st = f"%cst_sw_{tag}"
+
+    def emit_ld(tag: str) -> str:
+        nonlocal cur_ld
+        e(f"  %{tag}_h0 = vlda.convert.bf16x32.to.f32x32 {cur_ld}, 0")
+        e(f"  %{tag}_h1 = vlda.convert.bf16x32.to.f32x32 {cur_ld}, 64")
+        e(
+            f"  %{tag} = concat(%{tag}_h0, %{tag}_h1) : "
+            "(reg<aie2p.mbms x2>, reg<aie2p.mbms x2>) -> reg<aie2p.mbms x4>"
+        )
+        nxt = f"%cld_{tag}"
+        e(f"  {nxt} = padda.modifier {cur_ld}, %m128")
+        cur_ld = nxt
+        return f"%{tag}"
+
+    def emit_st(tag: str, val: str) -> None:
+        nonlocal cur_st
+        e(f"  %{tag}_s0 = slice {val}[0] : reg<aie2p.mbms x4> -> reg<aie2p.mbms x2>")
+        e(f"  vst.convert.f32x32.to.bf16x32 %{tag}_s0, {cur_st}, 0")
+        e(f"  %{tag}_s1 = slice {val}[2] : reg<aie2p.mbms x4> -> reg<aie2p.mbms x2>")
+        e(f"  vst.convert.f32x32.to.bf16x32 %{tag}_s1, {cur_st}, 64")
+        nxt = f"%cst_{tag}"
+        e(f"  {nxt} = padda.modifier {cur_st}, %m128")
+        cur_st = nxt
+
+    cur_wp = cur_wf = cur_wpos = ""
+    cur_ap = cur_af = cur_apos = ""
+
+    def start_w(tag: str) -> None:
+        nonlocal cur_wp, cur_wf, cur_wpos
+        e(f"  %wp_{tag}_i = mov.load-fifo.pointer %w_buf")
+        e(f"  %wpos_{tag}_i = mova.fifo.position 0")
+        e(f"  %wp_{tag}, %wf_{tag}, %wpos_{tag} = vldb.fill.512.empty %wp_{tag}_i, %wpos_{tag}_i")
+        cur_wp, cur_wf, cur_wpos = f"%wp_{tag}", f"%wf_{tag}", f"%wpos_{tag}"
+
+    def start_a(a_reg: str, tag: str) -> None:
+        nonlocal cur_ap, cur_af, cur_apos
+        e(f"  %ap_{tag}_i = mov.load-fifo.pointer {a_reg}")
+        e(f"  %apos_{tag}_i = mova.fifo.position 0")
+        e(f"  %ap_{tag}, %af_{tag}, %apos_{tag} = vlda.fill.512.empty %ap_{tag}_i, %apos_{tag}_i")
+        cur_ap, cur_af, cur_apos = f"%ap_{tag}", f"%af_{tag}", f"%apos_{tag}"
+
+    start_w("r0")
+    start_a("%ao_buf", "t0")
+    total_steps = np_total * k_steps
+
+    def pop_one(step_idx: int) -> tuple[str, str, str, str]:
+        nonlocal cur_ap, cur_af, cur_apos, cur_wp, cur_wf, cur_wpos
+        ti, s = divmod(step_idx, k_steps)
+        tag = f"p{ti}_{s}"
+        aop = "vlda.pop.bfp16ebs8.buffered64" if (s % 4 == 0) else "vlda.pop.bfp16ebs8"
+        wop = "vldb.pop.bfp16ebs8.buffered64" if (s % 4 == 0) else "vldb.pop.bfp16ebs8"
+        e(f"  %a0_{tag}, %ap0_{tag}, %af0_{tag}, %apos0_{tag} = {aop} {cur_ap}, {cur_af}, {cur_apos}")
+        e(f"  %w0_{tag}, %wp0_{tag}, %wf0_{tag}, %wpos0_{tag} = {wop} {cur_wp}, {cur_wf}, {cur_wpos}")
+        e(f"  %a1_{tag}, %ap1_{tag}, %af1_{tag}, %apos1_{tag} = vlda.pop.bfp16ebs8 %ap0_{tag}, %af0_{tag}, %apos0_{tag}")
+        e(f"  %w1_{tag}, %wp1_{tag}, %wf1_{tag}, %wpos1_{tag} = vldb.pop.bfp16ebs8 %wp0_{tag}, %wf0_{tag}, %wpos0_{tag}")
+        cur_ap, cur_af, cur_apos = f"%ap1_{tag}", f"%af1_{tag}", f"%apos1_{tag}"
+        cur_wp, cur_wf, cur_wpos = f"%wp1_{tag}", f"%wf1_{tag}", f"%wpos1_{tag}"
+        if s % 4 == 3 and step_idx + 1 < total_steps:
+            if s == k_steps - 1:
+                nxt_a = "%an_buf" if (ti + 1 >= np_cnt) else "%ao_buf"
+                start_a(nxt_a, f"t{ti + 1}")
+                if ti + 1 == np_cnt:
+                    start_w("r1")
+                else:
+                    e(f"  %ewfp_{tag}, %ewff_{tag}, %ewfpos_{tag} = vldb.fill.512 {cur_wp}, {cur_wf}, {cur_wpos}")
+                    cur_wp, cur_wf, cur_wpos = f"%ewfp_{tag}", f"%ewff_{tag}", f"%ewfpos_{tag}"
+            else:
+                e(f"  %eafp_{tag}, %eaff_{tag}, %eafpos_{tag} = vlda.fill.512 {cur_ap}, {cur_af}, {cur_apos}")
+                cur_ap, cur_af, cur_apos = f"%eafp_{tag}", f"%eaff_{tag}", f"%eafpos_{tag}"
+                e(f"  %ewfp_{tag}, %ewff_{tag}, %ewfpos_{tag} = vldb.fill.512 {cur_wp}, {cur_wf}, {cur_wpos}")
+                cur_wp, cur_wf, cur_wpos = f"%ewfp_{tag}", f"%ewff_{tag}", f"%ewfpos_{tag}"
+        return f"%a0_{tag}", f"%a1_{tag}", f"%w0_{tag}", f"%w1_{tag}"
+
+    c_cur = [emit_ld(f"t0_c{i}") for i in range(4)]
+    buf = {0: pop_one(0), 1: pop_one(1), 2: pop_one(2)}
+    prev_c11 = None
+    prev_tag = None
+    prev_sw_st = False
+
+    for step in range(total_steps):
+        ti, s = divmod(step, k_steps)
+        if step + 3 < total_steps:
+            buf[step + 3] = pop_one(step + 3)
+        a0, a1, w0, w1 = buf.pop(step)
+        st = f"t{ti}_s{s}"
+
+        if prev_c11 is not None and s < 2:
+            e(f"  %{prev_tag}_s{s} = slice {prev_c11}[{s * 2}] : reg<aie2p.mbms x4> -> reg<aie2p.mbms x2>")
+            e(f"  vst.convert.f32x32.to.bf16x32 %{prev_tag}_s{s}, {cur_st}, {s * 64}")
+            if s == 1:
+                if prev_sw_st:
+                    switch_st(prev_tag)
+                    prev_sw_st = False
+                else:
+                    nxt = f"%cst_{prev_tag}"
+                    e(f"  {nxt} = padda.modifier {cur_st}, %m128")
+                    cur_st = nxt
+                prev_c11 = None
+
+        if ti + 1 < np_total and (k_steps - 3 <= s <= k_steps - 2):
+            if ti + 1 == np_cnt and s == k_steps - 3:
+                switch_ld(f"t{ti + 1}")
+            q = s - (k_steps - 3)
+            e(f"  %nt{ti + 1}_c0_h{q} = vlda.convert.bf16x32.to.f32x32 {cur_ld}, {q * 64}")
+            if q == 1:
+                e(
+                    f"  %nt{ti + 1}_c0 = concat(%nt{ti + 1}_c0_h0, %nt{ti + 1}_c0_h1) : "
+                    "(reg<aie2p.mbms x2>, reg<aie2p.mbms x2>) -> reg<aie2p.mbms x4>"
+                )
+                nxt = f"%cld_nt{ti + 1}_c0"
+                e(f"  {nxt} = padda.modifier {cur_ld}, %m128")
+                cur_ld = nxt
+
+        c00, c01, c10, c11 = c_cur
+        cf = "%ctrl0" if s == 0 else "%ctrl"
+        e(f"  %c00_{st} = mma.bfp16ebs8.m8n8k8 {c00}, {a0}, {w0}, {cf}")
+        e(f"  %c01_{st} = mma.bfp16ebs8.m8n8k8 {c01}, {a0}, {w1}, {cf}")
+        e(f"  %c10_{st} = mma.bfp16ebs8.m8n8k8 {c10}, {a1}, {w0}, {cf}")
+        e(f"  %c11_{st} = mma.bfp16ebs8.m8n8k8 {c11}, {a1}, {w1}, {cf}")
+        c_cur = [f"%c00_{st}", f"%c01_{st}", f"%c10_{st}", f"%c11_{st}"]
+
+        if s == k_steps - 1:
+            if ti + 1 < np_total:
+                emit_st(f"t{ti}_c0", c_cur[0])
+                nc1 = emit_ld(f"t{ti + 1}_c1")
+                emit_st(f"t{ti}_c1", c_cur[1])
+                nc2 = emit_ld(f"t{ti + 1}_c2")
+                emit_st(f"t{ti}_c2", c_cur[2])
+                nc3 = emit_ld(f"t{ti + 1}_c3")
+                prev_c11 = c_cur[3]
+                prev_tag = f"t{ti}_c3"
+                prev_sw_st = (ti + 1 == np_cnt)
+                c_cur = [f"%nt{ti + 1}_c0", nc1, nc2, nc3]
+            else:
+                for i in range(4):
+                    emit_st(f"t{ti}_c{i}", c_cur[i])
+
+    e("  return")
+    e("}")
+    e("")
+
+
 def emit_npu_sw2_module(
     symbol: str,
     mode: str,
@@ -877,7 +1066,7 @@ def emit_npu_gemm_module(
     """Emit a self-contained 32-core AIE2P kernel module."""
     assert mode in ("swiglu", "down", "proj"), f"unsupported mode: {mode}"
     assert M == 512 * m_batches, f"M must be 512 * m_batches ({512 * m_batches}), got {M}"
-    assert m_batches >= 1 and tk == 256, f"unsupported m_batches={m_batches}, tk={tk}"
+    assert m_batches >= 1 and tk in (256, 512), f"unsupported m_batches={m_batches}, tk={tk}"
     assert c_byte_offset % 64 == 0, f"c_byte_offset must be 64B aligned, got {c_byte_offset}"
     if a_m_batches is None:
         a_m_batches = m_batches
@@ -890,14 +1079,15 @@ def emit_npu_gemm_module(
     assert c_batch_offset + m_batches <= c_m_batches
 
     tm = 128
-    tn = 64
+    tn = 32 if tk == 512 else 64
     n_mp = 8
     half_mp = 4
-    np_cnt = 4
-    k_steps = tk // 8  # 32
+    np_cnt = tn // 16
+    k_steps = tk // 8  # 32 for tk=256, 64 for tk=512
+    n_unit = 8 * tn    # 512 for tn=64, 256 for tn=32
 
     if mode == "swiglu":
-        assert K % tk == 0 and N % 256 == 0
+        assert tk == 256 and K % tk == 0 and N % 256 == 0
         n_batches = 1
         n_panels = N // 256
         n_kc = K // tk
@@ -905,35 +1095,38 @@ def emit_npu_gemm_module(
         out_chunk_i32 = out_chunk_bytes // 4  # 144
         peer_slots = 1
     elif mode == "proj":
-        assert K % tk == 0 and N % 512 == 0
+        assert K % tk == 0 and N % n_unit == 0
         n_batches = 1
-        n_panels = N // 512
+        n_panels = N // n_unit
         n_kc = K // tk
-        out_chunk_bytes = 1024 if peer_pingpong else 2048
+        out_chunk_bytes = 1024 if (peer_pingpong or tn == 32) else 2048
         out_chunk_i32 = out_chunk_bytes // 4
         peer_slots = 2 if peer_pingpong else 1
     else:
-        assert K % (2 * tk) == 0 and N % 512 == 0
+        assert K % (2 * tk) == 0 and N % n_unit == 0
         n_batches = 2
         k_half = K // 2
-        n_panels = N // 512
+        n_panels = N // n_unit
         n_kc = k_half // tk
-        # Owner DMAs its own 16384 B %cb directly (zero-copy!), freeing space for
-        # a 2048 B peer handoff channel (owner SRAM = 64516 B <= 65536 B).
-        out_chunk_bytes = 1024 if peer_pingpong else 2048
+        out_chunk_bytes = 1024 if (peer_pingpong or tn == 32) else 2048
         out_chunk_i32 = out_chunk_bytes // 4
         peer_slots = 2 if peer_pingpong else 1
 
+    assert n_panels <= 63, f"n_panels={n_panels} exceeds AIE2P 6-bit replay credit limit (63)"
+
     total_a_batches = m_batches * n_batches
-    a_rec_bytes = 16 * tk * 9 // 8  # 4608 B
-    a_rec_i32 = a_rec_bytes // 4    # 1152
+    a_rec_bytes = 16 * tk * 9 // 8  # 4608 B (tk=256) or 9216 B (tk=512)
+    a_rec_i32 = a_rec_bytes // 4
     w_rec_bytes = tn * tk * 9 // 8  # 18432 B
     w_rec_i32 = w_rec_bytes // 4    # 4608
-    c_tile_bytes = tm * tn * 2      # 16384 B (BF16)
-    c_tile_i32 = c_tile_bytes // 4  # 4096
-    c_strip_bf16 = 16 * tn          # 1024 bf16
-    c_strip_bytes = c_strip_bf16 * 2  # 2048 B
-    c_total_bf16 = tm * tn          # 8192 bf16
+    c_tile_bytes = tm * tn * 2      # 16384 B (tn=64) or 8192 B (tn=32)
+    c_tile_i32 = c_tile_bytes // 4
+    c_strip_bf16 = 16 * tn          # 1024 bf16 (tn=64) or 512 bf16 (tn=32)
+    c_strip_bytes = c_strip_bf16 * 2
+    c_total_bf16 = tm * tn          # 8192 bf16 (tn=64) or 4096 bf16 (tn=32)
+    assert 2 * a_rec_bytes + c_tile_bytes + 2 * w_rec_bytes + 4 <= 65536, (
+        f"Core SRAM overflow: A2={2 * a_rec_bytes} + C={c_tile_bytes} + W2={2 * w_rec_bytes} + 4 > 65536"
+    )
 
     a_mt_recs = n_kc * half_mp
     a_mt_bytes = a_mt_recs * a_rec_bytes
@@ -965,17 +1158,14 @@ def emit_npu_gemm_module(
     e(f"aie2p.target<core> @{core_sym}")
     e("")
 
-    _emit_mma_strip_fn(L, core_sym, f"{pfx}_mma_strip_first", np_cnt, k_steps, is_first_kc=True)
-    if n_kc > 1:
-        _emit_mma_strip_fn(
-            L,
-            core_sym,
-            f"{pfx}_mma_strip_acc",
-            np_cnt,
-            k_steps,
-            is_first_kc=False,
-            inline=(mode != "swiglu"),
-        )
+    _emit_mma_2row_zacc_fn(L, core_sym, f"{pfx}_mma_2row", np_cnt, k_steps, inline=True)
+    e(
+        f"low.func.def inline target<amd.xdna.aie2p.core>(@{core_sym}) @{pfx}_set_rnd() asm {{"
+    )
+    e("  set.rounding 12")
+    e("  return")
+    e("}")
+    e("")
 
     if mode == "swiglu":
         e(
@@ -1196,17 +1386,19 @@ def emit_npu_gemm_module(
             f"%w_ch: channel<{tw}>, %w_buf: buffer, %ns_tx: channel<tile<1xi32>>, %ns_rx: channel<tile<1xi32>>, "
             f"%ns_par: index, %c_buf: buffer, {out_sig}{extra}) {{"
         )
+        e(f"  low.invoke @{pfx}_set_rnd() : ()")
         e("  %orig = index.constant 0 : offset")
         e("  %c0 = index.constant 0 : index")
         e("  %c1 = index.constant 1 : index")
         e("  %c2 = index.constant 2 : index")
+        e("  %z0 = scalar.constant 0 : i32")
+        e("  %z1 = scalar.constant 1 : i32")
         e(f"  %n_pan = index.constant {total_a_batches * n_panels} : index")
         e(f"  %half_mp = index.constant {half_mp} : index")
         e(f"  %a_rec_b = index.constant {a_rec_bytes} : index")
         e(f"  %w_rec_b = index.constant {w_rec_bytes} : index")
         e(f"  %c_st_b = index.constant {c_strip_bytes} : index")
-        if n_kc > 1:
-            e(f"  %n_kc = index.constant {n_kc} : index")
+        e(f"  %n_kc = index.constant {n_kc} : index")
         if mode == "swiglu":
             if is_owner:
                 if h_tk512:
@@ -1234,62 +1426,35 @@ def emit_npu_gemm_module(
 
         e("  %ns_other = index.sub %c1, %ns_par : index")
         e("  %fw, %fa = scf.for %pan = [%c0 to %n_pan step %c1](%ws_p = %c0 : index, %as_p = %c0 : index) -> (index, index) {")
-        e(f"    %wr0, %wv0 = channel.acquire %w_ch : channel<{tw}> -> (read<{tw}>, view<{w_rec_i32}xi32>)")
-        e("    %w0_b = index.mul %ws_p, %w_rec_b : index")
-        e("    %w0_i32 = index.cast %w0_b : index to i32")
-        e("    %as_after0 = scf.for %as = [%c0 to %half_mp step %c1](%aslot = %as_p : index) -> (index) {")
-        e("      %as2 = index.mul %as, %c2 : index")
-        e("      %m_own = index.add %as2, %ns_par : index")
-        e("      %m_nbr = index.add %as2, %ns_other : index")
-        e("      %c_own_b = index.mul %m_own, %c_st_b : index")
-        e("      %c_own_i32 = index.cast %c_own_b : index to i32")
-        e("      %c_nbr_b = index.mul %m_nbr, %c_st_b : index")
-        e("      %c_nbr_i32 = index.cast %c_nbr_b : index to i32")
-        e(f"      %ar, %av = channel.acquire %a_own_ch : channel<{ta}> -> (read<{ta}>, view<{a_rec_i32}xi32>)")
-        e("      %a_b = index.mul %aslot, %a_rec_b : index")
-        e("      %a_i32 = index.cast %a_b : index to i32")
-        e(f"      low.invoke @{pfx}_mma_strip_first(%a_own_buf, %a_i32, %w_buf, %w0_i32, %c_buf, %c_own_i32) : (buffer, i32, buffer, i32, buffer, i32)")
-        e(f"      func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
-        e(f"      low.invoke @{pfx}_mma_strip_first(%a_nbr_buf, %a_i32, %w_buf, %w0_i32, %c_buf, %c_nbr_i32) : (buffer, i32, buffer, i32, buffer, i32)")
-        e(f"      func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
-        e(f"      channel.release %ar : read<{ta}>")
-        e("      %anm = index.sub %c1, %aslot : index")
-        e("      scf.yield %anm : index")
+        e("    %ws_end, %as_end = scf.for %kc = [%c0 to %n_kc step %c1](%ws = %ws_p : index, %as_k = %as_p : index) -> (index, index) {")
+        e("      %is_f = index.cmp eq, %kc, %c0 : index")
+        e("      %zf = scf.select %is_f, %z1, %z0 : i32")
+        e(f"      %wr, %wv = channel.acquire %w_ch : channel<{tw}> -> (read<{tw}>, view<{w_rec_i32}xi32>)")
+        e("      %w_b = index.mul %ws, %w_rec_b : index")
+        e("      %w_i32 = index.cast %w_b : index to i32")
+        e("      %as_next = scf.for %as = [%c0 to %half_mp step %c1](%aslot = %as_k : index) -> (index) {")
+        e("        %as2 = index.mul %as, %c2 : index")
+        e("        %m_own = index.add %as2, %ns_par : index")
+        e("        %m_nbr = index.add %as2, %ns_other : index")
+        e("        %c_own_b = index.mul %m_own, %c_st_b : index")
+        e("        %c_own_i32 = index.cast %c_own_b : index to i32")
+        e("        %c_nbr_b = index.mul %m_nbr, %c_st_b : index")
+        e("        %c_nbr_i32 = index.cast %c_nbr_b : index to i32")
+        e(f"        %ar, %av = channel.acquire %a_own_ch : channel<{ta}> -> (read<{ta}>, view<{a_rec_i32}xi32>)")
+        e("        %a_b = index.mul %aslot, %a_rec_b : index")
+        e("        %a_i32 = index.cast %a_b : index to i32")
+        e(f"        func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
+        e(f"        low.invoke @{pfx}_mma_2row(%a_own_buf, %a_nbr_buf, %a_i32, %w_buf, %w_i32, %c_buf, %c_own_i32, %c_nbr_i32, %zf) : (buffer, buffer, i32, buffer, i32, buffer, i32, i32, i32)")
+        e(f"        func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
+        e(f"        channel.release %ar : read<{ta}>")
+        e("        %anm = index.sub %c1, %aslot : index")
+        e("        scf.yield %anm : index")
+        e("      }")
+        e(f"      channel.release %wr : read<{tw}>")
+        e("      %wnm = index.sub %c1, %ws : index")
+        e("      scf.yield %wnm, %as_next : index, index")
         e("    }")
-        e(f"    channel.release %wr0 : read<{tw}>")
-        e("    %ws1 = index.sub %c1, %ws_p : index")
-
-        if n_kc > 1:
-            e("    %ws_end, %as_end = scf.for %kc = [%c1 to %n_kc step %c1](%ws = %ws1 : index, %as_k = %as_after0 : index) -> (index, index) {")
-            e(f"      %wr, %wv = channel.acquire %w_ch : channel<{tw}> -> (read<{tw}>, view<{w_rec_i32}xi32>)")
-            e("      %w_b = index.mul %ws, %w_rec_b : index")
-            e("      %w_i32 = index.cast %w_b : index to i32")
-            e("      %as_next = scf.for %as = [%c0 to %half_mp step %c1](%aslot = %as_k : index) -> (index) {")
-            e("        %as2 = index.mul %as, %c2 : index")
-            e("        %m_own = index.add %as2, %ns_par : index")
-            e("        %m_nbr = index.add %as2, %ns_other : index")
-            e("        %c_own_b = index.mul %m_own, %c_st_b : index")
-            e("        %c_own_i32 = index.cast %c_own_b : index to i32")
-            e("        %c_nbr_b = index.mul %m_nbr, %c_st_b : index")
-            e("        %c_nbr_i32 = index.cast %c_nbr_b : index to i32")
-            e(f"        %ar, %av = channel.acquire %a_own_ch : channel<{ta}> -> (read<{ta}>, view<{a_rec_i32}xi32>)")
-            e("        %a_b = index.mul %aslot, %a_rec_b : index")
-            e("        %a_i32 = index.cast %a_b : index to i32")
-            e(f"        low.invoke @{pfx}_mma_strip_acc(%a_own_buf, %a_i32, %w_buf, %w_i32, %c_buf, %c_own_i32) : (buffer, i32, buffer, i32, buffer, i32)")
-            e(f"        func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
-            e(f"        low.invoke @{pfx}_mma_strip_acc(%a_nbr_buf, %a_i32, %w_buf, %w_i32, %c_buf, %c_nbr_i32) : (buffer, i32, buffer, i32, buffer, i32)")
-            e(f"        func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
-            e(f"        channel.release %ar : read<{ta}>")
-            e("        %anm = index.sub %c1, %aslot : index")
-            e("        scf.yield %anm : index")
-            e("      }")
-            e(f"      channel.release %wr : read<{tw}>")
-            e("      %wnm = index.sub %c1, %ws : index")
-            e("      scf.yield %wnm, %as_next : index, index")
-            e("    }")
-            ws_yield, as_yield = "%ws_end", "%as_end"
-        else:
-            ws_yield, as_yield = "%ws1", "%as_after0"
+        ws_yield, as_yield = "%ws_end", "%as_end"
 
         if mode == "swiglu":
             if is_owner:
@@ -1461,74 +1626,50 @@ def emit_npu_gemm_module(
             f"%w_ch: channel<{tw}>, %w_buf: buffer, %ns_tx: channel<tile<1xi32>>, %ns_rx: channel<tile<1xi32>>, "
             f"%ns_par: index, %c_buf: buffer, %cc: channel<{tc_own}>) {{"
         )
+        e(f"  low.invoke @{pfx}_set_rnd() : ()")
         e("  %c0 = index.constant 0 : index")
         e("  %c1 = index.constant 1 : index")
         e("  %c2 = index.constant 2 : index")
+        e("  %z0 = scalar.constant 0 : i32")
+        e("  %z1 = scalar.constant 1 : i32")
         e(f"  %n_pan = index.constant {total_panels} : index")
         e(f"  %half_mp = index.constant {half_mp} : index")
         e(f"  %a_rec_b = index.constant {a_rec_bytes} : index")
         e(f"  %w_rec_b = index.constant {w_rec_bytes} : index")
         e(f"  %c_st_b = index.constant {c_strip_bytes} : index")
-        if n_kc > 1:
-            e(f"  %n_kc = index.constant {n_kc} : index")
+        e(f"  %n_kc = index.constant {n_kc} : index")
         e("  %ns_other = index.sub %c1, %ns_par : index")
         e("  %fw, %fa = scf.for %pan = [%c0 to %n_pan step %c1](%ws_p = %c0 : index, %as_p = %c0 : index) -> (index, index) {")
         e(f"    %cw, %cv = channel.reserve %cc : channel<{tc_own}> -> (write<{tc_own}>, view<{c_tile_i32}xi32>)")
-        e(f"    %wr0, %wv0 = channel.acquire %w_ch : channel<{tw}> -> (read<{tw}>, view<{w_rec_i32}xi32>)")
-        e("    %w0_b = index.mul %ws_p, %w_rec_b : index")
-        e("    %w0_i32 = index.cast %w0_b : index to i32")
-        e("    %as_after0 = scf.for %as = [%c0 to %half_mp step %c1](%aslot = %as_p : index) -> (index) {")
-        e("      %as2 = index.mul %as, %c2 : index")
-        e("      %m_own = index.add %as2, %ns_par : index")
-        e("      %m_nbr = index.add %as2, %ns_other : index")
-        e("      %c_own_b = index.mul %m_own, %c_st_b : index")
-        e("      %c_own_i32 = index.cast %c_own_b : index to i32")
-        e("      %c_nbr_b = index.mul %m_nbr, %c_st_b : index")
-        e("      %c_nbr_i32 = index.cast %c_nbr_b : index to i32")
-        e(f"      %ar, %av = channel.acquire %a_own_ch : channel<{ta}> -> (read<{ta}>, view<{a_rec_i32}xi32>)")
-        e("      %a_b = index.mul %aslot, %a_rec_b : index")
-        e("      %a_i32 = index.cast %a_b : index to i32")
-        e(f"      low.invoke @{pfx}_mma_strip_first(%a_own_buf, %a_i32, %w_buf, %w0_i32, %c_buf, %c_own_i32) : (buffer, i32, buffer, i32, buffer, i32)")
-        e(f"      func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
-        e(f"      low.invoke @{pfx}_mma_strip_first(%a_nbr_buf, %a_i32, %w_buf, %w0_i32, %c_buf, %c_nbr_i32) : (buffer, i32, buffer, i32, buffer, i32)")
-        e(f"      func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
-        e(f"      channel.release %ar : read<{ta}>")
-        e("      %anm = index.sub %c1, %aslot : index")
-        e("      scf.yield %anm : index")
+        e("    %ws_end, %as_end = scf.for %kc = [%c0 to %n_kc step %c1](%ws = %ws_p : index, %as_k = %as_p : index) -> (index, index) {")
+        e("      %is_f = index.cmp eq, %kc, %c0 : index")
+        e("      %zf = scf.select %is_f, %z1, %z0 : i32")
+        e(f"      %wr, %wv = channel.acquire %w_ch : channel<{tw}> -> (read<{tw}>, view<{w_rec_i32}xi32>)")
+        e("      %w_b = index.mul %ws, %w_rec_b : index")
+        e("      %w_i32 = index.cast %w_b : index to i32")
+        e("      %as_next = scf.for %as = [%c0 to %half_mp step %c1](%aslot = %as_k : index) -> (index) {")
+        e("        %as2 = index.mul %as, %c2 : index")
+        e("        %m_own = index.add %as2, %ns_par : index")
+        e("        %m_nbr = index.add %as2, %ns_other : index")
+        e("        %c_own_b = index.mul %m_own, %c_st_b : index")
+        e("        %c_own_i32 = index.cast %c_own_b : index to i32")
+        e("        %c_nbr_b = index.mul %m_nbr, %c_st_b : index")
+        e("        %c_nbr_i32 = index.cast %c_nbr_b : index to i32")
+        e(f"        %ar, %av = channel.acquire %a_own_ch : channel<{ta}> -> (read<{ta}>, view<{a_rec_i32}xi32>)")
+        e("        %a_b = index.mul %aslot, %a_rec_b : index")
+        e("        %a_i32 = index.cast %a_b : index to i32")
+        e(f"        func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
+        e(f"        low.invoke @{pfx}_mma_2row(%a_own_buf, %a_nbr_buf, %a_i32, %w_buf, %w_i32, %c_buf, %c_own_i32, %c_nbr_i32, %zf) : (buffer, buffer, i32, buffer, i32, buffer, i32, i32, i32)")
+        e(f"        func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
+        e(f"        channel.release %ar : read<{ta}>")
+        e("        %anm = index.sub %c1, %aslot : index")
+        e("        scf.yield %anm : index")
+        e("      }")
+        e(f"      channel.release %wr : read<{tw}>")
+        e("      %wnm = index.sub %c1, %ws : index")
+        e("      scf.yield %wnm, %as_next : index, index")
         e("    }")
-        e(f"    channel.release %wr0 : read<{tw}>")
-        e("    %ws1 = index.sub %c1, %ws_p : index")
-        if n_kc > 1:
-            e("    %ws_end, %as_end = scf.for %kc = [%c1 to %n_kc step %c1](%ws = %ws1 : index, %as_k = %as_after0 : index) -> (index, index) {")
-            e(f"      %wr, %wv = channel.acquire %w_ch : channel<{tw}> -> (read<{tw}>, view<{w_rec_i32}xi32>)")
-            e("      %w_b = index.mul %ws, %w_rec_b : index")
-            e("      %w_i32 = index.cast %w_b : index to i32")
-            e("      %as_next = scf.for %as = [%c0 to %half_mp step %c1](%aslot = %as_k : index) -> (index) {")
-            e("        %as2 = index.mul %as, %c2 : index")
-            e("        %m_own = index.add %as2, %ns_par : index")
-            e("        %m_nbr = index.add %as2, %ns_other : index")
-            e("        %c_own_b = index.mul %m_own, %c_st_b : index")
-            e("        %c_own_i32 = index.cast %c_own_b : index to i32")
-            e("        %c_nbr_b = index.mul %m_nbr, %c_st_b : index")
-            e("        %c_nbr_i32 = index.cast %c_nbr_b : index to i32")
-            e(f"        %ar, %av = channel.acquire %a_own_ch : channel<{ta}> -> (read<{ta}>, view<{a_rec_i32}xi32>)")
-            e("        %a_b = index.mul %aslot, %a_rec_b : index")
-            e("        %a_i32 = index.cast %a_b : index to i32")
-            e(f"        low.invoke @{pfx}_mma_strip_acc(%a_own_buf, %a_i32, %w_buf, %w_i32, %c_buf, %c_own_i32) : (buffer, i32, buffer, i32, buffer, i32)")
-            e(f"        func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
-            e(f"        low.invoke @{pfx}_mma_strip_acc(%a_nbr_buf, %a_i32, %w_buf, %w_i32, %c_buf, %c_nbr_i32) : (buffer, i32, buffer, i32, buffer, i32)")
-            e(f"        func.call @{pfx}_ns_sync(%ns_tx, %ns_rx) : (channel<tile<1xi32>>, channel<tile<1xi32>>)")
-            e(f"        channel.release %ar : read<{ta}>")
-            e("        %anm = index.sub %c1, %aslot : index")
-            e("        scf.yield %anm : index")
-            e("      }")
-            e(f"      channel.release %wr : read<{tw}>")
-            e("      %wnm = index.sub %c1, %ws : index")
-            e("      scf.yield %wnm, %as_next : index, index")
-            e("    }")
-            ws_yield, as_yield = "%ws_end", "%as_end"
-        else:
-            ws_yield, as_yield = "%ws1", "%as_after0"
+        ws_yield, as_yield = "%ws_end", "%as_end"
         e(f"    channel.publish %cw : write<{tc_own}>")
         e(f"    scf.yield {ws_yield}, {as_yield} : index, index")
         e("  }")
@@ -1704,9 +1845,10 @@ def main() -> None:
     ap.add_argument("--out-dir", type=pathlib.Path, required=True)
     ap.add_argument("--H", type=int, default=5120)
     ap.add_argument("--I-npu", type=int, default=9216)
+    ap.add_argument("--I-npu-attn", type=int, default=10240)
     ap.add_argument("--P1-N", type=int, default=6144)
-    ap.add_argument("--QKV-N", type=int, default=4096)
-    ap.add_argument("--ATTN-N", type=int, default=8192)
+    ap.add_argument("--QKV-N", type=int, default=5120)
+    ap.add_argument("--ATTN-N", type=int, default=9216)
     ap.add_argument("--down-c-offset", type=int, default=309592064)
     ap.add_argument("--dn-out-offset", type=int, default=267649024)
     ap.add_argument("--qkv-c-offset", type=int, default=376700928)
@@ -1714,191 +1856,97 @@ def main() -> None:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     sw_q0 = emit_npu_gemm_module(
         symbol="npu_ffn_swiglu_512_q0",
-        mode="swiglu",
-        M=512,
-        K=args.H,
-        N=args.I_npu,
-        tk=256,
-        m_batches=1,
-        a_m_batches=4,
-        a_batch_offset=0,
-        h_m_batches=4,
-        h_batch_offset=0,
-        ert_egress=False,
-        h_tk512=False,
+        mode="swiglu", M=512, K=args.H, N=args.I_npu, tk=256,
+        m_batches=1, a_m_batches=4, a_batch_offset=0, h_m_batches=4, h_batch_offset=0,
+        ert_egress=False, h_tk512=True,
     )
     sw_q1 = emit_npu_gemm_module(
         symbol="npu_ffn_swiglu_512_q1",
-        mode="swiglu",
-        M=512,
-        K=args.H,
-        N=args.I_npu,
-        tk=256,
-        m_batches=1,
-        a_m_batches=4,
-        a_batch_offset=1,
-        h_m_batches=4,
-        h_batch_offset=1,
-        ert_egress=False,
-        h_tk512=False,
+        mode="swiglu", M=512, K=args.H, N=args.I_npu, tk=256,
+        m_batches=1, a_m_batches=4, a_batch_offset=1, h_m_batches=4, h_batch_offset=1,
+        ert_egress=False, h_tk512=True,
     )
     sw_hi = emit_npu_gemm_module(
         symbol="npu_ffn_swiglu_1024_hi",
-        mode="swiglu",
-        M=1024,
-        K=args.H,
-        N=args.I_npu,
-        tk=256,
-        m_batches=2,
-        a_m_batches=4,
-        a_batch_offset=2,
-        h_m_batches=4,
-        h_batch_offset=2,
-        ert_egress=False,
-        h_tk512=False,
+        mode="swiglu", M=1024, K=args.H, N=args.I_npu, tk=256,
+        m_batches=2, a_m_batches=4, a_batch_offset=2, h_m_batches=4, h_batch_offset=2,
+        ert_egress=False, h_tk512=True,
     )
     dn = emit_npu_gemm_module(
         symbol="npu_ffn_down_2048",
-        mode="down",
-        M=2048,
-        K=args.I_npu,
-        N=args.H,
-        tk=256,
-        c_byte_offset=args.dn_out_offset,
-        m_batches=4,
-        a_m_batches=4,
-        a_batch_offset=0,
-        c_m_batches=4,
-        c_batch_offset=0,
-        ert_egress=True,
+        mode="down", M=2048, K=args.I_npu, N=args.H, tk=512,
+        c_byte_offset=args.dn_out_offset, m_batches=4, a_m_batches=4, a_batch_offset=0,
+        c_m_batches=4, c_batch_offset=0, ert_egress=True,
     )
-    dn_lo = emit_npu_gemm_module(
-        symbol="npu_ffn_down_1536_lo",
-        mode="down",
-        M=1536,
-        K=args.I_npu,
-        N=args.H,
-        tk=256,
-        c_byte_offset=args.dn_out_offset,
-        m_batches=3,
-        a_m_batches=4,
-        a_batch_offset=0,
-        c_m_batches=4,
-        c_batch_offset=0,
-        ert_egress=True,
+    sw_a_q0 = emit_npu_gemm_module(
+        symbol="npu_ffn_swiglu_attn_512_q0",
+        mode="swiglu", M=512, K=args.H, N=args.I_npu_attn, tk=256,
+        m_batches=1, a_m_batches=4, a_batch_offset=0, h_m_batches=4, h_batch_offset=0,
+        ert_egress=False, h_tk512=True,
     )
-    dn_hi = emit_npu_gemm_module(
-        symbol="npu_ffn_down_512_hi",
-        mode="down",
-        M=512,
-        K=args.I_npu,
-        N=args.H,
-        tk=256,
-        c_byte_offset=args.dn_out_offset,
-        m_batches=1,
-        a_m_batches=4,
-        a_batch_offset=3,
-        c_m_batches=4,
-        c_batch_offset=3,
-        ert_egress=True,
+    sw_a_q1 = emit_npu_gemm_module(
+        symbol="npu_ffn_swiglu_attn_512_q1",
+        mode="swiglu", M=512, K=args.H, N=args.I_npu_attn, tk=256,
+        m_batches=1, a_m_batches=4, a_batch_offset=1, h_m_batches=4, h_batch_offset=1,
+        ert_egress=False, h_tk512=True,
     )
-    p1 = emit_npu_sw2_module(
+    sw_a_hi = emit_npu_gemm_module(
+        symbol="npu_ffn_swiglu_attn_1024_hi",
+        mode="swiglu", M=1024, K=args.H, N=args.I_npu_attn, tk=256,
+        m_batches=2, a_m_batches=4, a_batch_offset=2, h_m_batches=4, h_batch_offset=2,
+        ert_egress=False, h_tk512=True,
+    )
+    dn_a = emit_npu_gemm_module(
+        symbol="npu_ffn_down_attn_2048",
+        mode="down", M=2048, K=args.I_npu_attn, N=args.H, tk=512,
+        c_byte_offset=args.dn_out_offset, m_batches=4, a_m_batches=4, a_batch_offset=0,
+        c_m_batches=4, c_batch_offset=0, ert_egress=True,
+    )
+    p1 = emit_npu_gemm_module(
         symbol=f"npu_proj_2048_{args.P1_N}",
-        mode="proj",
-        M=2048,
-        K=args.H,
-        N=args.P1_N,
-        tk=512,
-        c_byte_offset=args.down_c_offset,
-        m_batches=4,
-        a_m_batches=4,
-        a_batch_offset=0,
-        c_m_batches=4,
-        c_batch_offset=0,
-        n_batches=1,
+        mode="proj", M=2048, K=args.H, N=args.P1_N, tk=512,
+        c_byte_offset=args.down_c_offset, m_batches=4, a_m_batches=4, a_batch_offset=0,
+        c_m_batches=4, c_batch_offset=0, ert_egress=True,
     )
-    p1_q0 = emit_npu_sw2_module(
+    p1_q0 = emit_npu_gemm_module(
         symbol=f"npu_proj_512_{args.P1_N}_q0",
-        mode="proj",
-        M=512,
-        K=args.H,
-        N=args.P1_N,
-        tk=512,
-        c_byte_offset=args.down_c_offset,
-        m_batches=1,
-        a_m_batches=4,
-        a_batch_offset=0,
-        c_m_batches=4,
-        c_batch_offset=0,
-        n_batches=1,
+        mode="proj", M=512, K=args.H, N=args.P1_N, tk=512,
+        c_byte_offset=args.down_c_offset, m_batches=1, a_m_batches=4, a_batch_offset=0,
+        c_m_batches=4, c_batch_offset=0, ert_egress=True,
     )
-    p1_hi = emit_npu_sw2_module(
+    p1_hi = emit_npu_gemm_module(
         symbol=f"npu_proj_1536_{args.P1_N}_hi",
-        mode="proj",
-        M=1536,
-        K=args.H,
-        N=args.P1_N,
-        tk=512,
-        c_byte_offset=args.down_c_offset,
-        m_batches=3,
-        a_m_batches=4,
-        a_batch_offset=1,
-        c_m_batches=4,
-        c_batch_offset=1,
-        n_batches=1,
+        mode="proj", M=1536, K=args.H, N=args.P1_N, tk=512,
+        c_byte_offset=args.down_c_offset, m_batches=3, a_m_batches=4, a_batch_offset=1,
+        c_m_batches=4, c_batch_offset=1, ert_egress=True,
     )
-    p1_attn_q0 = emit_npu_sw2_module(
+    p1_attn_q0 = emit_npu_gemm_module(
         symbol=f"npu_proj_512_{args.ATTN_N}_q0",
-        mode="proj",
-        M=512,
-        K=args.H,
-        N=args.ATTN_N,
-        tk=512,
-        c_byte_offset=args.down_c_offset,
-        m_batches=1,
-        a_m_batches=4,
-        a_batch_offset=0,
-        c_m_batches=4,
-        c_batch_offset=0,
-        n_batches=1,
+        mode="proj", M=512, K=args.H, N=args.ATTN_N, tk=512,
+        c_byte_offset=args.down_c_offset, m_batches=1, a_m_batches=4, a_batch_offset=0,
+        c_m_batches=4, c_batch_offset=0, ert_egress=True,
     )
-    p1_attn_hi = emit_npu_sw2_module(
+    p1_attn_hi = emit_npu_gemm_module(
         symbol=f"npu_proj_1536_{args.ATTN_N}_hi",
-        mode="proj",
-        M=1536,
-        K=args.H,
-        N=args.ATTN_N,
-        tk=512,
-        c_byte_offset=args.down_c_offset,
-        m_batches=3,
-        a_m_batches=4,
-        a_batch_offset=1,
-        c_m_batches=4,
-        c_batch_offset=1,
-        n_batches=1,
+        mode="proj", M=1536, K=args.H, N=args.ATTN_N, tk=512,
+        c_byte_offset=args.down_c_offset, m_batches=3, a_m_batches=4, a_batch_offset=1,
+        c_m_batches=4, c_batch_offset=1, ert_egress=True,
     )
-    qkv = emit_npu_sw2_module(
+    qkv = emit_npu_gemm_module(
         symbol=f"npu_proj_2048_{args.QKV_N}",
-        mode="proj",
-        M=2048,
-        K=args.H,
-        N=args.QKV_N,
-        tk=512,
-        c_byte_offset=args.qkv_c_offset,
-        m_batches=4,
-        a_m_batches=4,
-        a_batch_offset=0,
-        c_m_batches=4,
-        c_batch_offset=0,
-        n_batches=1,
+        mode="proj", M=2048, K=args.H, N=args.QKV_N, tk=512,
+        c_byte_offset=args.qkv_c_offset, m_batches=4, a_m_batches=4, a_batch_offset=0,
+        c_m_batches=4, c_batch_offset=0, ert_egress=True,
     )
     outs = [
         ("npu_ffn_swiglu_512_q0.loom", sw_q0),
         ("npu_ffn_swiglu_512_q1.loom", sw_q1),
         ("npu_ffn_swiglu_1024_hi.loom", sw_hi),
         ("npu_ffn_down_2048.loom", dn),
-        ("npu_ffn_down_1536_lo.loom", dn_lo),
-        ("npu_ffn_down_512_hi.loom", dn_hi),
+        ("npu_ffn_swiglu_attn_512_q0.loom", sw_a_q0),
+        ("npu_ffn_swiglu_attn_512_q1.loom", sw_a_q1),
+        ("npu_ffn_swiglu_attn_1024_hi.loom", sw_a_hi),
+        ("npu_ffn_down_attn_2048.loom", dn_a),
         (f"npu_proj_2048_{args.P1_N}.loom", p1),
         (f"npu_proj_512_{args.P1_N}_q0.loom", p1_q0),
         (f"npu_proj_1536_{args.P1_N}_hi.loom", p1_hi),

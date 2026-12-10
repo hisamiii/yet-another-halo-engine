@@ -149,11 +149,10 @@ def main() -> None:
         pk = f"ggml_linear_{gtype.lower()}_{utype.lower()}_f16_wmma_swiglu_pair"
         used_pairs.add(pk)
         pair_items.append((layer, gname, gbytes, uname, ubytes, pk))
+        used_pack_gu.add(f"gpu_pack_w_gu_half_{gtype.lower()}")
+        used_pack_gu.add(f"gpu_pack_w_gu_half_{utype.lower()}")
         if gtype == utype:
             used_pack_gu_pair.add(f"gpu_pack_w_gu_pair_{gtype.lower()}")
-        else:
-            used_pack_gu.add(f"gpu_pack_w_gu_half_{gtype.lower()}")
-            used_pack_gu.add(f"gpu_pack_w_gu_half_{utype.lower()}")
     for layer, (_, dname, dtype, dbytes, _, _) in sorted(down_by_layer.items()):
         used_pack_dn.add(f"gpu_pack_w_down_{dtype.lower()}")
         used_wmma_kstride.add(f"ggml_linear_{dtype.lower()}_f16_wmma_residual_kstride")
@@ -215,6 +214,22 @@ def main() -> None:
         lines.append(
             f"kernel.decl @{ns}(%token_count: index, %input_size: index, %output_size: index) "
             f"launch(%control: buffer, %input_size_arg: index, %output_size_arg: index, %y_stride: index, "
+            f"%input: buffer, %weight: buffer, %output: buffer)"
+        )
+    lines.append("")
+    for qtype in sorted({e[2] for e in by_role["attn_q"]}):
+        ns = f"ggml_linear_{qtype.lower()}_f16_wmma_nstride_o16_rt"
+        lines.append(
+            f"kernel.decl @{ns}(%rt_cnt: index, %input_size: index, %output_size: index) "
+            f"launch(%control: buffer, %rt_start: index, %rt_end: index, %input_size_arg: index, %output_size_arg: index, %y_stride: index, "
+            f"%input: buffer, %weight: buffer, %output: buffer)"
+        )
+    lines.append("")
+    for qtype in sorted({e[2] for e in by_role["attn_k"] + by_role["attn_v"]}):
+        ks = f"ggml_linear_{qtype.lower()}_f16_af512_rt"
+        lines.append(
+            f"kernel.decl @{ks}(%rt_cnt: index, %input_size: index, %output_size: index) "
+            f"launch(%control: buffer, %rt_start: index, %rt_end: index, %input_size_arg: index, %output_size_arg: index, "
             f"%input: buffer, %weight: buffer, %output: buffer)"
         )
     lines.append("")
@@ -474,6 +489,33 @@ def main() -> None:
         "}",
     ]
 
+    # Split half-pack carriers for W_gate (is_up=0) and W_up (is_up=1) to balance Phase-1 / Phase-2 GPU idle windows
+    for cmd_name, is_up_val, src_map in (
+        ("ud_pack_ffn_gate_bfp16", 0, gate_by_layer),
+        ("ud_pack_ffn_up_bfp16", 1, up_by_layer),
+    ):
+        lines += [
+            "",
+            f"command.def public target(@qwen38_execution) @{cmd_name}(%layer: index, %k: index, %i_npu: index, %row_start: index) launch(%parameters: buffer, %w_bfp16: buffer) where [range(%layer, 0, 64)] {{",
+            f"  %is_up = index.constant {is_up_val} : index",
+            "  scf.switch %layer {",
+        ]
+        for layer in sorted(src_map.keys()):
+            _, wname, wtype, wbytes, _, _ = src_map[layer]
+            ph = f"gpu_pack_w_gu_half_{wtype.lower()}"
+            lines += [
+                f"    case {layer} {{",
+                f'      %w = command.parameter %parameters, "{wname}" : view<{wbytes}xi8>',
+                f"      kernel.launch @{ph}[%k, %i_npu](%k, %i_npu, %row_start, %is_up, %w, %w_bfp16) : [index, index](index, index, index, index, view<{wbytes}xi8>, buffer)",
+                "    }",
+            ]
+        lines += [
+            "    default {}",
+            "  }",
+            "  command.return",
+            "}",
+        ]
+
     # GPU GGML -> BFP16EBS8 carrier for NPU FFN Down weights (cols [k_start .. k_start+k_npu))
     lines += [
         "",
@@ -631,6 +673,53 @@ def main() -> None:
                 f"    case {layer} {{",
                 f'      %w = command.parameter %parameters, "{wname}" : view<{wbytes}xi8>',
                 f"      kernel.launch @{kph}[%tok_cap, %k, %n](%control, %half, %k, %n, %x, %w, %res, %y) : [index, index, index](buffer, index, index, index, buffer, view<{wbytes}xi8>, buffer, buffer)",
+                "    }",
+            ]
+        lines += [
+            "    default {}",
+            "  }",
+            "  command.return",
+            "}",
+        ]
+
+    # Row-tile sliced Attention Q/K/V prefill (for q0[0..512) / hi[512..2048) overlap with NPU p1_8k_q0/hi)
+    lines += [
+        "",
+        "command.def public target(@qwen38_execution) @ud_proj_attn_q_prefill_nstride_f16_rt(%layer: index, %rt_start: index, %rt_end: index, %k: index, %n: index, %y_stride: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)] {",
+        "  %rt_cnt = index.sub %rt_end, %rt_start : index",
+        "  scf.switch %layer {",
+    ]
+    for layer, (_, qname, qtype, qbytes, _, _) in sorted(attn_q_by_layer.items()):
+        ns = f"ggml_linear_{qtype.lower()}_f16_wmma_nstride_o16_rt"
+        lines += [
+            f"    case {layer} {{",
+            f'      %w = command.parameter %parameters, "{qname}" : view<{qbytes}xi8>',
+            f"      kernel.launch @{ns}[%rt_cnt, %k, %n](%control, %rt_start, %rt_end, %k, %n, %y_stride, %x, %w, %y) : [index, index, index](buffer, index, index, index, index, index, buffer, view<{qbytes}xi8>, buffer)",
+            "    }",
+        ]
+    lines += [
+        "    default {}",
+        "  }",
+        "  command.return",
+        "}",
+    ]
+
+    for cname, role in [
+        ("ud_proj_attn_k_prefill_rt", "attn_k"),
+        ("ud_proj_attn_v_prefill_rt", "attn_v"),
+    ]:
+        lines += [
+            "",
+            f"command.def public target(@qwen38_execution) @{cname}(%layer: index, %rt_start: index, %rt_end: index, %k: index, %n: index) launch(%parameters: buffer, %control: buffer, %x: buffer, %y: buffer) where [range(%layer, 0, 64)] {{",
+            "  %rt_cnt = index.sub %rt_end, %rt_start : index",
+            "  scf.switch %layer {",
+        ]
+        for layer, tname, qtype, nbytes, _, _ in sorted(by_role[role], key=lambda e: e[0]):
+            ks = f"ggml_linear_{qtype.lower()}_f16_af512_rt"
+            lines += [
+                f"    case {layer} {{",
+                f'      %w = command.parameter %parameters, "{tname}" : view<{nbytes}xi8>',
+                f"      kernel.launch @{ks}[%rt_cnt, %k, %n](%control, %rt_start, %rt_end, %k, %n, %x, %w, %y) : [index, index, index](buffer, index, index, index, index, buffer, view<{nbytes}xi8>, buffer)",
                 "    }",
             ]
         lines += [

@@ -295,18 +295,33 @@ check.case public @pack_{fmt_name} {{
     wgu_npy = find_single_npy(pack_out, "wgu_packed.npy")
     wdn_npy = find_single_npy(pack_out, "wdn_packed.npy")
 
-    # Step 2: 32-core NPU SwiGLU -> NPU Down
-    npu_loom = fdir / "npu_run.loom"
-    npu_loom.write_text(
+    # Step 2a: 32-core NPU SwiGLU (h_tk512=True) -> H directly in TK=512 Down layout (zero repack!)
+    npu_sw_loom = fdir / "npu_sw.loom"
+    npu_sw_loom.write_text(
         npu_src
         + f"""
-check.case public @npu_{fmt_name} {{
+check.case public @npu_sw_{fmt_name} {{
   %a = check.file.read.npy path("{a_npy}") : tensor<{a_i32}xi32>
   %wgu = check.file.read.npy path("{wgu_npy}") : tensor<{wgu_i32}xi32>
-  %wdn = check.file.read.npy path("{wdn_npy}") : tensor<{wdn_i32}xi32>
   %h = check.generate.fill value(0) : tensor<{h_i32}xi32>
-  %c = check.generate.fill value(0) : tensor<{c_i32}xi32>
   kernel.launch @npu_sw_gate(%a, %wgu, %h) : (tensor<{a_i32}xi32>, tensor<{wgu_i32}xi32>, tensor<{h_i32}xi32>)
+  check.file.write.npy value(%h) path("h_tk512.npy") mode(always) : tensor<{h_i32}xi32>
+  check.return
+}}
+"""
+    )
+    run_loom_test(npu_sw_loom, "xdna://0?columns=8", fdir / "out_npu_sw")
+    h_npy = find_single_npy(fdir / "out_npu_sw", "h_tk512.npy")
+
+    # Step 2b: 32-core NPU Down (TK=512, tn=32)
+    npu_dn_loom = fdir / "npu_dn.loom"
+    npu_dn_loom.write_text(
+        npu_src
+        + f"""
+check.case public @npu_dn_{fmt_name} {{
+  %h = check.file.read.npy path("{h_npy}") : tensor<{h_i32}xi32>
+  %wdn = check.file.read.npy path("{wdn_npy}") : tensor<{wdn_i32}xi32>
+  %c = check.generate.fill value(0) : tensor<{c_i32}xi32>
   kernel.launch @npu_dn_gate(%h, %wdn, %c) : (tensor<{h_i32}xi32>, tensor<{wdn_i32}xi32>, tensor<{c_i32}xi32>)
   check.file.write.npy value(%c) path("c_npu.npy") mode(always) : tensor<{c_i32}xi32>
   check.return
@@ -314,7 +329,7 @@ check.case public @npu_{fmt_name} {{
 """
     )
     npu_out = fdir / "out_npu"
-    run_loom_test(npu_loom, "xdna://0?columns=8", npu_out)
+    run_loom_test(npu_dn_loom, "xdna://0?columns=8", npu_out)
     c_npy = find_single_npy(npu_out, "c_npu.npy")
 
     # Step 3: GPU unpack C_down (BF16) + residual-add into res0
@@ -347,8 +362,7 @@ check.case public @unpack_{fmt_name} {{
         raise RuntimeError(
             f"FAIL {fmt_name}: cos={cos:.6f} (min 0.999), rel_l2={rel_l2:.5f} (max 0.05), max_abs={max_abs:.5f}"
         )
-    # Step 4: Also verify 1-K-batch TK=512 S_W=2 Phase-1 NPU projection (gpu_pack_w_p1 -> npu_p1_gate -> gpu_unpack_c_bf16_f32_512)
-    M_p1 = 512
+    # Step 4: Also verify 1-batch Phase-1 NPU projection (gpu_pack_w_p1 -> npu_p1_gate -> gpu_unpack_c_bf16_f32_512)
     K_p1 = 512
     row_start_p1 = 512
     X_p1_f16 = (rng.standard_normal((live_rows, K_p1)) * 0.4).astype(np.float16)
@@ -359,9 +373,9 @@ check.case public @unpack_{fmt_name} {{
     xp1_tiled = xp1_pad.reshape(mp_x // 16, 16, K_p1 // 16, 16).transpose(0, 2, 1, 3).copy()
     np.save(fdir / "x_p1.npy", xp1_tiled.view(np.uint16).reshape(-1).view(np.int32))
     np.save(fdir / "wp1_raw.npy", wp1_raw.view(np.int32))
-    a_p1_i32 = (M_p1 * K_p1 * 9 // 8) // 4
+    a_p1_i32 = (M * K_p1 * 9 // 8) // 4
     wp1_i32 = (N_out * K_p1 * 9 // 8) // 4
-    c_p1_i32 = (M_p1 * N_out * 2) // 4
+    c_p1_i32 = (M * N_out * 2) // 4
     io_p1_i32 = a_p1_i32 + c_p1_i32
     p1_pack_loom = fdir / "gpu_pack_p1.loom"
     p1_pack_loom.write_text(
@@ -376,7 +390,7 @@ check.case public @pack_p1_{fmt_name} {{
   %cK = check.literal value({K_p1}) : index
   %cN = check.literal value({N_out}) : index
   %cRS = check.literal value({row_start_p1}) : index
-  kernel.launch @gpu_pack_a_bfp16_p1_512[%cK](%ctrl, %cK, %x, %a) : [index](tensor<1xi32>, index, tensor<{xp1_tiled.size // 2}xi32>, tensor<{a_p1_i32}xi32>)
+  kernel.launch @gpu_pack_a_bfp16_tk512_512[%cK](%ctrl, %cK, %x, %a) : [index](tensor<1xi32>, index, tensor<{xp1_tiled.size // 2}xi32>, tensor<{a_p1_i32}xi32>)
   kernel.launch @gpu_pack_w_p1_{fmt_name}[%cK, %cN](%cK, %cN, %cRS, %w, %wo) : [index, index](index, index, index, tensor<{wp1_raw.size // 4}xi32>, tensor<{wp1_i32}xi32>)
   check.file.write.npy value(%a) path("a_p1.npy") mode(always) : tensor<{a_p1_i32}xi32>
   check.file.write.npy value(%wo) path("w_p1.npy") mode(always) : tensor<{wp1_i32}xi32>
@@ -452,10 +466,14 @@ def main() -> int:
             return 1
 
     gpu_src = collect_gpu_carrier_sources()
-    npu_sw = gen_npu.emit_npu_gemm_module("npu_sw_gate", "swiglu", M=512, K=256, N=1024, tk=256, ert_egress=False, h_tk512=False)
-    npu_dn = gen_npu.emit_npu_gemm_module("npu_dn_gate", "down", M=512, K=1024, N=512, tk=256, ert_egress=True)
-    npu_p1 = gen_npu.emit_npu_sw2_module(
-        "npu_p1_gate", "proj", M=512, K=512, N=512, tk=512, c_byte_offset=512 * 512 * 9 // 8, n_batches=1
+    npu_sw = gen_npu.emit_npu_gemm_module(
+        "npu_sw_gate", "swiglu", M=512, K=256, N=1024, tk=256, ert_egress=False, h_tk512=True
+    )
+    npu_dn = gen_npu.emit_npu_gemm_module(
+        "npu_dn_gate", "down", M=512, K=1024, N=512, tk=512, ert_egress=True
+    )
+    npu_p1 = gen_npu.emit_npu_gemm_module(
+        "npu_p1_gate", "proj", M=512, K=512, N=512, tk=512, c_byte_offset=512 * 512 * 9 // 8, ert_egress=True
     )
     npu_src = npu_sw + "\n" + npu_dn + "\n" + npu_p1
 

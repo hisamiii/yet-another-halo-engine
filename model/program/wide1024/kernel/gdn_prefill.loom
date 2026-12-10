@@ -899,13 +899,13 @@ kernel.def target(@qwen38_gdn_ng_wave32) export("qwen38_gdn_norm_gate_bf16z_f16_
   %c2 = index.constant 2 : index
   %c4 = index.constant 4 : index
   %c8 = index.constant 8 : index
-  %c12 = index.constant 12 : index
   %c15 = index.constant 15 : index
   %c16 = index.constant 16 : index
+  %c24 = index.constant 24 : index
   %c32 = index.constant 32 : index
   %c64 = index.constant 64 : index
   %c128 = index.constant 128 : index
-  %c1024 = index.constant 1024 : index
+  %c512 = index.constant 512 : index
   %c128_f32 = scalar.constant 128.0 : f32
   %c65536_f32 = scalar.constant 65536.0 : f32
   %scaled_eps = scalar.mulf %rms_epsilon, %c65536_f32 : f32
@@ -945,45 +945,37 @@ kernel.def target(@qwen38_gdn_ng_wave32) export("qwen38_gdn_norm_gate_bf16z_f16_
     %lane0 = kernel.subgroup.lane.id : index
     %lane = index.assume %lane0 [range(%lane0, 0, 31)] : index
 
-    // Coalesced b128 load of 1-batch NPU S_W=2 (64x64, TK=512) BF16 tile (128 ch x 16 tok) into z_lds.
-    %c24 = index.constant 24 : index
+    // Coalesced b128 load of 4 NPU BF16 tiles (tn=32: 4 x 32 = 128 ch x 16 tok = 2048 BF16 = 256 thr x 8 BF16) into z_lds.
     %panel = index.div %head, %c2 : index
     %h2 = index.rem %head, %c2 : index
-    %ns4_base = index.mul %h2, %c2 : index
-    %ns_loc = index.div %thread, %c128 : index
-    %t128 = index.rem %thread, %c128 : index
-    %ns4 = index.add %ns4_base, %ns_loc : index
+    %ns_loc = index.div %thread, %c64 : index
+    %t64 = index.rem %thread, %c64 : index
     %mb = index.div %t_tile, %c32 : index
     %tt_mb = index.rem %t_tile, %c32 : index
     %g = index.div %tt_mb, %c8 : index
     %m16 = index.rem %tt_mb, %c8 : index
-    %as = index.div %m16, %c2 : index
-    %parity = index.rem %m16, %c2 : index
-    %mg = index.madd %g, %c2, %parity : index
-    %mghi = index.div %mg, %c4 : index
-    %r = index.rem %mg, %c4 : index
-    %col = index.madd %ns4, %c2, %mghi : index
-    %cr = index.madd %col, %c4, %r : index
+    %col = index.madd %g, %c2, %h2 : index
+    %cr = index.madd %col, %c4, %ns_loc : index
     %cr_mb = index.madd %cr, %c4, %mb : index
-    %sh16 = vector.splati 16 : vector<8xi32>
     %b0p = index.madd %cr_mb, %c24, %panel : index
-    %b0pm = index.madd %b0p, %c4, %as : index
-    %b0_tile = index.mul %b0pm, %c1024 : index
-    %b0_u16 = index.madd %t128, %c8, %b0_tile : index
+    %b0pm = index.madd %b0p, %c8, %m16 : index
+    %b0_tile = index.mul %b0pm, %c512 : index
+    %b0_u16 = index.madd %t64, %c8, %b0_tile : index
     %b0_off = index.scale %b0_u16, %u16_stride : index, offset -> offset
-    %zv0 = buffer.view %z_na[%b0_off] : buffer -> view<8xi16>
-    %z_raw0 = vector.load %zv0[0] : view<8xi16> -> vector<8xi16>
-    %z_u32_0 = vector.extui %z_raw0 : vector<8xi16> to vector<8xi32>
-    %z_bits0 = vector.shli %z_u32_0, %sh16 : vector<8xi32>
-    %z_f32 = vector.bitcast %z_bits0 : vector<8xi32> to vector<8xf32>
-    %np = index.div %t128, %c32 : index
-    %rem32 = index.rem %t128, %c32 : index
+    %zv_in = buffer.view %z_na[%b0_off] : buffer -> view<8xi16>
+    %z_raw = vector.load %zv_in[0] : view<8xi16> -> vector<8xi16>
+    %sh16 = vector.splati 16 : vector<8xi32>
+    %z_u32 = vector.extui %z_raw : vector<8xi16> to vector<8xi32>
+    %z_bits = vector.shli %z_u32, %sh16 : vector<8xi32>
+    %z_f32 = vector.bitcast %z_bits : vector<8xi32> to vector<8xf32>
+    %np = index.div %t64, %c32 : index
+    %rem32 = index.rem %t64, %c32 : index
     %hm = index.div %rem32, %c16 : index
     %rem16 = index.rem %rem32, %c16 : index
     %hn = index.div %rem16, %c8 : index
     %r0 = index.rem %rem16, %c8 : index
     %c_row = index.madd %hm, %c8, %r0 : index
-    %c_col0 = index.mul %ns_loc, %c64 : index
+    %c_col0 = index.mul %ns_loc, %c32 : index
     %c_col1 = index.madd %np, %c16, %c_col0 : index
     %c_col = index.madd %hn, %c8, %c_col1 : index
     vector.store %z_f32, %z_lds[%c_row, %c_col] : vector<8xf32>, view<16x132xf32>
@@ -1072,7 +1064,8 @@ kernel.def export("qwen38_gdn_conv_snapshot_spans") @qwen38_gdn_conv_snapshot_sp
   %span = kernel.workgroup.id<y> : index
   %active = func.call @qwen38_span_active(%epoch, %span) : (buffer, index) -> (i1)
   scf.if %active {
-    %control_origin, %token_begin, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
+    %control_origin, %token_begin0, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
+    %token_begin = index.assume %token_begin0 [range(%token_begin0, 0, 2047)] : index
     %history_origin, %next_history_origin, %first_advance = func.call @qwen38_row_gdn_binding(%epoch, %control_origin, %rows, %row, %layer_origin) : (buffer, offset, buffer, index, offset) -> (offset, offset, i1)
     %reader_origin = scf.select %first_advance, %history_origin, %next_history_origin : offset
     %span_hist_bytes = index.constant 122880 : offset
@@ -1208,7 +1201,8 @@ kernel.def export("qwen38_gdn_conv_parallel_spans") @qwen38_gdn_conv_parallel_sp
   %span = kernel.workgroup.id<z> : index
   %active = func.call @qwen38_span_active(%epoch, %span) : (buffer, index) -> (i1)
   scf.if %active {
-    %control_origin, %token_begin, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
+    %control_origin, %token_begin0, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
+    %token_begin = index.assume %token_begin0 [range(%token_begin0, 0, 2047)] : index
     %c0 = index.constant 0 : index
     %c16 = index.constant 16 : index
     %ctrl_view = buffer.view %epoch[%control_origin] : buffer -> view<1xi32>
@@ -1437,7 +1431,8 @@ kernel.def target(@qwen38_gdn_ng_wave32) export("qwen38_gdn_conv_parallel_f16_sp
   %span = kernel.workgroup.id<z> : index
   %active = func.call @qwen38_span_active(%epoch, %span) : (buffer, index) -> (i1)
   scf.if %active {
-    %control_origin, %token_begin, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
+    %control_origin, %token_begin0, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
+    %token_begin = index.assume %token_begin0 [range(%token_begin0, 0, 2047)] : index
     %c0 = index.constant 0 : index
     %c1 = index.constant 1 : index
     %c128_blk = index.constant 128 : index
@@ -1719,7 +1714,8 @@ kernel.def target(@qwen38_gdn_ng_wave32) export("qwen38_gdn_conv_inplace_f16_spa
   %span = kernel.workgroup.id<y> : index
   %active = func.call @qwen38_span_active(%epoch, %span) : (buffer, index) -> (i1)
   scf.if %active {
-    %control_origin, %token_begin, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
+    %control_origin, %token_begin0, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
+    %token_begin = index.assume %token_begin0 [range(%token_begin0, 0, 2047)] : index
     %c0 = index.constant 0 : index
     %c1 = index.constant 1 : index
     %c2 = index.constant 2 : index
@@ -1938,6 +1934,424 @@ kernel.def target(@qwen38_gdn_ng_wave32) export("qwen38_gdn_conv_inplace_f16_spa
         %out_h = vector.fptrunc %act : vector<4xf32> to vector<4xf16>
         vector.store %out_h, %qkv_view[%t, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
         scf.yield %xm3, %xm2, %xm1 : vector<4xf32>, vector<4xf32>, vector<4xf32>
+      }
+    }
+  }
+  kernel.return
+}
+
+// Helper for fused BF16-hi GDN conv: fetch 4 channels for one unaligned token from NPU 1-batch SA2 (tn=32) c_qkv.
+func.def inline @qwen38_gdn_conv_fetch_bf16hi(%gtok: index, %panel: index, %h2: index, %n_hi_panels: index, %r_ch: index, %np_ch: index, %hn_ch: index, %s1_ch: index, %c_qkv: buffer) -> (vector<4xf32>) {
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c64 = index.constant 64 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %u16_stride = index.constant 2 : offset
+  %mb = index.div %gtok, %c512 : index
+  %t_mb = index.rem %gtok, %c512 : index
+  %g = index.div %t_mb, %c128 : index
+  %t_g = index.rem %t_mb, %c128 : index
+  %m16 = index.div %t_g, %c16 : index
+  %t_16 = index.rem %t_g, %c16 : index
+  %hm = index.div %t_16, %c8 : index
+  %r0 = index.rem %t_16, %c8 : index
+  %col = index.madd %g, %c2, %h2 : index
+  %cr = index.madd %col, %c4, %r_ch : index
+  %cr_mb = index.madd %cr, %c4, %mb : index
+  %tp = index.madd %cr_mb, %n_hi_panels, %panel : index
+  %tm = index.madd %tp, %c8, %m16 : index
+  %st0 = index.madd %np_ch, %c2, %hm : index
+  %st1 = index.madd %st0, %c2, %hn_ch : index
+  %u0 = index.mul %st1, %c64 : index
+  %u1 = index.madd %r0, %c8, %u0 : index
+  %u2 = index.madd %s1_ch, %c4, %u1 : index
+  %u_tot = index.madd %tm, %c512, %u2 : index
+  %off = index.scale %u_tot, %u16_stride : index, offset -> offset
+  %cv = buffer.view %c_qkv[%off] : buffer -> view<4xi16>
+  %raw = vector.load %cv[0] {cache_scope = device, cache_temporal = non_temporal} : view<4xi16> -> vector<4xi16>
+  %sh16 = vector.splati 16 : vector<4xi32>
+  %u32 = vector.extui %raw : vector<4xi16> to vector<4xi32>
+  %bits = vector.shli %u32, %sh16 : vector<4xi32>
+  %vf = vector.bitcast %bits : vector<4xi32> to vector<4xf32>
+  func.return %vf : vector<4xf32>
+}
+
+// Fused in-place GDN conv1d + SiLU + Q/K L2-norm + direct NPU BF16 qkv_hi unpack.
+// Heads [0..qkv_lo_cols/128) run backward in-place on F16 %qkv; heads [qkv_lo_cols/128..80) read
+// coalesced 8-token 256-byte Wave32 chunks directly from NPU SA2 tn=32 %c_qkv_bf16 into 4 KB LDS,
+// eliminating the standalone @gpu_unpack_c_bf16_f16_strided_2048 launch and 40 MB/layer DRAM traffic.
+kernel.def target(@qwen38_gdn_ng_wave32) export("qwen38_gdn_conv_inplace_bf16hi_f16_spans") @qwen38_gdn_conv_inplace_bf16hi_f16_spans(%span_capacity: index) {
+  %spans = index.assume %span_capacity [range(%span_capacity, 1, 2147483647)] : index
+  %heads = index.constant 80 : index
+  %threads = index.constant 32 : index
+  %unit = index.constant 1 : index
+  kernel.launch.config workgroups(%heads, %spans, %unit) workgroup_size(%threads, %unit, %unit) : index
+} launch(%qkv_lo_cols_arg: index, %epoch: buffer, %rows: buffer, %layer_origin: offset, %epsilon: f32, %c_qkv_bf16: buffer, %qkv: buffer, %weight: buffer, %state: buffer) {
+  %span = kernel.workgroup.id<y> : index
+  %active = func.call @qwen38_span_active(%epoch, %span) : (buffer, index) -> (i1)
+  scf.if %active {
+    %control_origin, %token_begin0, %row = func.call @qwen38_span_binding(%epoch, %span) : (buffer, index) -> (offset, index, index)
+    %token_begin = index.assume %token_begin0 [range(%token_begin0, 0, 2047)] : index
+    %c0 = index.constant 0 : index
+    %c1 = index.constant 1 : index
+    %c2 = index.constant 2 : index
+    %c3 = index.constant 3 : index
+    %c4 = index.constant 4 : index
+    %c5 = index.constant 5 : index
+    %c6 = index.constant 6 : index
+    %c7 = index.constant 7 : index
+    %c8 = index.constant 8 : index
+    %c16 = index.constant 16 : index
+    %c32 = index.constant 32 : index
+    %c128 = index.constant 128 : index
+    %c256 = index.constant 256 : index
+    %c512 = index.constant 512 : index
+    %c10240 = index.constant 10240 : index
+    %qkv_lo_cols = index.assume %qkv_lo_cols_arg [range(%qkv_lo_cols_arg, 4096, 9984), multiple_of(%qkv_lo_cols_arg, 256)] : index
+    %qkv_lo_heads = index.div %qkv_lo_cols, %c128 : index
+    %qkv_hi_cols = index.sub %c10240, %qkv_lo_cols : index
+    %n_hi_panels = index.div %qkv_hi_cols, %c256 : index
+
+    %ctrl_view = buffer.view %epoch[%control_origin] : buffer -> view<1xi32>
+    %live_i32 = view.load %ctrl_view[%c0] : view<1xi32> -> i32
+    %live0 = index.cast %live_i32 : i32 to index
+    %span_live = index.assume %live0 [range(%live0, 1, 2048)] : index
+
+    %c_qkv_na, %qkv_na, %w_na, %st_na = buffer.assume.noalias %c_qkv_bf16, %qkv, %weight, %state : buffer, buffer, buffer, buffer
+    %head0 = kernel.workgroup.id<x> : index
+    %head = index.assume %head0 [range(%head0, 0, 79)] : index
+    %lane0 = kernel.subgroup.lane.id : index
+    %lane = index.assume %lane0 [range(%lane0, 0, 31)] : index
+    %history_origin, %next_history_origin, %first_advance = func.call @qwen38_row_gdn_binding(%epoch, %control_origin, %rows, %row, %layer_origin) : (buffer, offset, buffer, index, offset) -> (offset, offset, i1)
+    %reader_origin = scf.select %first_advance, %history_origin, %next_history_origin : offset
+
+    %c1_f32 = scalar.constant 1.0 : f32
+    %q_scale_f32 = scalar.constant 0.088388347648318447 : f32
+    %c0_off = index.constant 0 : offset
+    %u16_stride = index.constant 2 : offset
+    %qkv_row_bytes = index.constant 20480 : offset
+    %qkv_origin = index.scale %token_begin, %qkv_row_bytes : index, offset -> offset
+
+    %qkv_view = buffer.view %qkv_na[%qkv_origin] : buffer -> view<[%span_live]x10240xf16>
+    %weight_view = buffer.view %w_na[%c0_off] : buffer -> view<10240x4xf32>
+
+    %head_base = index.mul %head, %c128 : index
+    %col4 = index.mul %lane, %c4 : index
+    %ch_base0 = index.add %head_base, %col4 : index
+    %ch0 = index.assume %ch_base0 [range(%ch_base0, 0, 10236), multiple_of(%ch_base0, 4)] : index
+    %ch1 = index.add %ch0, %c1 : index
+    %ch2 = index.add %ch0, %c2 : index
+    %ch3 = index.add %ch0, %c3 : index
+
+    %wc0 = vector.load %weight_view[%ch0, %c0] : view<10240x4xf32> -> vector<4xf32>
+    %wc1 = vector.load %weight_view[%ch1, %c0] : view<10240x4xf32> -> vector<4xf32>
+    %wc2 = vector.load %weight_view[%ch2, %c0] : view<10240x4xf32> -> vector<4xf32>
+    %wc3 = vector.load %weight_view[%ch3, %c0] : view<10240x4xf32> -> vector<4xf32>
+    %w0_0 = vector.extract %wc0[0] : vector<4xf32> -> f32
+    %w0_1 = vector.extract %wc1[0] : vector<4xf32> -> f32
+    %w0_2 = vector.extract %wc2[0] : vector<4xf32> -> f32
+    %w0_3 = vector.extract %wc3[0] : vector<4xf32> -> f32
+    %wt0 = vector.from_elements %w0_0, %w0_1, %w0_2, %w0_3 : vector<4xf32>
+    %w1_0 = vector.extract %wc0[1] : vector<4xf32> -> f32
+    %w1_1 = vector.extract %wc1[1] : vector<4xf32> -> f32
+    %w1_2 = vector.extract %wc2[1] : vector<4xf32> -> f32
+    %w1_3 = vector.extract %wc3[1] : vector<4xf32> -> f32
+    %wt1 = vector.from_elements %w1_0, %w1_1, %w1_2, %w1_3 : vector<4xf32>
+    %w2_0 = vector.extract %wc0[2] : vector<4xf32> -> f32
+    %w2_1 = vector.extract %wc1[2] : vector<4xf32> -> f32
+    %w2_2 = vector.extract %wc2[2] : vector<4xf32> -> f32
+    %w2_3 = vector.extract %wc3[2] : vector<4xf32> -> f32
+    %wt2 = vector.from_elements %w2_0, %w2_1, %w2_2, %w2_3 : vector<4xf32>
+    %w3_0 = vector.extract %wc0[3] : vector<4xf32> -> f32
+    %w3_1 = vector.extract %wc1[3] : vector<4xf32> -> f32
+    %w3_2 = vector.extract %wc2[3] : vector<4xf32> -> f32
+    %w3_3 = vector.extract %wc3[3] : vector<4xf32> -> f32
+    %wt3 = vector.from_elements %w3_0, %w3_1, %w3_2, %w3_3 : vector<4xf32>
+
+    %rh_view = buffer.view %st_na[%reader_origin] : buffer -> view<10240x3xf32>
+    %h00 = view.load %rh_view[%ch0, %c0] : view<10240x3xf32> -> f32
+    %h01 = view.load %rh_view[%ch0, %c1] : view<10240x3xf32> -> f32
+    %h02 = view.load %rh_view[%ch0, %c2] : view<10240x3xf32> -> f32
+    %h10 = view.load %rh_view[%ch1, %c0] : view<10240x3xf32> -> f32
+    %h11 = view.load %rh_view[%ch1, %c1] : view<10240x3xf32> -> f32
+    %h12 = view.load %rh_view[%ch1, %c2] : view<10240x3xf32> -> f32
+    %h20 = view.load %rh_view[%ch2, %c0] : view<10240x3xf32> -> f32
+    %h21 = view.load %rh_view[%ch2, %c1] : view<10240x3xf32> -> f32
+    %h22 = view.load %rh_view[%ch2, %c2] : view<10240x3xf32> -> f32
+    %h30 = view.load %rh_view[%ch3, %c0] : view<10240x3xf32> -> f32
+    %h31 = view.load %rh_view[%ch3, %c1] : view<10240x3xf32> -> f32
+    %h32 = view.load %rh_view[%ch3, %c2] : view<10240x3xf32> -> f32
+    %snap0 = vector.from_elements %h00, %h10, %h20, %h30 : vector<4xf32>
+    %snap1 = vector.from_elements %h01, %h11, %h21, %h31 : vector<4xf32>
+    %snap2 = vector.from_elements %h02, %h12, %h22, %h32 : vector<4xf32>
+    %nh_view = buffer.view %st_na[%next_history_origin] : buffer -> view<10240x3xf32>
+
+    %is_hi = index.cmp uge, %head, %qkv_lo_heads : index
+    scf.if %is_hi {
+      // Forward coalesced 8-token path reading NPU BF16 tiled %c_qkv_bf16 directly into 4 KB LDS!
+      %hi_head0 = index.sub %head, %qkv_lo_heads : index
+      %hi_head = index.assume %hi_head0 [range(%hi_head0, 0, 47)] : index
+      %panel = index.div %hi_head, %c2 : index
+      %h2 = index.rem %hi_head, %c2 : index
+      %r_ch = index.div %lane, %c8 : index
+      %rem8_ch = index.rem %lane, %c8 : index
+      %np_ch = index.div %rem8_ch, %c4 : index
+      %rem4_ch = index.rem %rem8_ch, %c4 : index
+      %hn_ch = index.div %rem4_ch, %c2 : index
+      %s1_ch = index.rem %rem4_ch, %c2 : index
+
+      %ld_hn = index.div %lane, %c16 : index
+      %ld_r16 = index.rem %lane, %c16 : index
+      %ld_r0 = index.div %ld_r16, %c2 : index
+      %ld_s1 = index.rem %ld_r16, %c2 : index
+      %ld_c0 = index.mul %ld_hn, %c8 : index
+      %ld_c_in = index.madd %ld_s1, %c4, %ld_c0 : index
+
+      %lds_bytes = index.constant 4224 : offset
+      %lds = buffer.alloca<workgroup> align(16) %lds_bytes : buffer
+      %lds_loc = buffer.assume.memory_space<workgroup> %lds : buffer
+      %lds_v = buffer.view %lds_loc[%c0_off] : buffer -> view<8x132xf32>
+      %sh16 = vector.splati 16 : vector<4xi32>
+
+      // Align prefix so middle 8-token chunks have gtok % 8 == 0.
+      %tb_m8 = index.rem %token_begin, %c8 : index
+      %need_pre = index.cmp ne, %tb_m8, %c0 : index
+      %rem_a0 = index.sub %c8, %tb_m8 : index
+      %rem_a = scf.select %need_pre, %rem_a0, %c0 : index
+      %pre_cnt = index.min %rem_a, %span_live : index
+      %p0, %p1, %p2 = scf.for %ti = [%c0 to %pre_cnt step %c1](%h0 = %snap0 : vector<4xf32>, %h1 = %snap1 : vector<4xf32>, %h2_s = %snap2 : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>) {
+        %t_p = index.assume %ti [ge(%ti, %c0), lt(%ti, %span_live)] : index
+        %gtok0 = index.add %token_begin, %t_p : index
+        %gtok = index.assume %gtok0 [range(%gtok0, 0, 2047)] : index
+        %x = func.call @qwen38_gdn_conv_fetch_bf16hi(%gtok, %panel, %h2, %n_hi_panels, %r_ch, %np_ch, %hn_ch, %s1_ch, %c_qkv_na) : (index, index, index, index, index, index, index, index, buffer) -> (vector<4xf32>)
+        %act = func.call @qwen38_gdn_conv_v4_silu(%h0, %h1, %h2_s, %x, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+        %oh = vector.fptrunc %act : vector<4xf32> to vector<4xf16>
+        vector.store %oh, %qkv_view[%t_p, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+        scf.yield %h1, %h2_s, %x : vector<4xf32>, vector<4xf32>, vector<4xf32>
+      }
+
+      %after_pre0 = index.sub %span_live, %pre_cnt : index
+      %after_pre = index.assume %after_pre0 [range(%after_pre0, 0, 2048)] : index
+      %n_blk8 = index.div %after_pre, %c8 : index
+      %m0, %m1, %m2 = scf.for %bi = [%c0 to %n_blk8 step %c1](%h0 = %p0 : vector<4xf32>, %h1 = %p1 : vector<4xf32>, %h2_s = %p2 : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>) {
+        %t_blk = index.madd %bi, %c8, %pre_cnt : index
+        %gtok_b0 = index.add %token_begin, %t_blk : index
+        %gtok_b = index.assume %gtok_b0 [range(%gtok_b0, 0, 2047)] : index
+        %mb = index.div %gtok_b, %c512 : index
+        %t_mb = index.rem %gtok_b, %c512 : index
+        %g = index.div %t_mb, %c128 : index
+        %t_g = index.rem %t_mb, %c128 : index
+        %m16 = index.div %t_g, %c16 : index
+        %t_16 = index.rem %t_g, %c16 : index
+        %hm = index.div %t_16, %c8 : index
+        %col_g = index.madd %g, %c2, %h2 : index
+        // Coalesced 8 x 256-byte Wave32 non-temporal loads into 8x132xf32 LDS!
+        scf.for %chk = [%c0 to %c8 step %c1] unroll {
+          %r_ld = index.div %chk, %c2 : index
+          %np_ld = index.rem %chk, %c2 : index
+          %cr = index.madd %col_g, %c4, %r_ld : index
+          %cr_mb = index.madd %cr, %c4, %mb : index
+          %tp = index.madd %cr_mb, %n_hi_panels, %panel : index
+          %tm = index.madd %tp, %c8, %m16 : index
+          %st0 = index.madd %np_ld, %c2, %hm : index
+          %u_in = index.madd %st0, %c128, %col4 : index
+          %u_tot = index.madd %tm, %c512, %u_in : index
+          %off = index.scale %u_tot, %u16_stride : index, offset -> offset
+          %cv = buffer.view %c_qkv_na[%off] : buffer -> view<4xi16>
+          %raw = vector.load %cv[0] {cache_scope = device, cache_temporal = non_temporal} : view<4xi16> -> vector<4xi16>
+          %u32 = vector.extui %raw : vector<4xi16> to vector<4xi32>
+          %bits = vector.shli %u32, %sh16 : vector<4xi32>
+          %vf = vector.bitcast %bits : vector<4xi32> to vector<4xf32>
+          %dc0 = index.mul %r_ld, %c32 : index
+          %dc1 = index.madd %np_ld, %c16, %dc0 : index
+          %dc = index.add %dc1, %ld_c_in : index
+          vector.store %vf, %lds_v[%ld_r0, %dc] : vector<4xf32>, view<8x132xf32>
+        }
+        kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+        %nh0_b, %nh1_b, %nh2_b = scf.for %k = [%c0 to %c8 step %c1](%s0 = %h0 : vector<4xf32>, %s1 = %h1 : vector<4xf32>, %s2 = %h2_s : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>) unroll {
+          %x = vector.load %lds_v[%k, %col4] : view<8x132xf32> -> vector<4xf32>
+          %act = func.call @qwen38_gdn_conv_v4_silu(%s0, %s1, %s2, %x, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %oh = vector.fptrunc %act : vector<4xf32> to vector<4xf16>
+          %tk0 = index.add %t_blk, %k : index
+          %tk = index.assume %tk0 [ge(%tk0, %c0), lt(%tk0, %span_live)] : index
+          vector.store %oh, %qkv_view[%tk, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+          scf.yield %s1, %s2, %x : vector<4xf32>, vector<4xf32>, vector<4xf32>
+        }
+        scf.yield %nh0_b, %nh1_b, %nh2_b : vector<4xf32>, vector<4xf32>, vector<4xf32>
+      }
+
+      %tail_start = index.madd %n_blk8, %c8, %pre_cnt : index
+      %f0, %f1, %f2 = scf.for %ti = [%tail_start to %span_live step %c1](%h0 = %m0 : vector<4xf32>, %h1 = %m1 : vector<4xf32>, %h2_s = %m2 : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>) {
+        %t_p = index.assume %ti [ge(%ti, %c0), lt(%ti, %span_live)] : index
+        %gtok0 = index.add %token_begin, %t_p : index
+        %gtok = index.assume %gtok0 [range(%gtok0, 0, 2047)] : index
+        %x = func.call @qwen38_gdn_conv_fetch_bf16hi(%gtok, %panel, %h2, %n_hi_panels, %r_ch, %np_ch, %hn_ch, %s1_ch, %c_qkv_na) : (index, index, index, index, index, index, index, index, buffer) -> (vector<4xf32>)
+        %act = func.call @qwen38_gdn_conv_v4_silu(%h0, %h1, %h2_s, %x, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+        %oh = vector.fptrunc %act : vector<4xf32> to vector<4xf16>
+        vector.store %oh, %qkv_view[%t_p, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+        scf.yield %h1, %h2_s, %x : vector<4xf32>, vector<4xf32>, vector<4xf32>
+      }
+
+      %g00 = vector.extract %f0[0] : vector<4xf32> -> f32
+      %g10 = vector.extract %f0[1] : vector<4xf32> -> f32
+      %g20 = vector.extract %f0[2] : vector<4xf32> -> f32
+      %g30 = vector.extract %f0[3] : vector<4xf32> -> f32
+      %g01 = vector.extract %f1[0] : vector<4xf32> -> f32
+      %g11 = vector.extract %f1[1] : vector<4xf32> -> f32
+      %g21 = vector.extract %f1[2] : vector<4xf32> -> f32
+      %g31 = vector.extract %f1[3] : vector<4xf32> -> f32
+      %g02 = vector.extract %f2[0] : vector<4xf32> -> f32
+      %g12 = vector.extract %f2[1] : vector<4xf32> -> f32
+      %g22 = vector.extract %f2[2] : vector<4xf32> -> f32
+      %g32 = vector.extract %f2[3] : vector<4xf32> -> f32
+      view.store %g00, %nh_view[%ch0, %c0] : f32, view<10240x3xf32>
+      view.store %g01, %nh_view[%ch0, %c1] : f32, view<10240x3xf32>
+      view.store %g02, %nh_view[%ch0, %c2] : f32, view<10240x3xf32>
+      view.store %g10, %nh_view[%ch1, %c0] : f32, view<10240x3xf32>
+      view.store %g11, %nh_view[%ch1, %c1] : f32, view<10240x3xf32>
+      view.store %g12, %nh_view[%ch1, %c2] : f32, view<10240x3xf32>
+      view.store %g20, %nh_view[%ch2, %c0] : f32, view<10240x3xf32>
+      view.store %g21, %nh_view[%ch2, %c1] : f32, view<10240x3xf32>
+      view.store %g22, %nh_view[%ch2, %c2] : f32, view<10240x3xf32>
+      view.store %g30, %nh_view[%ch3, %c0] : f32, view<10240x3xf32>
+      view.store %g31, %nh_view[%ch3, %c1] : f32, view<10240x3xf32>
+      view.store %g32, %nh_view[%ch3, %c2] : f32, view<10240x3xf32>
+    } else {
+      // Exact backward in-place F16 path for GPU-computed qkv_lo heads [0..qkv_lo_heads).
+      %is_q = index.cmp ult, %head, %c16 : index
+      %is_qk = index.cmp ult, %head, %c32 : index
+      %head_scale = scf.select %is_q, %q_scale_f32, %c1_f32 : f32
+
+      %live_p1 = index.add %span_live, %c1 : index
+      %live_p2 = index.add %span_live, %c2 : index
+      %nh0 = func.call @qwen38_gdn_conv_fetch_ip(%span_live, %span_live, %ch0, %qkv_view, %snap0, %snap1, %snap2) : (index, index, index, view<[%span_live]x10240xf16>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+      %nh1 = func.call @qwen38_gdn_conv_fetch_ip(%live_p1, %span_live, %ch0, %qkv_view, %snap0, %snap1, %snap2) : (index, index, index, view<[%span_live]x10240xf16>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+      %nh2 = func.call @qwen38_gdn_conv_fetch_ip(%live_p2, %span_live, %ch0, %qkv_view, %snap0, %snap1, %snap2) : (index, index, index, view<[%span_live]x10240xf16>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+
+      %f00 = vector.extract %nh0[0] : vector<4xf32> -> f32
+      %f10 = vector.extract %nh0[1] : vector<4xf32> -> f32
+      %f20 = vector.extract %nh0[2] : vector<4xf32> -> f32
+      %f30 = vector.extract %nh0[3] : vector<4xf32> -> f32
+      %f01 = vector.extract %nh1[0] : vector<4xf32> -> f32
+      %f11 = vector.extract %nh1[1] : vector<4xf32> -> f32
+      %f21 = vector.extract %nh1[2] : vector<4xf32> -> f32
+      %f31 = vector.extract %nh1[3] : vector<4xf32> -> f32
+      %f02 = vector.extract %nh2[0] : vector<4xf32> -> f32
+      %f12 = vector.extract %nh2[1] : vector<4xf32> -> f32
+      %f22 = vector.extract %nh2[2] : vector<4xf32> -> f32
+      %f32 = vector.extract %nh2[3] : vector<4xf32> -> f32
+      view.store %f00, %nh_view[%ch0, %c0] : f32, view<10240x3xf32>
+      view.store %f01, %nh_view[%ch0, %c1] : f32, view<10240x3xf32>
+      view.store %f02, %nh_view[%ch0, %c2] : f32, view<10240x3xf32>
+      view.store %f10, %nh_view[%ch1, %c0] : f32, view<10240x3xf32>
+      view.store %f11, %nh_view[%ch1, %c1] : f32, view<10240x3xf32>
+      view.store %f12, %nh_view[%ch1, %c2] : f32, view<10240x3xf32>
+      view.store %f20, %nh_view[%ch2, %c0] : f32, view<10240x3xf32>
+      view.store %f21, %nh_view[%ch2, %c1] : f32, view<10240x3xf32>
+      view.store %f22, %nh_view[%ch2, %c2] : f32, view<10240x3xf32>
+      view.store %f30, %nh_view[%ch3, %c0] : f32, view<10240x3xf32>
+      view.store %f31, %nh_view[%ch3, %c1] : f32, view<10240x3xf32>
+      view.store %f32, %nh_view[%ch3, %c2] : f32, view<10240x3xf32>
+
+      %has_fast = index.cmp uge, %span_live, %c7 : index
+      %live_ge3 = index.max %span_live, %c3 : index
+      %live_m3 = index.sub %live_ge3, %c3 : index
+      %n_fast0 = index.div %live_m3, %c4 : index
+      %n_fast = scf.select %has_fast, %n_fast0, %c0 : index
+      %fast_toks = index.mul %n_fast, %c4 : index
+      %rem0 = index.sub %span_live, %fast_toks : index
+      %rem = index.assume %rem0 [range(%rem0, 1, 6)] : index
+      %live_m1 = index.sub %span_live, %c1 : index
+
+      scf.if %is_qk {
+        %m2, %m1, %m0 = scf.for %it = [%c0 to %n_fast step %c1](%xm2 = %nh0 : vector<4xf32>, %xm1 = %nh1 : vector<4xf32>, %x0 = %nh2 : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>) {
+          %off4 = index.mul %it, %c4 : index
+          %t0_r = index.sub %live_m1, %off4 : index
+          %t0 = index.assume %t0_r [ge(%t0_r, %c6), lt(%t0_r, %span_live)] : index
+          %t1 = index.sub %t0, %c1 : index
+          %t2 = index.sub %t0, %c2 : index
+          %t3 = index.sub %t0, %c3 : index
+          %t4 = index.sub %t0, %c4 : index
+          %t5 = index.sub %t0, %c5 : index
+          %t6 = index.sub %t0, %c6 : index
+          %h3 = vector.load %qkv_view[%t3, %ch0] : view<[%span_live]x10240xf16> -> vector<4xf16>
+          %h4 = vector.load %qkv_view[%t4, %ch0] : view<[%span_live]x10240xf16> -> vector<4xf16>
+          %h5 = vector.load %qkv_view[%t5, %ch0] : view<[%span_live]x10240xf16> -> vector<4xf16>
+          %h6 = vector.load %qkv_view[%t6, %ch0] : view<[%span_live]x10240xf16> -> vector<4xf16>
+          %xm3 = vector.extf %h3 : vector<4xf16> to vector<4xf32>
+          %a0 = func.call @qwen38_gdn_conv_v4_silu(%xm3, %xm2, %xm1, %x0, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %o0 = func.call @qwen38_gdn_conv_qk_norm(%a0, %epsilon, %head_scale) : (vector<4xf32>, f32, f32) -> (vector<4xf16>)
+          vector.store %o0, %qkv_view[%t0, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+          %xm4 = vector.extf %h4 : vector<4xf16> to vector<4xf32>
+          %a1 = func.call @qwen38_gdn_conv_v4_silu(%xm4, %xm3, %xm2, %xm1, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %o1 = func.call @qwen38_gdn_conv_qk_norm(%a1, %epsilon, %head_scale) : (vector<4xf32>, f32, f32) -> (vector<4xf16>)
+          vector.store %o1, %qkv_view[%t1, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+          %xm5 = vector.extf %h5 : vector<4xf16> to vector<4xf32>
+          %a2 = func.call @qwen38_gdn_conv_v4_silu(%xm5, %xm4, %xm3, %xm2, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %o2 = func.call @qwen38_gdn_conv_qk_norm(%a2, %epsilon, %head_scale) : (vector<4xf32>, f32, f32) -> (vector<4xf16>)
+          vector.store %o2, %qkv_view[%t2, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+          %xm6 = vector.extf %h6 : vector<4xf16> to vector<4xf32>
+          %a3 = func.call @qwen38_gdn_conv_v4_silu(%xm6, %xm5, %xm4, %xm3, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %o3 = func.call @qwen38_gdn_conv_qk_norm(%a3, %epsilon, %head_scale) : (vector<4xf32>, f32, f32) -> (vector<4xf16>)
+          vector.store %o3, %qkv_view[%t3, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+          scf.yield %xm6, %xm5, %xm4 : vector<4xf32>, vector<4xf32>, vector<4xf32>
+        }
+        %rem_m1 = index.sub %rem, %c1 : index
+        %_r2, %_r1, %_r0 = scf.for %st = [%c0 to %rem step %c1](%xm2 = %m2 : vector<4xf32>, %xm1 = %m1 : vector<4xf32>, %x0 = %m0 : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>) {
+          %t_r = index.sub %rem_m1, %st : index
+          %t = index.assume %t_r [ge(%t_r, %c0), lt(%t_r, %span_live)] : index
+          %xm3 = func.call @qwen38_gdn_conv_fetch_ip(%t, %span_live, %ch0, %qkv_view, %snap0, %snap1, %snap2) : (index, index, index, view<[%span_live]x10240xf16>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %act = func.call @qwen38_gdn_conv_v4_silu(%xm3, %xm2, %xm1, %x0, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %out_h = func.call @qwen38_gdn_conv_qk_norm(%act, %epsilon, %head_scale) : (vector<4xf32>, f32, f32) -> (vector<4xf16>)
+          vector.store %out_h, %qkv_view[%t, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+          scf.yield %xm3, %xm2, %xm1 : vector<4xf32>, vector<4xf32>, vector<4xf32>
+        }
+      } else {
+        %m2, %m1, %m0 = scf.for %it = [%c0 to %n_fast step %c1](%xm2 = %nh0 : vector<4xf32>, %xm1 = %nh1 : vector<4xf32>, %x0 = %nh2 : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>) {
+          %off4 = index.mul %it, %c4 : index
+          %t0_r = index.sub %live_m1, %off4 : index
+          %t0 = index.assume %t0_r [ge(%t0_r, %c6), lt(%t0_r, %span_live)] : index
+          %t1 = index.sub %t0, %c1 : index
+          %t2 = index.sub %t0, %c2 : index
+          %t3 = index.sub %t0, %c3 : index
+          %t4 = index.sub %t0, %c4 : index
+          %t5 = index.sub %t0, %c5 : index
+          %t6 = index.sub %t0, %c6 : index
+          %h3 = vector.load %qkv_view[%t3, %ch0] : view<[%span_live]x10240xf16> -> vector<4xf16>
+          %h4 = vector.load %qkv_view[%t4, %ch0] : view<[%span_live]x10240xf16> -> vector<4xf16>
+          %h5 = vector.load %qkv_view[%t5, %ch0] : view<[%span_live]x10240xf16> -> vector<4xf16>
+          %h6 = vector.load %qkv_view[%t6, %ch0] : view<[%span_live]x10240xf16> -> vector<4xf16>
+          %xm3 = vector.extf %h3 : vector<4xf16> to vector<4xf32>
+          %a0 = func.call @qwen38_gdn_conv_v4_silu(%xm3, %xm2, %xm1, %x0, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %o0 = vector.fptrunc %a0 : vector<4xf32> to vector<4xf16>
+          vector.store %o0, %qkv_view[%t0, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+          %xm4 = vector.extf %h4 : vector<4xf16> to vector<4xf32>
+          %a1 = func.call @qwen38_gdn_conv_v4_silu(%xm4, %xm3, %xm2, %xm1, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %o1 = vector.fptrunc %a1 : vector<4xf32> to vector<4xf16>
+          vector.store %o1, %qkv_view[%t1, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+          %xm5 = vector.extf %h5 : vector<4xf16> to vector<4xf32>
+          %a2 = func.call @qwen38_gdn_conv_v4_silu(%xm5, %xm4, %xm3, %xm2, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %o2 = vector.fptrunc %a2 : vector<4xf32> to vector<4xf16>
+          vector.store %o2, %qkv_view[%t2, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+          %xm6 = vector.extf %h6 : vector<4xf16> to vector<4xf32>
+          %a3 = func.call @qwen38_gdn_conv_v4_silu(%xm6, %xm5, %xm4, %xm3, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %o3 = vector.fptrunc %a3 : vector<4xf32> to vector<4xf16>
+          vector.store %o3, %qkv_view[%t3, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+          scf.yield %xm6, %xm5, %xm4 : vector<4xf32>, vector<4xf32>, vector<4xf32>
+        }
+        %rem_m1 = index.sub %rem, %c1 : index
+        %_r2, %_r1, %_r0 = scf.for %st = [%c0 to %rem step %c1](%xm2 = %m2 : vector<4xf32>, %xm1 = %m1 : vector<4xf32>, %x0 = %m0 : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>) {
+          %t_r = index.sub %rem_m1, %st : index
+          %t = index.assume %t_r [ge(%t_r, %c0), lt(%t_r, %span_live)] : index
+          %xm3 = func.call @qwen38_gdn_conv_fetch_ip(%t, %span_live, %ch0, %qkv_view, %snap0, %snap1, %snap2) : (index, index, index, view<[%span_live]x10240xf16>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %act = func.call @qwen38_gdn_conv_v4_silu(%xm3, %xm2, %xm1, %x0, %wt0, %wt1, %wt2, %wt3) : (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (vector<4xf32>)
+          %out_h = vector.fptrunc %act : vector<4xf32> to vector<4xf16>
+          vector.store %out_h, %qkv_view[%t, %ch0] : vector<4xf16>, view<[%span_live]x10240xf16>
+          scf.yield %xm3, %xm2, %xm1 : vector<4xf32>, vector<4xf32>, vector<4xf32>
+        }
       }
     }
   }

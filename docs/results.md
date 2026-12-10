@@ -2,6 +2,59 @@
 
 Matched end-to-end benchmarks, hardware clock-free cycle microbenchmarks, fail-closed accuracy gate results, and discarded experiments for `Qwen3.8-27B-UD-IQ4_XS` on AMD Strix Halo (`gfx1151` + 8-column `xdna2`).
 
+## Wave 13: `SA2 TK=512 tn=32` Zero-Repack NPU `Down`/`Proj`, Asymmetric Per-Kind Split Rebalancing, Single-Dispatch `dn_2048`, Fused `gdn_conv_bf16hi`, and `2.237 Gcyc` `pp2048` (2026-12-10)
+
+Targeted NPU `TK=512` `SA2` (`tn=32`) kernel upgrade, per-layer-kind split rebalancing, single-dispatch `dn_2048` consolidation, contention-free weight-pack scheduling, and fused BF16-hi GDN conv1d on top of Wave 12 (`e1c7cf39`). Cuts end-to-end 64-layer `pp2048` GPU cycles to a new all-time low of **`2.237 Gcyc`** (`-1.6%` / `-37 Mcyc` vs Wave 12 `2.274 Gcyc`, **`-9.9%`** vs Wave 10 `2.484 Gcyc`), hitting **`1,312.2 tok/s` (`1,560.8 ms`)** at `sclk = 1,433 MHz` (and **`1,324.8 tok/s` / `1,545.9 ms`** at `sclk = 1,459 MHz`) under **`powercfg.py limits` (auto fans, `apu = 64.4 W`, `tctl = 95 C`)** -- projecting **`~1,488 tok/s`** at Wave 10's `1,625 MHz` max-fan clock -- while keeping **0 persistent host RAM weight copies**, **3 minimal HRX patches**, exact W4A16/BFP16 precision, `DPM = auto`, and **10/10 fail-closed verification gates** passing with **0 new `dmesg` / `MC28` faults**:
+
+- **`SA2 TK=512 tn=32` NPU `Down` & `Proj` with zero-repack `SwiGLU(h_tk512=True)` (`model/gen_npu_ffn.py`, `model/gen_gpu_bfp16_carrier.py`):**
+  - Upgrades all Phase-1b `Proj` (`@npu_proj_2048_5120`, `@npu_proj_2048_6144`, `@npu_proj_{512_6144_q0,1536_6144_hi}`, `@npu_proj_{512_9216_q0,1536_9216_hi}`) and Phase-2 `Down` (`@npu_ffn_down_2048`, `@npu_ffn_down_attn_2048`) kernels to the uniform `SA2` `TK=512, tn=32` architecture (`ZACC-2ROW-INL` + `ns_sync` + ping-pong ERT `CONFIGURATION` async egress), halving inner K-loop iterations while sustaining **`40.1-42.7 TFLOPS` standalone** (`43.2 TFLOPS` peak on `npu_proj_1536_9216_hi`, `42.1 TFLOPS` peak on `npu_ffn_down_2048`, 100% MemTile/DMA-feed bound, **0 `MC28`** faults).
+  - `SwiGLU` kernels (`@npu_ffn_swiglu_{512_q0,512_q1,1024_hi}`, `@npu_ffn_swiglu_attn_{512_q0,512_q1,1024_hi}`) emit `H` directly in the `TK=512` `Down` layout (`h_tk512=True`) with zero GPU repacking (`37.3-39.0 TFLOPS` standalone).
+- **Per-layer-kind convex split rebalancing & single-dispatch `dn_2048` (`model/program/{epoch_dispatch,npu_ffn_stages,prepare}.loom`, `model/gen_ud_dispatch.py`, `model/program/kernel/attention_kv8_spans.loom`):**
+  - Rebalanced every split to equalize GPU (`~23.7 ms/layer`) and NPU (`~23.1 ms/layer`) at the exact empirical convex optimum:
+    - **GDN (48 layers):** FFN **`8192 GPU / 9216 NPU`**, `in_proj_qkv` **`5120 GPU / 5120 NPU`** (`@npu_proj_2048_5120`), `z` **`6144 NPU`**.
+    - **Attention (15 non-final layers on `do_half_post`):** FFN **`7168 GPU / 10240 NPU`** (`@npu_ffn_swiglu_attn_*` + `@npu_ffn_down_attn_2048`), `attn_q` **`3072 GPU (6h) / 9216 NPU (18h)`** (`@npu_proj_{512_9216_q0,1536_9216_hi}`, `@qwen38_attention_query_prepare_6h_f16_spans` + `@qwen38_attention_query_prepare_hi18_bf16_f16_spans`).
+  - Consolidated `ffn_down` back to single-dispatch `@npu_ffn_down_2048` / `@npu_ffn_down_attn_2048` paired with split `pre_a_lo(512)` / `pre_a_hi(1536)` (zero wait on `pre_a_hi` for next-layer `p1_q0`), cutting total NPU dispatches to `426` (`-63` dispatches/fences and `-3.3 GB` DRAM traffic vs Stage D2 `dn_1536+512`, dropping GPU cycles `-16 Mcyc`).
+  - De-bursted weight-pack schedule: GDN packs `W_gu` in `gdn_p1a` and `W_dn` in `gdn_post_q1`; ATTN packs `W_dn` in `attn_pre_mid_q0`, `W_gate` in `attn_post_q1`, and `W_up` in `mid_next_p1qkv_wgu` (zero `pack_w` contention during GPU/NPU FFN `Down`).
+- **Fused BF16-hi GDN conv1d (`@qwen38_gdn_conv_inplace_bf16hi_f16_spans` in `model/program/wide1024/kernel/gdn_prefill.loom`):**
+  - Reads coalesced 8-token `256 B` Wave32 non-temporal chunks directly from NPU `SA2 tn=32` BF16 `%c_qkv` into `4 KB` LDS (`view<8x132xf32>`) for `head >= qkv_lo_heads`, eliminating `@gpu_unpack_c_bf16_f16_strided_2048` across all 48 GDN layers (`-48` GPU launches, `-1.92 GB` DRAM traffic).
+  - Standalone `loom-benchmark --device=amdgpu`: **`0.511 ms`** (`min 0.498 ms`) vs `0.307 ms` (`unpack_qkv_5120`) + `0.446 ms` (`gdn_conv_old`) = `0.753 ms` (**`-32.1%` / `-0.242 ms/layer`**).
+
+### Standalone NPU `SA2 TK=512 tn=32` microbenchmarks (`loom-benchmark --device=xdna://0?columns=8`, `powercfg.py limits`)
+
+| kernel (`M = 2048` or split) | `p50` (`ms`) | `p50` (`TF`) | `min` (`ms`) | `min` (`TF`) |
+|---|---:|---:|---:|---:|
+| `npu_ffn_swiglu_512_q0` (`K=5120, I=9216`) | `2.590` | `37.31` | `2.561` | `37.74` |
+| `npu_ffn_swiglu_1024_hi` (`K=5120, I=9216`) | `4.956` | `39.00` | `4.895` | `39.48` |
+| `npu_ffn_down_2048` (`K=9216, N=5120`, `TK=512`) | `4.699` | `41.13` | `4.593` | `42.08` |
+| `npu_proj_2048_5120` (`K=5120, N=5120`, `TK=512`) | `2.680` | `40.06` | `2.665` | `40.29` |
+| `npu_proj_1536_6144_hi` (`K=5120, N=6144`, `TK=512`) | `2.406` | `40.17` | `2.392` | `40.41` |
+| `npu_proj_1536_9216_hi` (`K=5120, N=9216`, `TK=512`) | `3.394` | `42.71` | `3.357` | `43.18` |
+
+### Live `pp2048` & convex split sweep (`powercfg.py limits`, auto fans, `DPM=auto`, `T0 <= 48 C`, `amdxdna pm=active`)
+
+| configuration (`ptok = 2048`, `limits` auto fans) | best `tok/s` | best `ms` | `Gcyc` | `sclk` (`MHz`) | `ipu` (`MHz`) | APU W | `DR` / `DW` | `MC28` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Wave 13 final (Split 5: `GDN 8192/9216`, `ATTN 7168/10240`, `QKV 5120/5120`, `ATTN_N 9216/3072`, `dn_2048`, fused `gdn_conv_bf16hi`)** | **`1,312.2`** | **`1,560.8`** | **`2.237`** | `1,433` | `1,810` | `64.4 W` | **`33.8` / `13.6 GB`** | **`0`** |
+| Wave 13 Split 5 (earlier run at higher `sclk`) | **`1,324.8`** | **`1,545.9`** | `2.255` | `1,459` | `1,810` | `64.2 W` | `33.7` / `13.4 GB` | **`0`** |
+| Split 5 + Stage D2 (`dn_1536+512`) + fused `gdn_conv_bf16hi` | `1,325.1` | `1,545.5` | `2.269` | `1,468` | `1,810` | `63.4 W` | `33.5` / `13.5 GB` | `0` |
+| Split 6 (`QKV 4096/6144` + Stage D2) | `1,297.8` | `1,578.0` | `2.301` | `1,458` | `1,810` | `64.4 W` | `33.8` / `13.5 GB` | `0` |
+| Split 7 (uniform `GDN 7168/10240` FFN, NPU-bound) | `1,272.6` | `1,609.3` | `2.300` | `1,429` | `1,810` | `64.1 W` | `33.3` / `13.3 GB` | `0` |
+| Wave 12 baseline (`e1c7cf39`, `limits` auto fans) | `1,308.0` | `1,565.8` | `2.274` | `1,452` | `1,810` | `66.1 W` | n/a | `0` |
+
+- **Physical thermal/DMA envelope at `powercfg.py limits` (auto fans, `tctl = 95 C`):** Across the 63 active layers (`99.2 TFLOP` total GEMMs), auto-fan thermal equilibrium clamps APU power at `~64.4 W`, holding GPU `sclk` to `1,433-1,468 MHz` (`~30-32 TFLOPS` sustained at `94.4%` WMMA efficiency) while NPU runs at `ipu = 1,810 MHz` (`~35-39 TFLOPS` live contended; `40-43 TFLOPS` standalone DMA-feed ceiling where `NO_MMA == FULL`). Both GPU (`~23.7 ms/layer`) and NPU (`~23.1 ms/layer`) sit at `95-98%` utilization at Split 5; pushing more work to NPU (Split 7) hits the NPU DMA ceiling (`1,609 ms`), while pushing more work to GPU (Split 6) raises GPU cycles (`2.301 Gcyc`).
+- **All 10 fail-closed verification gates PASSED at `powercfg.py stock` (`DPM=auto`, `NPU default`, `0` new `dmesg` / `MC28` faults):**
+  1. `gates/motif_check.py`: 7/7 GGML formats exact (`max_abs=0.0`, `sanitizer=all`, `dmesg_delta=0`)
+  2. `gates/linear_check.py`: 42/42 linear kernel tests (`sanitizer=all`, `dmesg_delta=0`)
+  3. `gates/kv8_check.py`: 4/4 KV8 stages (`cos=0.999979`, `sanitizer=all`, `dmesg_delta=0`)
+  4. `gates/npu_gemm_check.py`: 12/12 formats end-to-end GPU->NPU(`h_tk512` SwiGLU -> `TK=512` Down + `TK=512` Proj)->GPU (`cos=0.999828..0.999968`, `109.2s`, `dmesg_delta=0`)
+  5. `gates/npu_attn_check.py`: `cos=0.999989` (GPU ASAN, `dmesg_delta=0`)
+  6. `gates/npu_pingpong_check.py`: 1000+100 bit-exact iters + `5.5s` autosuspend + fail-closed (`dmesg_delta=0`)
+  7. `gates/parity_check.py --compare-npu --require-auto-dpm`: 5/5 PASS (`needle_2k` exact, `long_10k` 11,764 tokens exact, `dmesg_delta=0`)
+  8. `gates/parity_check.py --require-auto-dpm`: 3/3 exact vs frozen `origin/main` `yah_server` (`dmesg_delta=0`)
+  9. `gates/npu_stress_check.py --preset chat-npu --runs 50`: 50/50 exact (`7000..7637`) incl. `5.5s` autosuspend (`90.3s`, `1,591.4-1,702.0 ms`, `dmesg_delta=0`)
+  10. `gates/serve_api_check.py --preset chat-npu`: all `/health`, `/v1/models`, `/v1/status`, UI, sync/stream chat & responses, prefix cache (`cached_tokens=558`), and tool calling PASS (`dmesg_delta=0`)
+- **Discarded experiments during Wave 13:** Stage D2 `dn_1536+512` on Split 5 (`+16 Mcyc` higher than single-dispatch `dn_2048` due to `+63` extra dispatches/fences and `+3.3 GB` DRAM traffic); Split 6 `QKV 4096/6144` (`2.301 Gcyc`); Split 7 uniform `GDN 7168/10240` (`1,609.3 ms`, NPU-bound); coalescing `c_bf16` via 40 LDS barriers in `gpu_unpack_down_rmsnorm_pack_a` (`pre_a_1536` regressed `0.840 -> 0.874 ms`); subgroup-shuffle vectorized `bfp16_encode8_vec_pack` (`pack_w_gu_pair_9216` regressed `0.839 -> 1.012 ms`, already DRAM-bandwidth-bound at `190 GB/s`); `SWP-C` / 2-loop split `@_a_replay` / `SwiGLU TK=512 tn=32` / asymmetric `n_kc_0 != n_kc_1` `Down` (48-BD MemTile limit).
+
 ## Wave 12: `TK=512` `S_W=2` (`ns_sync`) Phase-1b NPU Projections, Fatter `9216/8192` FFN + `4096/6144` QKV Splits, Zero-Wait `pre_lo -> q0` Overlap, and `0`-`MC28` `2.274 Gcyc` `pp2048` (2026-12-09)
 
 Targeted NPU Phase-1b `TK=512` projection kernel, split rebalancing, de-bursted weight-pack scheduling, inter-layer `pre_lo -> q0` overlap, and Strix Halo Data Fabric `MC28` root-cause fix on top of Wave 10 (`2ae45400`). Cuts end-to-end 64-layer `pp2048` GPU cycles by **`-8.5%`** (`2.484 Gcyc` Wave 10 -> **`2.274 Gcyc`** Wave 12), hitting **`1,308.0 tok/s` (`1,565.8 ms`)** under **`powercfg.py limits` (auto fans, `sclk = 1,452 MHz`, `apu = 66.1 W`)** -- projecting **`~1,460 tok/s`** at Wave 10's `1,625 MHz` max-fan clock -- while keeping **0 persistent host RAM weight copies**, **3 minimal HRX patches**, exact W4A16/BFP16 precision, `DPM = auto`, and **10/10 fail-closed verification gates** passing with **0 new `dmesg` / `MC28` faults**:

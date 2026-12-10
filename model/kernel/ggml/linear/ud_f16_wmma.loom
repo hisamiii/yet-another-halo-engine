@@ -17,6 +17,8 @@ template.decl @ggml.ud.f16_af512.body_kstride(%fmt: index, %block_bytes: offset,
 template.decl @ggml.ud.f16_af512.body_knstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer)
 template.decl @ggml.ud.f16_af512.body_o16(%fmt: index, %block_bytes: offset, %live_rows: index, %input_size: index, %output_size: index, %x: buffer, %w: buffer, %y: buffer)
 template.decl @ggml.ud.f16_af512.body_o16_nstride(%fmt: index, %block_bytes: offset, %live_rows: index, %input_size: index, %output_size: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer)
+template.decl @ggml.ud.f16_af512.body_o16_nstride_rt(%fmt: index, %block_bytes: offset, %live_rows: index, %input_size: index, %output_size: index, %y_stride: index, %rt_start: index, %rt_end: index, %x: buffer, %w: buffer, %y: buffer)
+template.decl @ggml.ud.f16_af512.body_rt(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %live_rows: index, %input_size: index, %output_size: index, %rt_start: index, %rt_end: index, %x: buffer, %w: buffer, %y: buffer)
 template.decl @ggml.ud.f16_af512.body_kres_persist(%fmt: index, %block_bytes: offset, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %x: buffer, %w: buffer, %res: buffer, %y: buffer)
 template.decl @ggml.ud.f16_af512.body_kres_persist_rt(%fmt: index, %block_bytes: offset, %live_rows: index, %input_size: index, %weight_stride_k: index, %output_size: index, %rt_start: index, %rt_end: index, %x: buffer, %w: buffer, %res: buffer, %y: buffer)
 
@@ -24,6 +26,8 @@ template.decl @ggml.ud.f16_wmma.dispatch(%fmt: index, %block_bytes: offset, %inp
 template.decl @ggml.ud.f16_af512.dispatch(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %control: buffer, %k: index, %n: index, %x: buffer, %w: buffer, %y: buffer)
 template.decl @ggml.ud.f16_af512.dispatch_o16(%fmt: index, %block_bytes: offset, %control: buffer, %k: index, %n: index, %x: buffer, %w: buffer, %y: buffer)
 template.decl @ggml.ud.f16_af512.dispatch_o16_nstride(%fmt: index, %block_bytes: offset, %control: buffer, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer)
+template.decl @ggml.ud.f16_af512.dispatch_o16_nstride_rt(%fmt: index, %block_bytes: offset, %control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer)
+template.decl @ggml.ud.f16_af512.dispatch_rt(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %x: buffer, %w: buffer, %y: buffer)
 template.decl @ggml.ud.f16_af512.dispatch_kstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %control: buffer, %k: index, %w_k: index, %n: index, %x: buffer, %w: buffer, %y: buffer)
 template.decl @ggml.ud.f16_af512.dispatch_nstride(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %control: buffer, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer)
 template.decl @ggml.ud.f16_af512.dispatch_kres_persist(%fmt: index, %block_bytes: offset, %control: buffer, %k: index, %w_k: index, %n: index, %x: buffer, %w: buffer, %res: buffer, %y: buffer)
@@ -77,6 +81,32 @@ template.def<@ggml.ud.f16_af512.dispatch_o16_nstride> device @ggml_ud_f16_af512_
   %has_work = index.cmp ugt, %live_rows, %c0 : index
   scf.if %has_work {
     template.apply<@ggml.ud.f16_af512.body_o16_nstride>(%fmt, %block_bytes, %live_rows, %k, %n, %y_stride, %x, %w, %y) : (index, offset, index, index, index, index, buffer, buffer, buffer)
+  }
+  template.return
+}
+
+template.def<@ggml.ud.f16_af512.dispatch_o16_nstride_rt> device @ggml_ud_f16_af512_dispatch_o16_nstride_rt(%fmt: index, %block_bytes: offset, %control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer) {
+  %c0 = index.constant 0 : index
+  %c0_off = index.constant 0 : offset
+  %ctrl_view = buffer.view %control[%c0_off] : buffer -> view<1xi32>
+  %live_i32 = view.load %ctrl_view[0] : view<1xi32> -> i32
+  %live_rows = index.cast %live_i32 : i32 to index
+  %has_work = index.cmp ugt, %live_rows, %c0 : index
+  scf.if %has_work {
+    template.apply<@ggml.ud.f16_af512.body_o16_nstride_rt>(%fmt, %block_bytes, %live_rows, %k, %n, %y_stride, %rt_start, %rt_end, %x, %w, %y) : (index, offset, index, index, index, index, index, index, buffer, buffer, buffer)
+  }
+  template.return
+}
+
+template.def<@ggml.ud.f16_af512.dispatch_rt> device @ggml_ud_f16_af512_dispatch_rt(%fmt: index, %block_bytes: offset, %input_is_f16: i1, %residual_add: i1, %control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %x: buffer, %w: buffer, %y: buffer) {
+  %c0 = index.constant 0 : index
+  %c0_off = index.constant 0 : offset
+  %ctrl_view = buffer.view %control[%c0_off] : buffer -> view<1xi32>
+  %live_i32 = view.load %ctrl_view[0] : view<1xi32> -> i32
+  %live_rows = index.cast %live_i32 : i32 to index
+  %has_work = index.cmp ugt, %live_rows, %c0 : index
+  scf.if %has_work {
+    template.apply<@ggml.ud.f16_af512.body_rt>(%fmt, %block_bytes, %input_is_f16, %residual_add, %live_rows, %k, %n, %rt_start, %rt_end, %x, %w, %y) : (index, offset, i1, i1, index, index, index, index, index, buffer, buffer, buffer)
   }
   template.return
 }
@@ -3344,5 +3374,204 @@ kernel.def target(@ud_wmma_wave32) export("ggml_linear_q8_0_f16_kres_persist_hal
   %fmt = index.constant 11 : index
   %bb = index.constant 272 : offset
   template.apply<@ggml.ud.f16_af512.dispatch_kres_persist_half>(%fmt, %bb, %control, %half, %k, %k, %n, %x, %w, %res, %y) : (index, offset, buffer, index, index, index, index, buffer, buffer, buffer, buffer)
+  kernel.return
+}
+
+// Row-tile sliced AF512 strided-N F16-output projections (for ATTN q_lo q0[0..512) / hi[512..2048)).
+kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_xs_f16_wmma_nstride_o16_rt") @ggml_linear_iq4_xs_f16_wmma_nstride_o16_rt(%rt_cnt: index, %k: index, %n: index) {
+  %br = index.assume %rt_cnt [range(%rt_cnt, 1, 4)] : index
+  %bn = index.assume %n [range(%n, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %pn = index.add %bn, %c127 : index
+  %cn = index.div %pn, %c128 : index
+  %tiles = index.mul %cn, %br : index
+  kernel.launch.config workgroups(%tiles, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index
+} launch(%control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer) {
+  %fmt = index.constant 0 : index
+  %bb = index.constant 136 : offset
+  template.apply<@ggml.ud.f16_af512.dispatch_o16_nstride_rt>(%fmt, %bb, %control, %rt_start, %rt_end, %k, %n, %y_stride, %x, %w, %y) : (index, offset, buffer, index, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_s_f16_wmma_nstride_o16_rt") @ggml_linear_iq3_s_f16_wmma_nstride_o16_rt(%rt_cnt: index, %k: index, %n: index) {
+  %br = index.assume %rt_cnt [range(%rt_cnt, 1, 4)] : index
+  %bn = index.assume %n [range(%n, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %pn = index.add %bn, %c127 : index
+  %cn = index.div %pn, %c128 : index
+  %tiles = index.mul %cn, %br : index
+  kernel.launch.config workgroups(%tiles, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index
+} launch(%control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer) {
+  %fmt = index.constant 2 : index
+  %bb = index.constant 110 : offset
+  template.apply<@ggml.ud.f16_af512.dispatch_o16_nstride_rt>(%fmt, %bb, %control, %rt_start, %rt_end, %k, %n, %y_stride, %x, %w, %y) : (index, offset, buffer, index, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq3_xxs_f16_wmma_nstride_o16_rt") @ggml_linear_iq3_xxs_f16_wmma_nstride_o16_rt(%rt_cnt: index, %k: index, %n: index) {
+  %br = index.assume %rt_cnt [range(%rt_cnt, 1, 4)] : index
+  %bn = index.assume %n [range(%n, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %pn = index.add %bn, %c127 : index
+  %cn = index.div %pn, %c128 : index
+  %tiles = index.mul %cn, %br : index
+  kernel.launch.config workgroups(%tiles, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index
+} launch(%control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer) {
+  %fmt = index.constant 3 : index
+  %bb = index.constant 98 : offset
+  template.apply<@ggml.ud.f16_af512.dispatch_o16_nstride_rt>(%fmt, %bb, %control, %rt_start, %rt_end, %k, %n, %y_stride, %x, %w, %y) : (index, offset, buffer, index, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+kernel.def target(@ud_wmma_wave32) export("ggml_linear_iq4_nl_f16_wmma_nstride_o16_rt") @ggml_linear_iq4_nl_f16_wmma_nstride_o16_rt(%rt_cnt: index, %k: index, %n: index) {
+  %br = index.assume %rt_cnt [range(%rt_cnt, 1, 4)] : index
+  %bn = index.assume %n [range(%n, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %pn = index.add %bn, %c127 : index
+  %cn = index.div %pn, %c128 : index
+  %tiles = index.mul %cn, %br : index
+  kernel.launch.config workgroups(%tiles, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index
+} launch(%control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer) {
+  %fmt = index.constant 6 : index
+  %bb = index.constant 144 : offset
+  template.apply<@ggml.ud.f16_af512.dispatch_o16_nstride_rt>(%fmt, %bb, %control, %rt_start, %rt_end, %k, %n, %y_stride, %x, %w, %y) : (index, offset, buffer, index, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+kernel.def target(@ud_wmma_wave32) export("ggml_linear_q2_k_f16_wmma_nstride_o16_rt") @ggml_linear_q2_k_f16_wmma_nstride_o16_rt(%rt_cnt: index, %k: index, %n: index) {
+  %br = index.assume %rt_cnt [range(%rt_cnt, 1, 4)] : index
+  %bn = index.assume %n [range(%n, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %pn = index.add %bn, %c127 : index
+  %cn = index.div %pn, %c128 : index
+  %tiles = index.mul %cn, %br : index
+  kernel.launch.config workgroups(%tiles, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index
+} launch(%control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer) {
+  %fmt = index.constant 7 : index
+  %bb = index.constant 84 : offset
+  template.apply<@ggml.ud.f16_af512.dispatch_o16_nstride_rt>(%fmt, %bb, %control, %rt_start, %rt_end, %k, %n, %y_stride, %x, %w, %y) : (index, offset, buffer, index, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f16_wmma_nstride_o16_rt") @ggml_linear_q4_k_f16_wmma_nstride_o16_rt(%rt_cnt: index, %k: index, %n: index) {
+  %br = index.assume %rt_cnt [range(%rt_cnt, 1, 4)] : index
+  %bn = index.assume %n [range(%n, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %pn = index.add %bn, %c127 : index
+  %cn = index.div %pn, %c128 : index
+  %tiles = index.mul %cn, %br : index
+  kernel.launch.config workgroups(%tiles, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index
+} launch(%control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer) {
+  %fmt = index.constant 8 : index
+  %bb = index.constant 144 : offset
+  template.apply<@ggml.ud.f16_af512.dispatch_o16_nstride_rt>(%fmt, %bb, %control, %rt_start, %rt_end, %k, %n, %y_stride, %x, %w, %y) : (index, offset, buffer, index, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f16_wmma_nstride_o16_rt") @ggml_linear_q6_k_f16_wmma_nstride_o16_rt(%rt_cnt: index, %k: index, %n: index) {
+  %br = index.assume %rt_cnt [range(%rt_cnt, 1, 4)] : index
+  %bn = index.assume %n [range(%n, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %pn = index.add %bn, %c127 : index
+  %cn = index.div %pn, %c128 : index
+  %tiles = index.mul %cn, %br : index
+  kernel.launch.config workgroups(%tiles, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index
+} launch(%control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %y_stride: index, %x: buffer, %w: buffer, %y: buffer) {
+  %fmt = index.constant 10 : index
+  %bb = index.constant 210 : offset
+  template.apply<@ggml.ud.f16_af512.dispatch_o16_nstride_rt>(%fmt, %bb, %control, %rt_start, %rt_end, %k, %n, %y_stride, %x, %w, %y) : (index, offset, buffer, index, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+
+// Row-tile sliced AF512 F32-output projections (for ATTN K/V q0[0..512) / hi[512..2048)).
+kernel.def target(@ud_wmma_wave32) export("ggml_linear_q4_k_f16_af512_rt") @ggml_linear_q4_k_f16_af512_rt(%rt_cnt: index, %k: index, %n: index) {
+  %br = index.assume %rt_cnt [range(%rt_cnt, 1, 4)] : index
+  %bn = index.assume %n [range(%n, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %pn = index.add %bn, %c127 : index
+  %cn = index.div %pn, %c128 : index
+  %tiles = index.mul %cn, %br : index
+  kernel.launch.config workgroups(%tiles, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index
+} launch(%control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %x: buffer, %w: buffer, %y: buffer) {
+  %fmt = index.constant 8 : index
+  %bb = index.constant 144 : offset
+  %in_f16 = scalar.constant true : i1
+  %res = scalar.constant false : i1
+  template.apply<@ggml.ud.f16_af512.dispatch_rt>(%fmt, %bb, %in_f16, %res, %control, %rt_start, %rt_end, %k, %n, %x, %w, %y) : (index, offset, i1, i1, buffer, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+kernel.def target(@ud_wmma_wave32) export("ggml_linear_q5_k_f16_af512_rt") @ggml_linear_q5_k_f16_af512_rt(%rt_cnt: index, %k: index, %n: index) {
+  %br = index.assume %rt_cnt [range(%rt_cnt, 1, 4)] : index
+  %bn = index.assume %n [range(%n, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %pn = index.add %bn, %c127 : index
+  %cn = index.div %pn, %c128 : index
+  %tiles = index.mul %cn, %br : index
+  kernel.launch.config workgroups(%tiles, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index
+} launch(%control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %x: buffer, %w: buffer, %y: buffer) {
+  %fmt = index.constant 9 : index
+  %bb = index.constant 176 : offset
+  %in_f16 = scalar.constant true : i1
+  %res = scalar.constant false : i1
+  template.apply<@ggml.ud.f16_af512.dispatch_rt>(%fmt, %bb, %in_f16, %res, %control, %rt_start, %rt_end, %k, %n, %x, %w, %y) : (index, offset, i1, i1, buffer, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+kernel.def target(@ud_wmma_wave32) export("ggml_linear_q6_k_f16_af512_rt") @ggml_linear_q6_k_f16_af512_rt(%rt_cnt: index, %k: index, %n: index) {
+  %br = index.assume %rt_cnt [range(%rt_cnt, 1, 4)] : index
+  %bn = index.assume %n [range(%n, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %pn = index.add %bn, %c127 : index
+  %cn = index.div %pn, %c128 : index
+  %tiles = index.mul %cn, %br : index
+  kernel.launch.config workgroups(%tiles, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index
+} launch(%control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %x: buffer, %w: buffer, %y: buffer) {
+  %fmt = index.constant 10 : index
+  %bb = index.constant 210 : offset
+  %in_f16 = scalar.constant true : i1
+  %res = scalar.constant false : i1
+  template.apply<@ggml.ud.f16_af512.dispatch_rt>(%fmt, %bb, %in_f16, %res, %control, %rt_start, %rt_end, %k, %n, %x, %w, %y) : (index, offset, i1, i1, buffer, index, index, index, index, buffer, buffer, buffer)
+  kernel.return
+}
+kernel.def target(@ud_wmma_wave32) export("ggml_linear_q8_0_f16_af512_rt") @ggml_linear_q8_0_f16_af512_rt(%rt_cnt: index, %k: index, %n: index) {
+  %br = index.assume %rt_cnt [range(%rt_cnt, 1, 4)] : index
+  %bn = index.assume %n [range(%n, 1, 32768)] : index
+  %c1 = index.constant 1 : index
+  %c127 = index.constant 127 : index
+  %c128 = index.constant 128 : index
+  %c512 = index.constant 512 : index
+  %pn = index.add %bn, %c127 : index
+  %cn = index.div %pn, %c128 : index
+  %tiles = index.mul %cn, %br : index
+  kernel.launch.config workgroups(%tiles, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index
+} launch(%control: buffer, %rt_start: index, %rt_end: index, %k: index, %n: index, %x: buffer, %w: buffer, %y: buffer) {
+  %fmt = index.constant 11 : index
+  %bb = index.constant 272 : offset
+  %in_f16 = scalar.constant true : i1
+  %res = scalar.constant false : i1
+  template.apply<@ggml.ud.f16_af512.dispatch_rt>(%fmt, %bb, %in_f16, %res, %control, %rt_start, %rt_end, %k, %n, %x, %w, %y) : (index, offset, i1, i1, buffer, index, index, index, index, buffer, buffer, buffer)
   kernel.return
 }
